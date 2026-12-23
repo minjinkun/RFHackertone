@@ -19,10 +19,10 @@ private const val MAX_ROW = 1.6f
 /** 칸마다의 폭. 1인 책상이 1이다. */
 private fun ClassroomLayout.widths() = List(cols) { c -> 0.35f + 0.65f * (desks.filter { it.col == c }.maxOfOrNull(Desk::seats) ?: 1) }
 
-private fun ClassroomLayout.gaps() = List(cols) { c -> if (c in aisles && c < cols - 1) AISLE else 0f }
+private fun ClassroomLayout.aisleWidths() = List(cols) { c -> if (c in aisles && c < cols - 1) AISLE else 0f }
 
 /** 폭이 [width]일 때 책상 줄들이 차지할 높이. 남는 자리가 아니라 교실의 모양으로 정한다. */
-fun ClassroomLayout.rowsHeight(width: Float, maxPitch: Float) = minOf(width / (widths().sum() + gaps().sum()), maxPitch) * ROW * rows
+fun ClassroomLayout.rowsHeight(width: Float, maxPitch: Float) = minOf(width / (widths().sum() + aisleWidths().sum()), maxPitch) * ROW * rows
 
 /**
  * 구조도를 화면의 어디에 그릴지 계산한다. 교탁이 아래라서 row가 커질수록 위로 간다.
@@ -40,7 +40,7 @@ class MapGeometry(
     lead: Float = 0f,
 ) {
     private val widths = layout.widths()
-    private val gaps = layout.gaps()
+    private val gaps = layout.aisleWidths()
     private val units = widths.sum() + gaps.sum()
     // 화면을 돌리는 순간처럼 자리가 거의 없어도 크기가 음수가 되지 않게 한다.
     private val rowsHeight = (area.height - podium * 1.35f - head).coerceAtLeast(1f)

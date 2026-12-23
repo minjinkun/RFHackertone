@@ -134,6 +134,19 @@ class UiRulesTest {
     }
 
     @Test
+    fun `학교와 건물을 찾고 없는 이름만 추가하게 한다`() {
+        val names = listOf("한국세종학교", "세종대학교", "예시대학교")
+        assertEquals(listOf("세종대학교", "한국세종학교"), names.matching("세종"))
+        assertEquals(listOf("세종대학교"), names.matching("세종 대"))
+        assertFalse("치는 도중에는 추가하지 않는다", names.lacks("세종대"))
+        assertTrue(names.lacks("없는학교"))
+        assertFalse(names.lacks(" "))
+        val campuses = listOf(Campus("예시대학교", mapOf("공학관" to listOf("301호", "302호"), "본관" to emptyList())))
+        assertEquals(listOf("공학관", "학생회관 별관 국제교육센터", "본관"), campuses.buildingsOf("예시 대학교", Samples.rooms))
+        assertEquals("저장한 강의실은 뺀다", listOf("302호"), campuses.roomsWithoutMap("예시대학교", "공학관", Samples.rooms))
+    }
+
+    @Test
     fun `확인 전 이벤트가 먼저 온다`() {
         val sorted = Samples.busy.snapshot.activeEvents.byUrgency()
         assertEquals(listOf(RfState.ALERT, RfState.OBSERVE, RfState.WATCH), sorted.map { it.state })
