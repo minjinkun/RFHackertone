@@ -67,7 +67,7 @@ import kotlinx.coroutines.flow.update
 
 /** 본 장면과 거기서 찾은 것을 남기고 싶을 때 쓴다. 모델 스레드에서 부른다. */
 internal fun interface LookWatcher {
-    fun seen(picture: Picture, found: List<Detection>, room: RoomMap, plan: RoomPlan)
+    fun seen(picture: Picture, found: List<Detection>, floor: Float?, room: RoomMap, plan: RoomPlan)
 }
 
 private const val TAG = "LiveScan"
@@ -399,7 +399,7 @@ class LiveScanner(context: Context) : DeskScan {
                 val left = spot(s.tile, i.toFloat() / seats, 0.5f) ?: continue
                 val right = spot(s.tile, (i + 1f) / seats, 0.5f) ?: continue
                 val size = min(hypot(near[0] - back[0], near[1] - back[1]) * 0.8f, hypot(right[0] - left[0], right[1] - left[1]) / (name.length * 0.62f))
-                if (size < 11 * density) continue
+                if (size < 14 * density) continue
                 names.draw(name, center[0], center[1], min(size, 30 * density), width, height, s.shown)
             }
         }
@@ -469,7 +469,7 @@ class LiveScanner(context: Context) : DeskScan {
                 it.copy(aim = guidance.aim, layout = layout, inView = inView(plan, here), checking = plan.desks.size - sure)
             }
             val done = SystemClock.elapsedRealtimeNanos()
-            watcher?.seen(picture, found, room, plan)
+            watcher?.seen(picture, found, floor, room, plan)
 
             val map = room.desks
             note.value = "%s 방향 %dms 찾기 %dms 자리 %dms, 책상 %d/%d, 어긋남 %.4f(%.0fpx), 상판 %.2fm 앞뒤 %.2fm 방향 %.1f도(%.1f) 바닥 %s, %s".format(
@@ -505,10 +505,12 @@ class LiveScanner(context: Context) : DeskScan {
                 val share = shares.merge(desk.id, 1, Int::plus) ?: 1
                 tile(desk.id * 8 + share, cell.u + desk.nudgeU, cell.v + desk.nudgeV, cell.drawn, TileKind.FOUND, names[cell.row to cell.col].orEmpty())
             }
+            // 눈앞의 책상에는 바로 칸을 깔고, 이름은 구조도에 자리가 정해지면 쓴다.
+            val loose = plan.loose.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.FOUND) }
             // 확실한데도 구조도에 들지 못한 것은 창가 선반이나 교탁이라 그리지 않는다.
-            val checking = plan.desks.filterNot { it.sure }.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.CHECKING) }
+            val checking = plan.desks.filter { !it.sure && it !in plan.loose }.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.CHECKING) }
             val unseen = guidance.unseen.filter { it.inside }.map { tile(-((it.u * 2).roundToInt() * 1000 + (it.v * 2).roundToInt()) - 1_000_000, it.u, it.v, it.width, TileKind.UNSEEN) }
-            return found + checking + unseen
+            return found + loose + checking + unseen
         }
     }
 }

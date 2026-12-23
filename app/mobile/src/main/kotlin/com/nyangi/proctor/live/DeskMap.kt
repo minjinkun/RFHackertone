@@ -4,6 +4,7 @@ import java.util.BitSet
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
@@ -50,6 +51,10 @@ class Drift(val turn: Double = 0.0, val a: Double = 0.0, val b: Double = 0.0, va
 private const val START_HEIGHT = -0.75
 private const val START_DEPTH = 0.45
 
+/** 바닥에서 짐작한 상판 높이의 오차(m). 걷기 시작할 때 더 크다. */
+private const val SETTLED = 0.03
+private const val UNSETTLED = 0.15
+
 /** 이보다 좁거나 넓으면 책상으로 보지 않는다(m). */
 private const val NARROWEST = 0.4
 private const val WIDEST = 3.8
@@ -74,6 +79,9 @@ private const val SURE = 2.5
 private const val MOST = 12.0
 private const val MISS = 0.4
 
+/** 넓은 책상 자리에 좁은 책상 하나만 보였을 때 넓은 쪽을 의심하는 정도. */
+private const val HALF = 1.5
+
 /** 상판 높이를 이만큼(m) 정확히 알기 전에는 밀림을 재지 않는다. 높이가 틀려서 어긋난 것을 밀린 것으로 잘못 안다. */
 private const val HEIGHT_KNOWN = 0.012
 
@@ -90,7 +98,7 @@ private const val FOLLOW_STEP = 0.0004
 private const val FOLLOW_NOISE = 0.3
 
 /** 이만큼(m) 옮겨 다니며 봐야 책상까지의 거리를 상자만으로 알 수 있다. */
-private const val FAR_ENOUGH = 1.5
+private const val FAR_ENOUGH = 0.8
 
 /** 밀림은 믿을 수 있는 책상이 이만큼은 함께 보일 때만 잰다. */
 private const val ENOUGH_DESKS = 5
@@ -145,6 +153,7 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
     private var count = 0
     private var startYaw = Double.NaN
     private var usualWidth = 1.3
+    private var knowsWidth = false
 
     /** 상판 높이의 어림값과 그 오차. 바닥이 보이면 [floorAt]으로 더 정확해진다. */
     private var expectedHeight = START_HEIGHT
@@ -174,10 +183,11 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
     var matched: List<Int?> = emptyList()
         private set
 
-    /** ARCore가 찾은 바닥의 높이. 강의실 책상의 상판은 바닥에서 73cm쯤 위에 있다. */
+    /** ARCore가 찾은 바닥의 높이. 강의실 책상의 상판은 바닥에서 73~80cm 위에 있다. */
     fun floorAt(height: Double) {
-        expectedHeight = height + 0.73
-        heightSpread = 0.05
+        expectedHeight = height + 0.77
+        // 휴대폰은 켜고 몇 걸음 걷는 동안 거리를 1할쯤 짧게 재기도 한다. 그동안에는 바닥까지의 높이도 덜 믿는다.
+        heightSpread = SETTLED + UNSETTLED * exp(-reach() / 2)
     }
 
     fun mapped(): List<MappedDesk> = desks.filter { it.chosen }.map {
@@ -185,7 +195,8 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
     }
 
     /** 장면 하나에서 찾은 상자를 더한다. raw는 휴대폰이 잰 그대로의 카메라다. */
-    fun add(raw: Look, boxes: List<SeenBox>) {
+    fun add(raw: Look, all: List<SeenBox>) {
+        val boxes = withoutPairs(all)
         if (startYaw.isNaN()) startYaw = raw.yaw
         val angle = axis.angle ?: return
         turnTo(quarterNear(angle, startYaw) + if (across) PI / 2 else 0.0)
@@ -240,6 +251,7 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
             }
         }
         for (b in boxes.indices) if (match.deskOf[b] == null && b !in match.shared) startDesk(world, look, boxes[b])
+        splitSeen(match)
 
         if (count < 24 || count % 4 == 0) {
             improve()
@@ -466,7 +478,8 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
 
     /** 같은 책상이 아니면 null, 같을 만하면 다른 정도. */
     private fun unlike(look: Look, desk: Desk, at: ShownBox, box: SeenBox): Double? {
-        val slack = 0.35 * min(at.right - at.left, box.right - box.left) + 0.006
+        // 막 찾은 책상은 자리와 폭이 틀렸을 수 있어 너그럽게 본다.
+        val slack = (if (desk.evidence < SURE) 0.5 else 0.35) * min(at.right - at.left, box.right - box.left) + 0.006
         val left = if (box.cutLeft) max(0.0, at.left - box.left) else abs(box.left - at.left)
         val right = if (box.cutRight) max(0.0, box.right - at.right) else abs(box.right - at.right)
         if (left > slack || right > slack) return null
@@ -508,16 +521,27 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
     }
 
     private fun startDesk(world: Look, look: Look, box: SeenBox) {
-        if (box.cutLeft || box.cutRight) return
-        val at = look.onFloor((box.left + box.right) / 2, box.top, frame.height) ?: return
+        if (box.cutLeft && box.cutRight) return
+        val cut = box.cutLeft || box.cutRight
+        var left = box.left
+        var right = box.right
+        if (cut) {
+            // 한쪽이 화면 밖으로 나간 책상은 다른 책상들의 폭을 빌려 자리를 짐작한다.
+            if (!knowsWidth) return
+            val far = look.onFloor((left + right) / 2, box.top, frame.height)?.get(2) ?: return
+            if ((right - left) * far < 0.5 * usualWidth) return
+            if (box.cutLeft) left = min(left, right - usualWidth / far) else right = max(right, left + usualWidth / far)
+        }
+        val at = look.onFloor((left + right) / 2, box.top, frame.height) ?: return
         if (at[2] > FARTHEST) return
-        val desk = Desk(nextId, at[0], at[1], (box.right - box.left) * at[2])
+        val desk = Desk(nextId, at[0], at[1], (right - left) * at[2])
         val seen = Seen(world, box).also { it.turn(frame.turn) }
         desk.seen += seen
         repeat(6) { desk.fitAlone() }
         if (desk.width !in NARROWEST..WIDEST || hypot(desk.u - look.a, desk.v - look.b) > FARTHEST) return
         // 이미 믿는 책상과 겹치면 같은 것을 다르게 잡은 상자다. 확실한 쪽이 이기게 따로 두되 늦게 믿는다.
         desk.evidence = min(1.0, 2 * box.score) - if (desks.any { it.chosen && it.evidence >= SURE && it.overlaps(desk) }) 1.0 else 0.0
+        desk.score = box.score
         desk.shownIn.set(count)
         nextId++
         desks += desk
@@ -549,6 +573,28 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
             }
         }
         seen.removeAt(worst)
+    }
+
+    /** 하나로 알고 있던 넓은 책상 자리에 좁은 책상 둘이 나란히 보이면 멀리서 묶어 본 것이다. 넓은 것을 지우고 좁은 둘을 믿는다. */
+    private fun splitSeen(match: Match) {
+        for ((d, desk) in match.of.withIndex()) {
+            if (!desk.chosen || desk.width < 1.4 * usualWidth) continue
+            val at = match.shown[d] ?: continue
+            val wide = at.right - at.left
+            val inside = match.boxes.filter { b ->
+                val part = (b.right - b.left) / wide
+                !b.cutLeft && !b.cutRight && part in 0.33..0.7 && b.left > at.left - 0.12 * wide && b.right < at.right + 0.12 * wide && abs(b.top - at.top) < max(4 * topError(wide), 0.12 * wide)
+            }.sortedBy { it.left }
+            if (inside.isEmpty()) continue
+            val both = inside.size == 2 && inside[1].left - inside[0].right > -0.15 * wide
+            if (!both) {
+                if (match.boxOf[d] == null && knowsWidth) desk.evidence -= HALF
+                continue
+            }
+            val halves = desks.filter { it !== desk && it.evidence > 0 && it.overlaps(desk) && it.width < 0.72 * desk.width }
+            for (half in halves) if (inside.any { b -> half.seen.last().box === b }) half.evidence = max(half.evidence, desk.evidence)
+            desks -= desk
+        }
     }
 
     /** 붙은 책상 여럿을 하나로 알고 있었으면 나눈다. 보았던 상자는 양 끝 변만 남겨 물려준다. */
@@ -589,6 +635,7 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
         desks.removeAll { d -> !d.chosen && kept.any { it.overlaps(d) && it.evidence >= MOST - 1 && d.evidence < 3 } }
         val widths = kept.filter { it.evidence >= SURE }.map { it.width }.sorted()
         if (widths.size >= 4) usualWidth = widths[widths.size / 2]
+        knowsWidth = widths.size >= 4
     }
 
     // 여기부터는 최소제곱 계산이다. 책상마다 u, v, 폭 세 개와 모두 함께 쓰는 높이, 앞뒤 길이, 방의 방향을 고친다.
@@ -777,6 +824,16 @@ private fun inverse3(m: Array<DoubleArray>): Array<DoubleArray>? {
     val det = m[0][0] * minor(0, 0) - m[0][1] * minor(0, 1) + m[0][2] * minor(0, 2)
     if (abs(det) < 1e-12) return null
     return Array(3) { i -> DoubleArray(3) { j -> (if ((i + j) % 2 == 0) 1 else -1) * minor(j, i) / det } }
+}
+
+/** 나란히 붙은 책상 둘을 따로 찾은 장면에는 둘을 묶은 상자도 함께 나오곤 한다. 따로 찾았으면 묶은 것은 버린다. */
+internal fun withoutPairs(boxes: List<SeenBox>): List<SeenBox> = boxes.filter { all ->
+    val wide = all.right - all.left
+    val inside = boxes.filter { b ->
+        val part = (b.right - b.left) / wide
+        b !== all && part in 0.3..0.7 && b.left > all.left - 0.1 * wide && b.right < all.right + 0.1 * wide && abs(b.top - all.top) < 0.12 * wide + 0.004
+    }.sortedBy { it.left }
+    inside.none { left -> left.left < all.left + 0.12 * wide && inside.any { right -> right.right > all.right - 0.12 * wide && abs(right.left - left.right) < 0.12 * wide } }
 }
 
 internal fun degrees(radians: Double) = radians * 180 / PI

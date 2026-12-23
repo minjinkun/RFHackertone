@@ -27,6 +27,8 @@ data class LookNote(
     val turn: Double, val height: Double, val depth: Double, val mismatch: Double,
     /** u, v, 폭, 확실하면 1. */
     val desks: List<List<Double>>,
+    /** ARCore가 찾은 바닥의 높이. */
+    val floor: Float? = null,
 )
 
 /**
@@ -39,7 +41,7 @@ internal class LookLog(parent: File) : LookWatcher, AutoCloseable {
     private val writer = Executors.newSingleThreadExecutor()
     private var count = 0
 
-    override fun seen(picture: Picture, found: List<Detection>, room: RoomMap, plan: RoomPlan) {
+    override fun seen(picture: Picture, found: List<Detection>, floor: Float?, room: RoomMap, plan: RoomPlan) {
         val name = "%04d.jpg".format(count++)
         val look = picture.look
         val note = LookNote(
@@ -47,7 +49,7 @@ internal class LookLog(parent: File) : LookWatcher, AutoCloseable {
             found.map { listOf(it.area.left, it.area.top, it.area.right, it.area.bottom, it.score, if (it.isDesk) 1f else 0f) },
             found.mapNotNull(picture::boxOf).map { listOf(it.left, it.right, it.top, if (it.cutLeft) 1.0 else 0.0, if (it.cutRight) 1.0 else 0.0, it.score) },
             plan.turn, plan.height, plan.depth, room.desks.mismatch,
-            plan.desks.map { listOf(it.u, it.v, it.width, if (it.sure) 1.0 else 0.0) },
+            plan.desks.map { listOf(it.u, it.v, it.width, if (it.sure) 1.0 else 0.0) }, floor,
         )
         val copy = ByteBuffer.allocateDirect(picture.pixels.capacity())
         picture.pixels.rewind()
