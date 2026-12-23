@@ -1,6 +1,7 @@
 package com.nyangi.proctor.data
 
 import android.content.Context
+import com.nyangi.proctor.core.Arrival
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.FoundDevice
 import com.nyangi.proctor.core.GridPoint
@@ -11,6 +12,7 @@ import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.place.placeOf
 import com.nyangi.proctor.route.metersOf
+import com.nyangi.proctor.scan.DeviceKeys
 import com.nyangi.proctor.scan.DeskSpot
 import com.nyangi.proctor.scan.PositionM
 import com.nyangi.proctor.scan.ScanProblem
@@ -30,9 +32,9 @@ interface SignalMeter {
     suspend fun measure(zoneId: String): ZoneMeasurement
 }
 
-/** 휴대폰의 블루투스와 Wi-Fi로 잰다. 기기 주소는 앱을 켤 때마다 바뀌는 비밀값으로 해시해서 남지 않는다. */
-class PhoneSignalMeter(private val context: Context) : SignalMeter {
-    private val scanner = SignalScanner(context)
+/** 휴대폰의 블루투스와 Wi-Fi로 잰다. 기기 주소는 비밀값으로 해시해서 남지 않는다. 비밀값은 [CheckMemory]가 정한다. */
+class PhoneSignalMeter(private val context: Context, keys: DeviceKeys = DeviceKeys()) : SignalMeter {
+    private val scanner = SignalScanner(context, keys)
     override fun problems() = scanProblems(context)
     override suspend fun run() = scanner.run()
     override suspend fun measure(zoneId: String) = scanner.measure(zoneId)
@@ -51,13 +53,15 @@ const val CIRCLE_CHANCE = .8
 
 /**
  * 지점마다 잰 신호로 기기의 위치를 구한다. 세게 들린 순서다. [measured]의 열쇠는 [stops]의 번호다.
+ * 시험 전에 점검한 [before]가 있으면 그 뒤에 새로 나타난 기기를 앞에 둔다. 약해도 열두 개에서 밀려나지 않는다.
  * 기기가 많으면 오래 걸리므로 화면 스레드에서 부르지 않는다.
  */
-fun ClassroomLayout.findDevices(stops: List<GridPoint>, measured: Map<Int, ZoneMeasurement>, at: Long): List<FoundDevice> {
+fun ClassroomLayout.findDevices(stops: List<GridPoint>, measured: Map<Int, ZoneMeasurement>, at: Long, before: Baseline? = null): List<FoundDevice> {
     val strongest = measured.values.flatMap { it.devices }.groupBy { it.deviceKey }
         .filterValues { it.size >= SurveyState.MIN_STOPS }
-        .mapValues { (_, heard) -> heard.maxOf { it.maxRssiDbm } }
-        .entries.sortedByDescending { it.value }.take(MOST_DEVICES).associate { it.key to it.value }
+        .mapValues { (key, heard) -> heard.maxOf { it.maxRssiDbm }.let { it to before?.arrivalOf(key, heard.first().kind, it) } }
+        .entries.sortedWith(compareBy<Map.Entry<String, Pair<Int, Arrival?>>> { it.value.second != Arrival.NEW }.thenByDescending { it.value.first })
+        .take(MOST_DEVICES).associate { it.key to it.value }
     if (strongest.isEmpty()) return emptyList()
 
     val room = withScale()
@@ -75,11 +79,12 @@ fun ClassroomLayout.findDevices(stops: List<GridPoint>, measured: Map<Int, ZoneM
             key = device.deviceKey,
             bluetooth = device.kind == SignalKind.BLE,
             name = device.name,
-            strongestDbm = strongest.getValue(device.deviceKey),
+            strongestDbm = strongest.getValue(device.deviceKey).first,
             place = named?.let { drawn?.copy(label = it.label, measuredAt = at) } ?: Place(UNKNOWN_PLACE),
             outsideChance = device.outsideChance,
+            arrival = strongest.getValue(device.deviceKey).second,
         )
-    }
+    }.sortedBy { it.arrival != Arrival.NEW }
 }
 
 /** 책상 사이 거리를 재지 않았으면 보통 교실의 간격으로 본다. 구조도 위의 상대 위치만 필요하므로 이걸로 충분하다. */

@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.nyangi.proctor.capture.CaptureSession
+import com.nyangi.proctor.data.CheckMemory
 import com.nyangi.proctor.data.PhoneSignalMeter
 import com.nyangi.proctor.data.knownRooms
 import com.nyangi.proctor.detect.PhotoDeskRecognizer
@@ -22,11 +23,14 @@ class MainActivity : ComponentActivity() {
     private val model: AppViewModel by viewModels {
         viewModelFactory {
             initializer {
+                val saved = getSharedPreferences("proctor", MODE_PRIVATE)
+                val checks = CheckMemory(saved)
                 AppViewModel(
-                    saved = getSharedPreferences("proctor", MODE_PRIVATE),
+                    saved = saved,
                     camera = CaptureSession(applicationContext),
                     recognizer = PhotoDeskRecognizer(applicationContext),
-                    meter = PhoneSignalMeter(applicationContext),
+                    meter = PhoneSignalMeter(applicationContext, checks.deviceKeys),
+                    checks = checks,
                     known = knownRooms,
                     // 저장소에는 없는 파일이다. 없으면 서버 주소를 묻는다.
                     builtInServer = runCatching { applicationContext.assets.open("server.txt").use { it.readBytes().decodeToString().trim() } }.getOrNull()?.ifEmpty { null },

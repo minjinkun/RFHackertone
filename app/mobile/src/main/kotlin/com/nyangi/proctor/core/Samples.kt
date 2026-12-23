@@ -24,6 +24,7 @@ import com.nyangi.proctor.place.outlineOf
 import com.nyangi.proctor.place.toGrid
 import java.time.Instant
 import com.nyangi.proctor.scan.ScanProblem
+import com.nyangi.proctor.scan.SignalKind
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.serialization.json.JsonPrimitive
@@ -225,6 +226,31 @@ object Samples {
     /** 놓친 것까지 모두 확인해 정말 할 일이 없는 상태. */
     val allChecked = quiet.run { copy(snapshot = snapshot.copy(recentEvents = snapshot.recentEvents.map { it.copy(reviewStatus = ReviewStatus.ACKNOWLEDGED) })) }
 
+
+    private val heard = listOf(
+        HeardDevice("w1", bluetooth = false, "예시 학교 와이파이", -46),
+        HeardDevice("w2", bluetooth = false, "예시 핫스팟", -52),
+        HeardDevice("b1", bluetooth = true, "이름이 아주 긴 무선 이어폰 Pro 3세대", -63),
+        HeardDevice("w3", bluetooth = false, null, -71),
+        HeardDevice("b2", bluetooth = true, null, -84),
+    )
+
+    /** 앞에서 한 번 재고 뒤에서 재는 중. */
+    val checkMeasuring = RoomCheck(1, now - 40_000, heard.size, heard, measuring = true, startedAt = now - 4_000)
+
+    /** 두 곳에서 점검을 마쳤다. */
+    val checkDone = RoomCheck(2, now - 60_000, heard.size, heard)
+
+    /** 점검한 뒤 앱을 다시 켰다. 수만 남고 이름은 없다. Wi-Fi는 재지 못했다. */
+    val checkRemembered = RoomCheck(2, now - 50 * 60_000L, 23, unmeasured = setOf(SignalKind.WIFI_AP))
+
+    val checkBlocked = RoomCheck(problems = setOf(ScanProblem.PERMISSION))
+
+    /** 점검한 뒤에 잰 것. 새로 나타난 핫스팟이 더 세게 들리는 기기보다 앞이다. */
+    val surveyAfterCheck = survey.copy(devices = survey.devices.let { (a, b, c) ->
+        listOf(a.copy(strongestDbm = -58, arrival = Arrival.NEW), b.copy(bluetooth = false, name = "예시 학교 와이파이", strongestDbm = -46, arrival = Arrival.BEFORE), c.copy(arrival = Arrival.UNKNOWN))
+    })
+
     val surveyMeasuring = survey.copy(measuring = 3, startedAt = now - 4_000)
     val surveyBlocked = SurveyState(stops, problems = setOf(ScanProblem.PERMISSION, ScanProblem.WIFI_THROTTLED))
 
@@ -243,6 +269,10 @@ object Samples {
         override fun measureStop(stop: Int) = Unit
         override fun recheckSurvey() = Unit
         override fun endSurvey() = Unit
+        override fun openCheck() = Unit
+        override fun measureCheck() = Unit
+        override fun closeCheck() = Unit
+        override fun clearCheck() = Unit
         override fun pinDevice(eventId: String, key: String) = Unit
         override fun unpin(eventId: String) = Unit
         override fun review(eventId: String, action: ReviewAction) = Unit
