@@ -52,7 +52,8 @@ class VirtualPhotos(val rotations: List<FloatArray>, val shots: List<Shot>, val 
         return VirtualPhotos(rotations, shots.filter { it.desk == null || it.desk.cell.row <= last }, desks)
     }
 
-    fun solve(rows: Int?, cols: Int?) = LayoutSolver.solve(rotations.map(::photoPose), sightings, rows, cols)
+    /** 교실을 수백 개 풀어야 해서 한 번씩만 푼다. */
+    fun solve(rows: Int?, cols: Int?) = LayoutSolver.solve(rotations.map(::photoPose), sightings, rows, cols, tries = 1)
 
     /** 사진에 찍힌 책상 가운데 제자리에 놓인 비율. */
     fun placed(solution: LayoutSolution?): Double {
