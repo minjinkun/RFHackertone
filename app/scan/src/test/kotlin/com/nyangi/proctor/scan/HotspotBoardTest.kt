@@ -22,6 +22,7 @@ class HotspotBoardTest {
     private var limit = -50
     private var rssi: Int? = -42
     private var band = "wifi"
+    private var cue: Int? = null
     private var old = false
     private var opened = 0
     private var closed = 0
@@ -41,8 +42,9 @@ class HotspotBoardTest {
                     if (!plugged) throw IOException("보드가 빠짐")
                     if (!talking) return 0
                     val now = rssi
-                    val line = if (now == null) """{"state":"searching","ssid":"$ssid","limit":$limit,"band":"$band"}""" else
-                        """{"state":"ok","rssi":$now,"raw":$now,"count":9,"ago":80,"ch":6,"alarm":${now >= limit}${if (clock > 0) ""","t":${clock * ++said}""" else ""},"ssid":"$ssid","limit":$limit,"band":"$band","name":"","devices":3}"""
+                    val cueJson = cue?.let { ""","cue":$it""" } ?: ""
+                    val line = if (now == null) """{"state":"searching","ssid":"$ssid","limit":$limit,"band":"$band"$cueJson}""" else
+                        """{"state":"ok","rssi":$now,"raw":$now,"count":9,"ago":80,"ch":6,"alarm":${now >= limit}${if (clock > 0) ""","t":${clock * ++said}""" else ""},"ssid":"$ssid","limit":$limit,"band":"$band"$cueJson,"name":"","devices":3}"""
                     val bytes = (line + "\r\n").toByteArray()
                     bytes.copyInto(into)
                     return bytes.size
@@ -56,6 +58,7 @@ class HotspotBoardTest {
                         if (command.startsWith("T")) limit = command.drop(1).toInt()
                         if (command.startsWith("B") && !old) band = if (command == "B1") "ble" else "wifi"
                         if (command.startsWith("S")) ssid = command.drop(1)
+                        if (command.startsWith("C")) cue = command.drop(1).toInt()
                     }
                 }
 
@@ -193,8 +196,23 @@ class HotspotBoardTest {
     }
 
     @Test
+    fun supportsNamelessRfModeAndHackRfChannelCue() {
+        val (_, seen) = board(20, BoardTarget("", -40, BoardBand.HOTSPOT, cueChannel = 6)) { n, board ->
+            if (n == 8) board.skipNearby(true)
+            if (n == 12) board.target = board.target.copy(cueChannel = 0)
+        }
+        assertEquals("T-40\nS\nC6\nB0\n", written.first())
+        assertTrue("X\n" in written)
+        assertEquals("T-40\nS\nC0\nB0\n", written.last())
+        assertEquals("", ssid)
+        assertEquals(0, cue)
+        assertNull((seen.last() as BoardState.Hearing).ssid)
+    }
+
+    @Test
     fun refusesNamesThatCouldInjectCommands() {
-        for (bad in listOf("", "a\nT-1", "가".repeat(11))) assertThrows(IllegalArgumentException::class.java) { BoardTarget(bad, -35) }
+        for (bad in listOf("a\nT-1", "가".repeat(11))) assertThrows(IllegalArgumentException::class.java) { BoardTarget(bad, -35) }
         assertThrows(IllegalArgumentException::class.java) { BoardTarget("a", 0) }
+        assertThrows(IllegalArgumentException::class.java) { BoardTarget("", -35, cueChannel = 14) }
     }
 }
