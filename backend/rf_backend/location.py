@@ -24,10 +24,13 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS observations (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, event_id TEXT NOT NULL,
   timestamp TEXT NOT NULL, doc TEXT NOT NULL, UNIQUE (event_id, timestamp));
+CREATE INDEX IF NOT EXISTS observations_by_session ON observations (session, seq);
 CREATE TABLE IF NOT EXISTS estimates (
   seq INTEGER PRIMARY KEY AUTOINCREMENT, session TEXT NOT NULL, event_id TEXT NOT NULL,
   timestamp TEXT NOT NULL, received REAL NOT NULL, doc TEXT NOT NULL,
   UNIQUE (event_id, timestamp));
+CREATE INDEX IF NOT EXISTS estimates_by_event ON estimates (event_id, seq);
+CREATE INDEX IF NOT EXISTS estimates_by_session ON estimates (session, seq);
 """
 
 
@@ -92,15 +95,17 @@ class LocationStore:
             if doc["timestamp"] < last["timestamp"]:
                 return "ignored"
         with self.service.transaction():
-            self._save(doc)
+            self._save(doc, validate=False)
         return "applied"
 
-    def _save(self, doc: dict[str, Any]) -> None:
+    def _save(self, doc: dict[str, Any], *, validate: bool = True) -> None:
+        if validate:
+            check(LOCATION_ESTIMATE, doc, "estimate")
         self.db.execute(
             "INSERT INTO estimates (session, event_id, timestamp, received, doc) "
             "VALUES (?, ?, ?, ?, ?)",
             (doc["session_id"], doc["event_id"], doc["timestamp"], self.service.now(),
-             _dumps(check(LOCATION_ESTIMATE, doc, "estimate"))),
+             _dumps(doc)),
         )
         self.service.mark_changed("location")
 

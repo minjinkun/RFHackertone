@@ -25,9 +25,10 @@ python3 -m venv .venv
 # 1. 서버. A의 이벤트를 받으려면 RF_EVENT_SOURCE=model이 필요하다.
 RF_EVENT_SOURCE=model .venv/bin/python -m rf_backend --port 8000
 
-# 2. 다른 터미널에서 모델이 60초 분량의 기록을 재생한다. 30초쯤에 경고가 난다.
-.venv/bin/rf-model send model/logatec/lstm.joblib model/logatec/continuous_105.jsonl \
-  --url http://127.0.0.1:8000 --mode REPLAY --interval 1 --end-session
+# 2. 다른 터미널에서 실측 HackRF Pro 스펙트럼 세션을 B 서버로 재생한다.
+.venv/bin/python model/hackrf_spectrum/replay_to_backend.py \
+  --zip model/hackrf_spectrum/measured_v2/hackrf_20261223T173951Z-60fb4e_corner-active-01_2.4g_active_hotspot.zip \
+  --url http://127.0.0.1:8000 --interval 0.5 --end-session
 
 # 3. 앱을 휴대폰에 설치하고 USB로 서버에 잇는다. 앱의 서버 주소는 localhost로 넣는다.
 gradle -p app :mobile:installDebug
@@ -42,7 +43,7 @@ adb reverse tcp:8000 tcp:8000
 시험은 부분별로 돌린다.
 
 ```bash
-.venv/bin/python -m pytest -q tests preprocessing
+.venv/bin/python -m pytest -q tests model/hackrf_spectrum
 (cd backend && ../.venv/bin/python -m pytest -q)
 gradle -p app :mobile:testDebugUnitTest :scan:testDebugUnitTest
 (cd dashboard && npm ci && npm run build && npm test)
@@ -81,7 +82,7 @@ gradle -p app :mobile:testDebugUnitTest :scan:testDebugUnitTest
 
 ## A 개발 명령
 
-[**LSTM 시연 시작하기**](model/logatec/README.md)에서 학습한 모델로 같은 구간의 원본과 합성 신호를 재생하고, B 대시보드에 경고를 띄울 수 있다.
+[**HackRF Pro 스펙트럼 ML & ESP32 채널 큐잉**](model/hackrf_spectrum/README.md)과 [**A10 10세션 통합 평가 보고서**](model/hackrf_spectrum/A10_EVALUATION_REPORT.md)에서 실측 스펙트럼 기반 이상 탐지, 채널 지목, B 대시보드 재생을 실행할 수 있다.
 
 규칙 기반 탐지와 ML을 비교하려면 설치 후 `rf-model benchmark --demo`를 실행한다. [실험 방법과 합성 데이터 그래프](docs/BENCHMARK.md)에서 실측 파일로 실행하는 방법도 확인할 수 있다.
 

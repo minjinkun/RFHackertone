@@ -137,7 +137,14 @@ fun RoomEditScreen(
                 Choices(List(MAX_SEATS) { "${it + 1}석" }, layout.sameSeats()?.minus(1), { change(layout.allSeats(it + 1)) }, Modifier.weight(1f))
             }
         }
-        Hint(if (setup.working) "사진에 맞춰 다시 찾는 중입니다" else mode.hint, Modifier.padding(horizontal = EdgePadding, vertical = 6.dp))
+        Row(Modifier.fillMaxWidth().padding(start = EdgePadding, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Hint(if (setup.working) "사진에 맞춰 다시 찾는 중입니다" else mode.hint, Modifier.weight(1f).padding(vertical = 6.dp))
+            // 뒷줄을 못 보고 끝낸 구조도는 빈 칸이 많다. 거의 모두 책상이라 한 번에 채우고 아닌 것만 빼는 편이 빠르다.
+            val gaps = layout.gaps()
+            if (mode == Edit.DESK && gaps > 0 && !setup.working) {
+                TextButton({ change(layout.fillGaps()) }, Modifier.heightIn(min = 48.dp)) { Text("빈 칸 ${gaps}개 채우기", style = MaterialTheme.typography.labelLarge) }
+            }
+        }
         EditMap(
             layout,
             Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
@@ -188,7 +195,7 @@ private fun RoomHeader(layout: ClassroomLayout, setup: SetupState, onRooms: () -
 }
 
 private fun savedState(layout: ClassroomLayout, setup: SetupState): String {
-    val missing = layout.rows * layout.cols - layout.desks.count { it.found }
+    val missing = layout.gaps()
     val size = "${layout.seats().size}석" + if (missing > 0) ", 빈 칸 $missing" else ""
     val saved = setup.rooms.named(setup.room)
     return when {
@@ -269,7 +276,7 @@ fun EditMap(
 ) {
     val text = rememberTextMeasurer()
     val names = remember(layout) { layout.seats().associate { Triple(it.desk.row, it.desk.col, it.indexInDesk) to it.id } }
-    val missing = layout.rows * layout.cols - layout.desks.count { it.found }
+    val missing = layout.gaps()
     Zoomable(
         modifier,
         zoomable = !ends,
