@@ -244,7 +244,8 @@ private fun RestReadout(events: List<RfEvent>, monitor: MonitorState) {
         monitor.snapshot.model.status == ModelStatus.WARMING -> Readout("준비 중") to "모델이 준비되면 신호를 살핍니다"
         monitor.snapshot.model.status != ModelStatus.READY -> Readout("멈춤") to "모델이 꺼져 신호를 살피지 못합니다. 서버를 확인해 주세요"
         monitor.snapshot.session.mode == SessionMode.BASELINE -> Readout("측정 중") to "평소 신호를 재고 있습니다. 시험이 시작되면 이 신호와 비교합니다"
-        else -> Readout("평소") to "다른 신호가 없습니다. ${ago(monitor.now, received)}에 받았습니다"
+        // 놓친 신호가 있을 수 있어 "없다"고 하지 않는다.
+        else -> Readout("평소") to "평소와 다른 신호를 찾지 못했습니다. ${ago(monitor.now, received)}에 받았습니다"
     }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp)) {
         ReadoutRow(readout, listOf(readout.big, readout.side, readout.request).filter(String::isNotEmpty).joinToString(" "), seconds = null, now = false)
