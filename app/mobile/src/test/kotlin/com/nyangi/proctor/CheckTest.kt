@@ -8,19 +8,18 @@ import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.DeskRecognizer
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.Listening
+import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.PhotoCamera
 import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.data.CheckMemory
-import com.nyangi.proctor.data.RoomListener
-import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.example
 import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.route.metersOf
 import com.nyangi.proctor.route.planMeasurement
 import com.nyangi.proctor.scan.DeviceReading
-import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
 import java.time.Instant
@@ -29,9 +28,7 @@ import kotlin.math.log10
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -40,7 +37,6 @@ import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -68,25 +64,7 @@ class CheckTest {
         return reading(key, power - 24 * log10(hypot(hypot(x - sx, y - sy), .5)), kind)
     }
 
-    private inner class FakeListener : RoomListener {
-        var trouble = emptySet<ScanProblem>()
-        var running = 0
-        var answer: suspend (String) -> ZoneMeasurement = { zone(emptyList()) }
-        override fun problems() = trouble
-
-        /** 실제 스캐너처럼 겹쳐 돌리면 죽는다. */
-        override suspend fun run() = try { check(++running == 1) { "이미 스캔 중" }; awaitCancellation() } finally { running-- }
-        override suspend fun measure(zoneId: String) = answer(zoneId)
-    }
-
-    private val meter = FakeListener()
-
-    /** 위치를 찾을 때 재는 장치. 점검과 같은 비밀값을 쓰는 것으로 친다. */
-    private val board = object : SignalMeter {
-        override val problem = flowOf(null)
-        override fun askPermission() = Unit
-        override suspend fun measure(zoneId: String) = meter.answer(zoneId)
-    }
+    private val meter = FakeMeter { zone(emptyList()) }
 
     private fun start() = AppViewModel(
         prefs,
@@ -98,10 +76,10 @@ class CheckTest {
         object : DeskRecognizer {
             override suspend fun recognize(photos: List<CapturedPhoto>, rows: Int?, cols: Int?): ClassroomLayout = error("모델 없음")
         },
-        ::example, meter = board, listener = meter, clock = { time },
+        ::example, meter = meter, clock = { time },
     )
 
-    private fun AppViewModel.check(vararg devices: DeviceReading, unmeasured: Set<SignalKind> = emptySet()): RoomCheck {
+    private fun AppViewModel.check(vararg devices: DeviceReading, unmeasured: Set<SignalKind> = setOf(SignalKind.BLE)): RoomCheck {
         meter.answer = { zone(devices.toList(), unmeasured) }
         openCheck()
         measureCheck()
@@ -118,35 +96,35 @@ class CheckTest {
     fun `점검한 뒤 새로 나타난 핫스팟이 더 센 기기보다 먼저 나온다`() {
         val model = start()
         model.editLayout(room)
-        model.check(reading("공유기", -50.0), reading("이어폰", -60.0, SignalKind.BLE))
+        model.check(reading("공유기", -50.0))
         model.closeCheck()
-        assertEquals(0, meter.running)
 
         meter.answer = { id ->
             val stop = stops[id.toInt()]
             zone(listOf(
                 heard("공유기", GridPoint(1f, 1f), stop, power = -30.0),
-                heard("이어폰", GridPoint(5f, 3f), stop, power = -35.0, kind = SignalKind.BLE),
-                heard("처음 듣는 이어폰", GridPoint(5f, 1f), stop, power = -35.0, kind = SignalKind.BLE),
+                heard("이어폰", GridPoint(5f, 1f), stop, power = -35.0, kind = SignalKind.BLE),
                 heard("핫스팟", GridPoint(3f, 3f), stop, power = -50.0),
                 heard("먼 공유기", GridPoint(3f, 1f), stop, power = -80.0),
             ))
         }
-        model.startSurvey(stops)
-        for (i in 0..2) {
-            model.measureStop(i)
-            runBlocking { withTimeout(20_000) { model.survey.first { i in it!!.measured } } }
+        fun found(): List<Pair<String?, Arrival?>> {
+            model.startSurvey(stops)
+            for (i in 0..2) {
+                model.measureStop(i)
+                runBlocking { withTimeout(20_000) { model.survey.first { i in it!!.measured } } }
+            }
+            return model.survey.value!!.devices.map { it.name to it.arrival }
         }
-        val found = model.survey.value!!.devices.associate { it.name to it.arrival }
-        assertEquals("이름 핫스팟", model.survey.value!!.devices.first().name)
-        assertEquals(
-            mapOf(
-                "이름 핫스팟" to Arrival.NEW, "이름 공유기" to Arrival.BEFORE, "이름 이어폰" to Arrival.BEFORE,
-                // 주소가 바뀐 이어폰과 들렸다 안 들렸다 하는 약한 신호는 새로 왔다고 하지 않는다.
-                "이름 처음 듣는 이어폰" to Arrival.UNKNOWN, "이름 먼 공유기" to Arrival.UNKNOWN,
-            ),
-            found,
-        )
+        val found = found()
+        assertEquals("이름 핫스팟", found.first().first)
+        // 주소가 바뀌는 이어폰과 들렸다 안 들렸다 하는 약한 신호는 새로 왔다고 하지 않는다.
+        assertEquals(mapOf("이름 핫스팟" to Arrival.NEW, "이름 공유기" to Arrival.BEFORE, "이름 이어폰" to Arrival.UNKNOWN, "이름 먼 공유기" to Arrival.UNKNOWN), found.toMap())
+
+        // 다른 보드는 같은 기기도 다른 값으로 알려 준다. 점검한 기기를 하나도 못 들었으면 새것이라고 하지 않는다.
+        meter.ever = setOf("핫스팟", "이어폰")
+        meter.answer = { id -> zone(listOf(heard("핫스팟", GridPoint(3f, 3f), stops[id.toInt()], power = -50.0))) }
+        assertEquals(listOf<Pair<String?, Arrival?>>("이름 핫스팟" to Arrival.UNKNOWN), found())
     }
 
     @Test
@@ -170,13 +148,11 @@ class CheckTest {
         val model = start()
         model.editLayout(room)
         assertFalse(model.check.value.done)
-        model.check(reading("a", -70.0), reading("b", -60.0), unmeasured = setOf(SignalKind.BLE))
-        assertEquals(setOf(SignalKind.BLE), model.check.value.unmeasured)
+        model.check(reading("a", -70.0), reading("b", -60.0))
         time += 60_000
         val two = model.check(reading("a", -40.0), reading("c", -80.0))
         assertEquals(Triple(2, 3, time), Triple(two.spots, two.count, two.at))
         assertEquals(listOf("a" to -40, "b" to -60, "c" to -80), two.devices.map { it.key to it.strongestDbm })
-        assertTrue(two.unmeasured.isEmpty())
 
         time += RoomCheck.ADD_WITHIN_MS + 1
         val again = model.check(reading("d", -50.0))
@@ -185,14 +161,10 @@ class CheckTest {
     }
 
     @Test
-    fun `앱을 다시 켜도 이어지지만 이름은 남기지 않고, 지우거나 오래되면 비밀값까지 버린다`() {
+    fun `앱을 다시 켜도 이어지지만 이름은 남기지 않고, 오래되면 버린다`() {
         fun memory() = CheckMemory(prefs) { time }
-        fun CheckMemory.key() = deviceKeys.keyOf(SignalKind.WIFI_AP, "AA:BB:CC:DD:EE:FF")
-        assertNotEquals("점검하지 않으면 켤 때마다 다르다", memory().key(), memory().key())
-
-        val first = memory()
-        first.add(zone(listOf(reading("a", -50.0), reading("b", -50.0))))
-        assertEquals(first.key(), memory().key())
+        memory().add(zone(listOf(reading("a", -50.0), reading("b", -50.0))))
+        assertEquals(setOf("a", "b"), memory().baseline()!!.keys)
         assertFalse(prefs.all.values.any { "이름" in "$it" })
         val model = start()
         assertEquals(RoomCheck(1, time, 2), model.check.value)
@@ -201,7 +173,10 @@ class CheckTest {
         model.openCheck()
         assertFalse(model.check.value.done)
         assertNull(memory().baseline())
-        assertNotEquals(first.key(), memory().key())
+        assertFalse(prefs.contains("check"))
+        // 예전 앱이 다른 모양으로 남긴 것은 버린다.
+        prefs.edit().putString("check", """{"secret":"AA==","baseline":{"keys":["a"],"kinds":["BLE"],"spots":1,"at":$time}}""").commit()
+        assertNull(memory().baseline())
         assertFalse(prefs.contains("check"))
     }
 
@@ -221,18 +196,26 @@ class CheckTest {
     }
 
     @Test
-    fun `재지 못하면 점검한 것으로 치지 않고, 재다 닫으면 멈춘다`() {
+    fun `보드가 없거나 끊기면 점검한 것으로 치지 않고, 재다 닫으면 멈춘다`() {
         val model = start()
         model.editLayout(room)
-        meter.trouble = setOf(ScanProblem.PERMISSION)
+        meter.follow("a")
+        meter.problem.value = MeterProblem.PERMISSION
         model.openCheck()
+        assertEquals("하나만 추적하던 중이어도 점검은 모두 듣는다", Listening(), meter.listening.value)
         model.measureCheck()
-        assertEquals(setOf(ScanProblem.PERMISSION), model.check.value.problems)
+        assertEquals(MeterProblem.PERMISSION, model.check.value.problem)
         assertFalse(model.check.value.measuring || model.check.value.done)
-        meter.trouble = emptySet()
+        model.askForBoard()
+        assertNull(model.check.value.problem)
 
         val failed = model.check(unmeasured = SignalKind.entries.toSet())
         assertTrue(failed.error != null && !failed.done)
+
+        meter.follow("a")
+        meter.busy = true
+        assertTrue("하나만 들은 것을 교실 전체로 기억하지 않는다", model.check(reading("a", -50.0)).run { error != null && !done })
+        meter.busy = false
 
         val waiting = CompletableDeferred<ZoneMeasurement>()
         meter.answer = { waiting.await() }
@@ -241,16 +224,5 @@ class CheckTest {
         model.closeCheck()
         waiting.complete(zone(listOf(reading("a", -50.0))))
         assertFalse(model.check.value.measuring || model.check.value.done)
-        assertEquals(0, meter.running)
-
-        // 닫자마자 다시 열거나 두 번 열어도 스캔이 겹치지 않고, 위치 재기는 다른 장치라 점검을 멈추지 않는다.
-        model.openCheck()
-        model.openCheck()
-        assertEquals(1, meter.running)
-        model.startSurvey(stops)
-        model.endSurvey()
-        assertEquals("점검 화면이 아직 듣고 있다", 1, meter.running)
-        model.closeCheck()
-        assertEquals(0, meter.running)
     }
 }

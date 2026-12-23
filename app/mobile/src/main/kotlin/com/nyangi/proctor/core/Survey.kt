@@ -1,5 +1,7 @@
 package com.nyangi.proctor.core
 
+import com.nyangi.proctor.scan.BoardBand
+
 /** ESP32로 잴 수 없게 하는 문제. 하나만 있다. */
 enum class MeterProblem {
     UNPLUGGED,
@@ -9,12 +11,24 @@ enum class MeterProblem {
     /** 꽂혀 있지만 값을 보내지 않는다. */
     SILENT,
 
-    /** 보드가 블루투스를 듣고 있다. 가장 센 기기가 계속 바뀌어 한 기기의 위치를 구할 수 없다. */
-    WRONG_BAND,
+    /** 핫스팟 하나만 듣던 예전 펌웨어다. */
+    OUTDATED,
 
-    /** 감시할 핫스팟이 꺼져 있거나 5GHz다. */
-    NO_HOTSPOT,
+    /** 고른 대역에서 아무것도 들리지 않는다. 기기가 없다는 뜻은 아니다. */
+    NOTHING_HEARD,
+
+    /** 하나만 추적하는데 그 기기가 들리지 않는다. */
+    FOCUS_LOST,
 }
+
+/** 보드가 지금 듣는 것. 무선 회로가 하나라 한 번에 한 대역만 듣는다. */
+data class Listening(
+    val band: BoardBand = BoardBand.HOTSPOT,
+    /** 하나만 추적하면 그 [FoundDevice.key]. null이면 대역의 기기를 모두 듣는다. */
+    val focus: String? = null,
+    /** 추적하는 기기가 스스로 알린 이름. */
+    val name: String? = null,
+)
 
 enum class WalkPhase { READY, WALKING, /** 걸은 길 전체로 다시 계산하는 중 */ WORKING, DONE }
 
@@ -34,7 +48,7 @@ data class WalkState(
     val spots: Int = 0,
 )
 
-/** ESP32를 꽂은 휴대폰을 들고 정해진 지점을 돌며 핫스팟의 위치를 찾는 일의 진행 상태. */
+/** ESP32를 꽂은 휴대폰을 들고 교실을 돌며 주변 기기의 위치를 찾는 일의 진행 상태. */
 data class SurveyState(
     /** 잴 지점. 측정 경로의 번호 순서와 같다. */
     val stops: List<GridPoint>,
@@ -51,6 +65,7 @@ data class SurveyState(
     val error: String? = null,
     /** 멈춰서 재는 동안에는 null. */
     val walk: WalkState? = null,
+    val listening: Listening = Listening(),
 ) {
     /** 다음에 갈 지점. 모두 쟀으면 null. */
     val next get() = stops.indices.firstOrNull { it !in measured }
@@ -81,4 +96,6 @@ data class FoundDevice(
     val outsideChance: Double,
     /** 시험 전 점검에 비추어 본 것. 점검하지 않았으면 null. */
     val arrival: Arrival? = null,
+    /** 2.4GHz 채널. 블루투스는 채널을 옮겨 다녀 null. */
+    val channel: Int? = null,
 )

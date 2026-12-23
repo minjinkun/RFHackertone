@@ -10,7 +10,7 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 
-/** 이 폰이 들을 수 있는 신호. 공유기에 접속한 기기와 LTE/5G 기기는 들을 수 없다. */
+/** 폰이나 ESP32 보드가 들을 수 있는 신호. 공유기에 접속한 기기와 LTE/5G 기기는 들을 수 없다. */
 enum class SignalKind {
     /** 블루투스 광고 */
     BLE,
@@ -32,6 +32,8 @@ data class DeviceReading(
     @SerialName("sample_count") val sampleCount: Int,
     /** 블루투스 광고에 담긴 제조사 번호. 핫스팟은 비어 있다. */
     @SerialName("manufacturer_ids") val manufacturerIds: List<Int>,
+    /** ESP32 보드로 들은 2.4GHz 핫스팟의 채널. 폰으로 쟀거나 블루투스면 null */
+    val channel: Int? = null,
 )
 
 /** 걸으면서 볼 기기 하나의 지금 세기. */
@@ -64,8 +66,13 @@ data class ZoneMeasurement(
     val unmeasured: Set<SignalKind>,
     /** 신호가 센 순서 */
     val devices: List<DeviceReading>,
+    /** 이 기기 하나만 추적하며 쟀으면 그 [DeviceReading.deviceKey]. 다른 기기는 안 들린 것이 아니라 듣지 않은 것이다. */
+    @SerialName("focus_key") val focusKey: String? = null,
 ) {
     fun toJson(): String = Json.encodeToString(serializer(), this)
+
+    /** 이 구역에서 그 기기를 들으려고 했는지. 거짓이면 들리지 않은 것이 아니라 모르는 것이다. */
+    fun listenedFor(deviceKey: String, kind: SignalKind) = kind !in unmeasured && (focusKey == null || focusKey == deviceKey)
 }
 
 internal object InstantText : KSerializer<Instant> {

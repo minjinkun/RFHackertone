@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,7 +42,7 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.FoundDevice
 import com.nyangi.proctor.core.GridPoint
-import com.nyangi.proctor.core.MeterProblem
+import com.nyangi.proctor.core.Listening
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.CIRCLE_CHANCE
@@ -54,15 +53,13 @@ import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.route.RouteRequest
 import com.nyangi.proctor.route.planRoute
 import com.nyangi.proctor.route.podiumPoint
+import com.nyangi.proctor.scan.BoardBand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** [stop]은 지금 재거나 다음에 잴 지점이다. */
 fun SurveyState.readout(stop: Int?): Readout = when {
-    problem == MeterProblem.PERMISSION -> Readout("권한", request = "필요")
-    problem == MeterProblem.NO_HOTSPOT -> Readout("신호", request = "없음")
-    problem == MeterProblem.WRONG_BAND -> Readout("대역", request = "바꾸기")
-    problem != null -> Readout("보드", request = "필요")
+    problem != null -> problem.readout()
     measuring != null -> Readout("${measuring + 1}번", "재는 중", "멈춰 있기")
     stop == null -> Readout("${stops.size}곳", "모두", "쟀습니다")
     stop in measured -> Readout("${stop + 1}번", "지점으로", "다시 가기")
@@ -76,15 +73,20 @@ val FoundDevice.isOutside get() = outsideChance > 0.5
 internal val FoundDevice.canPin get() = !isOutside && place.center != null
 
 val FoundDevice.kind get() = if (bluetooth) "블루투스" else "Wi-Fi"
-val FoundDevice.title get() = name?.takeIf(String::isNotBlank) ?: "이름 없는 $kind 기기"
+val FoundDevice.title get() = deviceTitle(name, bluetooth)
 
-/** 시험 전 점검에 비추어 본 말. 점검하지 않았으면 null. */
-val FoundDevice.arrivalWord
-    get() = when (arrival) {
+/** 기기가 알린 이름. 숨긴 기기는 어떤 신호인지만 쓴다. */
+fun deviceTitle(name: String?, bluetooth: Boolean) = name?.takeIf(String::isNotBlank) ?: "이름 없는 ${if (bluetooth) "블루투스" else "Wi-Fi"} 기기"
+
+/** 이름이 같거나 없는 기기를 가릴 수 있게 채널도 쓴다. */
+fun signalLine(bluetooth: Boolean, channel: Int?, dbm: Int) = "${if (bluetooth) "블루투스" else channel?.let { "${it}번 채널" } ?: "Wi-Fi"}, $dbm dBm"
+
+/** 시험 전 점검에 비추어 본 말. */
+val Arrival.word
+    get() = when (this) {
         Arrival.NEW -> "점검 뒤 새로 나타남"
         Arrival.BEFORE -> "점검 때도 있었음"
         Arrival.UNKNOWN -> "점검 때 있었는지 모름"
-        null -> null
     }
 
 /** 고른 기기를 두고 넘겨짚지 않게 하는 말. 원래 있던 기기도 안전하다고 하지 않는다. */
@@ -106,7 +108,7 @@ internal val FoundDevice?.note
 val FoundDevice.whereWord get() = if (isOutside) "교실 밖일 수 있음" else place.label
 
 /**
- * ESP32를 꽂은 휴대폰을 들고 지점을 돌며 핫스팟의 위치를 찾는다. 걷는 동안 힐끗 보므로 지금 할 일 하나만 크게 쓴다.
+ * ESP32를 꽂은 휴대폰을 들고 지점을 돌며 주변 기기의 위치를 찾는다. 걷는 동안 힐끗 보므로 지금 할 일 하나만 크게 쓴다.
  *
  * [monitor]의 지금 확인할 이벤트는 이 화면을 보는 동안에도 놓치지 않게 알린다. [onPin]에는 이벤트 ID와 고른 기기를 넘긴다.
  */
@@ -150,7 +152,7 @@ fun SurveyScreen(
         val mapHeight = layout.mapHeight(maxWidth - 24.dp, maxHeight - around)
         val notice = @Composable { if (waiting > 0) Notice(checkWord(waiting), now = monitor?.connection != Connection.LOST, onBack, tag = monitor?.sourceTag()) }
         Column {
-            TopBar("핫스팟 위치 찾기", onBack) {
+            TopBar("기기 위치 찾기", onBack) {
                 TextButton({ if (survey.measured.isEmpty()) onEnd() else ending = true }, Modifier.heightIn(min = 48.dp)) {
                     Text("끝내기", style = MaterialTheme.typography.labelLarge)
                 }
@@ -235,9 +237,17 @@ internal fun PickEvent(device: FoundDevice, monitor: MonitorState, events: List<
     }
 }
 
+/** 무엇을 듣는지. 뒤에 "들으며"가 온다. */
+internal val Listening.word
+    get() = when {
+        focus != null -> "${name ?: "고른 기기"} 하나만"
+        band == BoardBand.BLE -> "블루투스 기기를 모두"
+        else -> "핫스팟과 공유기를 모두"
+    }
+
 private fun guide(survey: SurveyState, stop: Int?, elapsed: Long): String = when {
     survey.problem != null -> "풀리면 바로 잴 수 있습니다"
-    survey.measuring != null && elapsed < SurveyState.SECONDS -> "이 자리에 가만히 서 있어 주세요. ${SurveyState.SECONDS}초 걸립니다"
+    survey.measuring != null && elapsed < SurveyState.SECONDS -> STAND_STILL
     survey.measuring != null -> "위치를 계산하는 중입니다"
     survey.error != null -> survey.error
     stop == null -> "구조도의 지점을 누르면 다시 잴 수 있습니다"
@@ -254,13 +264,18 @@ internal fun FoundDevice.spot() = Spot(key, RfState.NORMAL, place, current = tru
 private fun Found(survey: SurveyState, selected: FoundDevice?, onSelect: (FoundDevice) -> Unit) {
     val left = SurveyState.MIN_STOPS - survey.measured.size
     if (left > 0) return Hint("${left}곳${if (survey.measured.isEmpty()) "을" else " 더"} 재면 기기의 위치가 나옵니다", Modifier.padding(horizontal = EdgePadding))
-    if (survey.devices.isEmpty()) return Column(Modifier.padding(horizontal = EdgePadding)) {
+    FoundList(survey.devices, selected, selected.note, onSelect)
+}
+
+@Composable
+internal fun FoundList(devices: List<FoundDevice>, selected: FoundDevice?, note: String, onSelect: (FoundDevice) -> Unit) {
+    if (devices.isEmpty()) return Column(Modifier.padding(horizontal = EdgePadding)) {
         Sentence("위치를 구할 만큼 들린 기기가 없습니다", style = MaterialTheme.typography.titleMedium)
-        Hint("같은 핫스팟을 ${SurveyState.MIN_STOPS}곳 넘게 재야 합니다")
+        Hint("같은 기기가 ${SurveyState.MIN_STOPS}곳 넘게 들려야 합니다. 기기가 없다는 뜻은 아닙니다")
     }
-    Hint(selected.note, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 6.dp))
+    Hint(note, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 6.dp))
     LazyColumn(Modifier.fillMaxWidth()) {
-        items(survey.devices, key = { it.key }) { DeviceRow(it, it == selected) { onSelect(it) } }
+        items(devices, key = { it.key }) { DeviceRow(it, it == selected) { onSelect(it) } }
     }
 }
 
@@ -277,9 +292,9 @@ internal fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
         Column(Modifier.weight(1f)) {
             Text(device.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             // 점검했으면 신호 세기보다 그때도 있었는지가 먼저다. 새로 나타난 것만 밝게 쓴다.
-            val arrival = device.arrivalWord
-            if (arrival == null) Hint("${device.kind}, 신호 세기 ${device.strongestDbm} dBm")
-            else Hint("$arrival, ${device.kind}", color = if (device.arrival == Arrival.NEW) Bright else Dim)
+            val arrival = device.arrival
+            if (arrival == null) Hint(signalLine(device.bluetooth, device.channel, device.strongestDbm))
+            else Hint("${arrival.word}, ${device.kind}", color = if (arrival == Arrival.NEW) Bright else Dim)
         }
         Sentence(
             device.whereWord,
@@ -287,37 +302,4 @@ internal fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
             if (device.isOutside) Dim else Bright,
             MaterialTheme.typography.titleMedium.copy(textAlign = TextAlign.End),
         )
-    }
-
-/** 풀어야 할 문제 하나. 보드를 꽂거나 핫스팟을 켜면 저절로 넘어간다. */
-@Composable
-internal fun Problem(problem: MeterProblem, onAskPermission: () -> Unit, modifier: Modifier) = Column(modifier) {
-    LineRow(Modifier) {
-        Column(Modifier.weight(1f)) {
-            Sentence(problem.title, style = MaterialTheme.typography.titleMedium)
-            Hint(problem.help)
-        }
-    }
-    Spacer(Modifier.weight(1f))
-    if (problem == MeterProblem.PERMISSION) MainButton("USB 사용 허용", onAskPermission, Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 12.dp))
-}
-
-private val MeterProblem.title
-    get() = when (this) {
-        MeterProblem.UNPLUGGED -> "ESP32를 꽂아 주세요"
-        MeterProblem.WRONG_PORT -> "보드의 다른 단자에 꽂혔습니다"
-        MeterProblem.PERMISSION -> "USB 사용을 허용해 주세요"
-        MeterProblem.SILENT -> "보드의 응답을 기다리는 중입니다"
-        MeterProblem.WRONG_BAND -> "블루투스를 듣고 있습니다"
-        MeterProblem.NO_HOTSPOT -> "핫스팟을 찾는 중입니다"
-    }
-
-private val MeterProblem.help
-    get() = when (this) {
-        MeterProblem.UNPLUGGED -> "휴대폰과 데이터가 되는 USB-C 케이블로 잇습니다"
-        MeterProblem.WRONG_PORT -> "USB라고 적힌 단자에 꽂아 주세요"
-        MeterProblem.PERMISSION -> "허용해야 보드가 잰 값을 읽을 수 있습니다"
-        MeterProblem.SILENT -> "계속 이러면 보드에 hotspot_alarm 펌웨어를 넣었는지 확인해 주세요"
-        MeterProblem.WRONG_BAND -> "위치는 핫스팟만 찾을 수 있습니다. 아래의 신호 감시에서 2.4GHz 핫스팟을 골라 주세요"
-        MeterProblem.NO_HOTSPOT -> "아래의 신호 감시에서 이름을 확인하고, 2.4GHz로 켜져 있는지 봐 주세요"
     }

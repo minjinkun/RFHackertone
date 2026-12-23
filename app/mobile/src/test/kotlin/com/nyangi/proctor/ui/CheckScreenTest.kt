@@ -15,6 +15,7 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.HeardDevice
+import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.Samples
@@ -22,8 +23,6 @@ import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.data.SessionInfo
 import com.nyangi.proctor.data.SessionStatus
-import com.nyangi.proctor.scan.ScanProblem
-import com.nyangi.proctor.scan.SignalKind
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -47,6 +46,7 @@ class CheckScreenTest {
     private val calls = mutableListOf<String>()
     private val actions = object : AppActions by Samples.NoActions {
         override fun openCheck() { calls += "open" }
+        override fun askForBoard() { calls += "ask" }
         override fun measureCheck() { calls += "measure" }
         override fun closeCheck() { calls += "close" }
         override fun clearCheck() { calls += "clear"; check = RoomCheck() }
@@ -64,7 +64,7 @@ class CheckScreenTest {
         check = state
         monitor = events
         compose.setContent {
-            NyangiTheme { Surface { CheckScreen(check, monitor, actions::openCheck, actions::measureCheck, actions::clearCheck, { calls += "back" }, clock = { at }) } }
+            NyangiTheme { Surface { CheckScreen(check, monitor, actions::openCheck, actions::askForBoard, actions::measureCheck, actions::clearCheck, { calls += "back" }, clock = { at }) } }
         }
         compose.waitForIdle()
         assertEquals("열면 바로 들을 수 있는지 확인한다", "open", calls.first())
@@ -80,13 +80,12 @@ class CheckScreenTest {
     /** 교실에서 들리는 것과 비슷한 수. 대부분 학교 공유기다. [named]가 false면 이름을 거의 알리지 않는다. */
     private fun crowd(named: Boolean = true): RoomCheck {
         val names = listOf(
-            "예시대학교 와이파이" to 44, "예시대학교 와이파이 5G" to 38, "eduroam" to 26, "예시도서관" to 9,
+            "예시대학교 와이파이" to 44, "예시대학교 와이파이 손님" to 38, "eduroam" to 26, "예시도서관" to 9,
             "아주 긴 이름을 붙인 예시 실습실 무선 공유기 2호" to 2, "iPhone" to 3, "AndroidAP_4821" to 1, "예시네 집" to 1,
         )
         var i = 0
-        fun many(name: String?, bluetooth: Boolean, count: Int) = List(count) { HeardDevice("k${i++}", bluetooth, name.takeIf { named }, -44 - i * 7 % 46) }
-        val devices = names.flatMap { (name, count) -> many(name, false, count) } +
-            many("예시 이어폰 Pro", true, 1) + many("예시 시계", true, 1) + many(null, false, 9) + many(null, true, 17)
+        fun many(name: String?, count: Int) = List(count) { HeardDevice("k${i++}", name.takeIf { named }, -44 - i * 7 % 46) }
+        val devices = names.flatMap { (name, count) -> many(name, count) } + many(null, 28)
         return RoomCheck(RoomCheck.GOOD_SPOTS, Samples.now - 60_000, devices.size, devices.sortedByDescending { it.strongestDbm })
     }
 
@@ -160,7 +159,7 @@ class CheckScreenTest {
     fun crowd_whole() {
         open(crowd())
         compose.onNodeWithText("44대, ", substring = true).assertIsDisplayed()
-        compose.onNodeWithText("이름 없는 신호 26개").assertIsDisplayed()
+        compose.onNodeWithText("이름 없는 신호 28개").assertIsDisplayed()
         shoot("check-crowd-whole")
     }
 
@@ -172,21 +171,18 @@ class CheckScreenTest {
     fun crowd_big() { RuntimeEnvironment.setFontScale(1.5f); open(crowd(), Samples.quiet); shoot("big-check") }
 
     @Test
-    fun `앱을 다시 켜면 개수만 남고 재지 못한 것을 없다고 하지 않는다`() {
+    fun `앱을 다시 켜면 개수만 남는다`() {
         open(Samples.checkRemembered)
         compose.onNodeWithText("134개 신호 기억함").assertExists()
         compose.onNodeWithText("이름은 저장하지 않아 개수만 남았습니다").assertExists()
-        compose.onNodeWithText("Wi-Fi는 재지 못했습니다").assertExists()
-        compose.onNodeWithText("신호가 없는 것이 아니라 모르는 것입니다", substring = true).assertExists()
-        // 오래 지난 뒤 이어서 재면 앞의 것이 지워진다.
-        compose.onNodeWithText("한 번 더 재기").assertDoesNotExist()
         shoot("check-remembered")
         // 다 쟀으면 돌아가는 것이 먼저다.
         val main = { compose.onNodeWithText("감독 화면으로").fetchSemanticsNode().boundsInRoot.left < compose.onNodeWithText("처음부터 다시").fetchSemanticsNode().boundsInRoot.left }
-        assertFalse(main())
-        check = check.copy(unmeasured = emptySet())
-        compose.waitForIdle()
         assertTrue(main())
+        // 모자란 채로 시간이 지났으면 다시 점검하는 것이 먼저다.
+        check = check.copy(spots = 2)
+        compose.waitForIdle()
+        assertFalse(main())
     }
 
     @Test
@@ -197,22 +193,11 @@ class CheckScreenTest {
     }
 
     @Test
-    fun `방금 쟀는데 재지 못한 것이 있으면 한 번 더 재게 한다`() {
-        open(Samples.checkDone.copy(unmeasured = setOf(SignalKind.WIFI_AP)))
-        shoot("check-again")
-        compose.onNodeWithText("시험이 시작된 뒤입니다").assertDoesNotExist()
-        compose.onNodeWithText("한 번 더 재기").performClick()
-        assertEquals(listOf("measure"), calls)
-        monitor = Samples.quiet
-        compose.onNodeWithText("시험이 시작된 뒤입니다").assertExists()
-    }
-
-    @Test
     fun `시간이 지나면 이어서 재지 않는다`() {
         val one = Samples.checkDone.copy(spots = 1)
         assertEquals(1, one.next(one.at!! + 60_000))
         // 재는 동안 시간이 넘어가도 앞의 것이 지워지므로 조금 일찍 끊는다.
-        assertEquals(null, one.next(one.at!! + RoomCheck.ADD_WITHIN_MS - 10_000))
+        assertEquals(null, one.next(one.at!! + RoomCheck.ADD_WITHIN_MS - 5_000))
         assertEquals(0, RoomCheck().next(0))
         assertEquals(listOf("앞", "가운데", "뒤"), List(RoomCheck.GOOD_SPOTS, ::checkSpot))
         open(one, at = one.at!! + RoomCheck.ADD_WITHIN_MS)
@@ -235,15 +220,17 @@ class CheckScreenTest {
 
     /** 재는 장비를 바꿀 때 한 곳만 고치도록 재는 화면과 같은 안내를 쓴다. */
     @Test
-    fun `권한과 설정 안내는 재는 화면과 같다`() {
+    fun `보드 안내는 재는 화면과 같다`() {
         open(Samples.checkBlocked)
         compose.onNodeWithText("권한 필요").assertExists()
-        compose.onNodeWithText("권한 허용하기").assertExists()
         compose.onNodeWithText("여기서 재기").assertDoesNotExist()
         shoot("check-permission")
-        check = Samples.checkRemembered.copy(problems = setOf(ScanProblem.WIFI_OFF))
+        compose.onNodeWithText("USB 사용 허용").performClick()
+        assertEquals(listOf("ask"), calls)
+        check = Samples.checkRemembered.copy(problem = MeterProblem.UNPLUGGED)
         compose.onNodeWithText("앞서 점검한 신호 134개는 그대로 기억하고 있습니다").assertExists()
-        compose.onNodeWithText("Wi-Fi가 꺼져 있습니다").assertExists()
+        compose.onNodeWithText("ESP32를 꽂아 주세요").assertExists()
+        shoot("check-unplugged")
     }
 
     @Test
@@ -278,9 +265,8 @@ class CheckScreenTest {
         assertEquals(setOf("iPhone", "AndroidAP_4821", "예시네 집", "아주 긴 이름을 붙인 예시 실습실 무선 공유기 2호"), heard.few.map { it.name }.toSet())
         assertEquals(heard.few.sortedByDescending { it.strongestDbm }, heard.few)
         assertEquals(listOf(44, 38, 26, 9), heard.many.map { it.count })
-        assertEquals(listOf(9, 17), listOf(heard.namelessWifi, heard.namelessBluetooth))
-        assertFalse(heard.bluetooth.any { it.name == "iPhone" })
+        assertEquals(28, heard.nameless)
         // 모든 기기가 어느 한 곳에만 센다.
-        assertEquals(152, (heard.few + heard.bluetooth + heard.many).sumOf { it.count } + heard.namelessWifi + heard.namelessBluetooth)
+        assertEquals(152, (heard.few + heard.many).sumOf { it.count } + heard.nameless)
     }
 }

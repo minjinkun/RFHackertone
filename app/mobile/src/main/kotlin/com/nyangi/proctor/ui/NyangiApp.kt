@@ -83,11 +83,11 @@ fun NyangiApp(
     monitor: MonitorState?,
     actions: AppActions,
     survey: SurveyState? = null,
-    /** 점검할 장치가 없으면 null이다. */
+    /** 잴 장치가 없으면 null이다. */
     check: RoomCheck? = null,
     /** 실시간으로 책상을 찾는 것을 새로 만든다. 없으면 사진으로만 찾는다. */
     newScan: (() -> DeskScan)? = null,
-    /** USB로 꽂은 ESP32의 핫스팟 감시. [boardPlugged]는 보드를 꽂아 앱이 불릴 때마다 커진다. */
+    /** USB로 꽂은 ESP32의 신호 감시. [boardPlugged]는 보드를 꽂아 앱이 불릴 때마다 커진다. */
     board: BoardPanel? = null,
     boardPlugged: Int = 0,
     cameraPreview: @Composable (Modifier) -> Unit,
@@ -201,12 +201,12 @@ fun NyangiApp(
                     val walk = survey.walk
                     // 붙인 결과를 바로 보고, 잘못 붙였으면 그 자리에서 뗀다.
                     val pin = { eventId: String, device: FoundDevice -> actions.pinDevice(eventId, device.key); under = SURVEY; page = eventId }
-                    if (walk != null) WalkScreen(layout, survey, walk, monitor, actions::startWalk, actions::finishWalk, actions::prepareWalk, pin, actions::recheckSurvey, end, close, Modifier.weight(1f))
-                    else SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::recheckSurvey, end, close, Modifier.weight(1f), onWalk = { actions.prepareWalk() })
+                    if (walk != null) WalkScreen(layout, survey, walk, monitor, actions::startWalk, actions::finishWalk, actions::prepareWalk, pin, actions::askForBoard, end, close, Modifier.weight(1f), actions::walkFor)
+                    else SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::askForBoard, end, close, Modifier.weight(1f), onWalk = { actions.prepareWalk() })
                     if (board != null) BoardBar(board) { page = BOARD_FROM_SURVEY }
                 }
             }
-            CHECK -> if (check == null) LaunchedEffect(Unit) { close() } else CheckScreen(check, monitor, actions::openCheck, actions::measureCheck, actions::clearCheck, closeCheck, whole)
+            CHECK -> if (check == null) LaunchedEffect(Unit) { close() } else CheckScreen(check, monitor, actions::openCheck, actions::askForBoard, actions::measureCheck, actions::clearCheck, closeCheck, whole)
             BOARD, BOARD_FROM_SURVEY -> if (board == null) LaunchedEffect(Unit) { close() } else BoardScreen(board, back, whole)
             ROOMS -> rooms(back, whole)
             NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); close() }, back, whole, newIn)

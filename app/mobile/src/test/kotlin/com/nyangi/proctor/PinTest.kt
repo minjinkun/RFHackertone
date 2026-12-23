@@ -13,7 +13,6 @@ import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.Pin
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.data.ReviewStatus
-import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.example
 import com.nyangi.proctor.place.withPins
 import com.nyangi.proctor.route.metersOf
@@ -28,7 +27,6 @@ import kotlin.math.log10
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -79,11 +77,7 @@ class PinTest {
     }
 
     private var device = GridPoint(2f, 2f)
-    private val meter = object : SignalMeter {
-        override val problem = flowOf(null)
-        override fun askPermission() = Unit
-        override suspend fun measure(zoneId: String) = ZoneMeasurement("", Instant.EPOCH, 10_000, 2, emptySet(), listOf(heard(device, stops[zoneId.toInt()])))
-    }
+    private val meter = FakeMeter { id -> ZoneMeasurement("", Instant.EPOCH, 10_000, 2, emptySet(), listOf(heard(device, stops[id.toInt()]))) }
 
     private fun start() = AppViewModel(
         prefs,

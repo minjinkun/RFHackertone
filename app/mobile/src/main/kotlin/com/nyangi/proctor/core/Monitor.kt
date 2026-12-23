@@ -124,24 +124,27 @@ interface AppActions {
     /** 다른 감독관이 저장한 교실을 다시 받아 온다. 교실을 고르는 화면을 열 때 부른다. 서버가 없으면 아무 일도 없다. */
     fun refreshRooms()
 
-    /** 이 지점들을 돌며 재기 시작한다. 처음부터 다시 한다. 권한이나 설정 문제는 SurveyState.problems로 알린다. */
+    /** 이 지점들을 돌며 재기 시작한다. 처음부터 다시 한다. 보드의 문제는 SurveyState.problem으로 알린다. */
     fun startSurvey(stops: List<GridPoint>)
 
     /** 지금 선 곳이 [stop]번 지점이라고 보고 잰다. 이미 잰 곳이면 새 값으로 바꾼다. */
     fun measureStop(stop: Int)
 
-    /** 권한을 받거나 설정을 바꾼 뒤 다시 확인한다. */
-    fun recheckSurvey()
+    /** 보드를 쓰게 해 달라고 다시 묻는다. 재는 화면과 점검 화면이 함께 쓴다. */
+    fun askForBoard()
 
     /** 정해진 길을 걸으며 재는 준비를 한다. 재던 것은 지운다. [backOpen]은 맨 뒷줄 뒤로 지나갈 수 있는지다. */
     fun prepareWalk(backOpen: Boolean = true) = Unit
     fun startWalk() = Unit
     fun finishWalk() = Unit
 
+    /** 이 기기([FoundDevice.key]) 하나만 훨씬 자주 들으며 처음부터 다시 걷는다. null이면 모두 듣는다. */
+    fun walkFor(key: String?) = Unit
+
     /** 측정을 끝내고 결과를 지운다. */
     fun endSurvey()
 
-    /** 시험 전 점검 화면을 연다. 권한을 받거나 설정을 바꾼 뒤에도 부른다. 문제는 RoomCheck.problems로 알린다. */
+    /** 시험 전 점검 화면을 연다. 보드가 핫스팟을 모두 듣게 바꾼다. 문제는 RoomCheck.problem으로 알린다. */
     fun openCheck()
 
     /** 지금 선 자리에서 재어 기억한다. [RoomCheck.ADD_WITHIN_MS] 안에 다시 재면 앞의 것에 더한다. */
