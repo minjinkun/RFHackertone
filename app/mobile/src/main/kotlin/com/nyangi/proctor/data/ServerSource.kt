@@ -15,6 +15,8 @@ import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -34,6 +36,71 @@ fun serverUrl(address: String): HttpUrl? {
     return HttpUrl.Builder().scheme(url.scheme).host(url.host).port(if (bare) DEFAULT_PORT else url.port).build()
 }
 
+@Serializable
+data class AuthSession(
+    val token: String,
+    val username: String,
+    val role: String = "ADMIN",
+)
+
+@Serializable
+private data class LoginRequest(
+    val username: String,
+    val password: String,
+)
+
+private val authJson = Json { ignoreUnknownKeys = true }
+
+/** 서버 `/api/v1/auth/login`에 아이디·비밀번호를 보내고 Bearer 토큰을 발급받는다. */
+suspend fun loginToServer(
+    server: HttpUrl,
+    username: String,
+    password: String,
+    client: OkHttpClient = OkHttpClient(),
+): AuthSession = runInterruptible(Dispatchers.IO) {
+    val http = client.newBuilder()
+        .connectTimeout(4, TimeUnit.SECONDS)
+        .readTimeout(8, TimeUnit.SECONDS)
+        .build()
+    val body = authJson.encodeToString(LoginRequest(username.trim(), password))
+    val req = Request.Builder()
+        .url(server.newBuilder().addPathSegments("api/v1/auth/login").build())
+        .post(body.toRequestBody("application/json".toMediaType()))
+        .build()
+    http.newCall(req).execute().use { response ->
+        if (response.code == 401 || response.code == 403) {
+            throw IOException("아이디 또는 비밀번호가 맞지 않습니다.")
+        }
+        if (!response.isSuccessful) {
+            throw IOException("서버 로그인 오류입니다(${response.code}).")
+        }
+        val text = response.body.string()
+        try {
+            authJson.decodeFromString<AuthSession>(text)
+        } catch (e: Exception) {
+            throw IOException("서버 로그인 응답을 읽지 못했습니다.", e)
+        }
+    }
+}
+
+/** 서버 `/api/v1/auth/logout`에 토큰 폐기를 알린다. 실패해도 앱은 로컬 토큰을 비운다. */
+suspend fun logoutFromServer(
+    server: HttpUrl,
+    token: String,
+    client: OkHttpClient = OkHttpClient(),
+) = runInterruptible(Dispatchers.IO) {
+    val http = client.newBuilder()
+        .connectTimeout(3, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.SECONDS)
+        .build()
+    val req = Request.Builder()
+        .url(server.newBuilder().addPathSegments("api/v1/auth/logout").build())
+        .header("Authorization", "Bearer $token")
+        .post("{}".toRequestBody("application/json".toMediaType()))
+        .build()
+    runCatching { http.newCall(req).execute().close() }
+}
+
 /**
  * 팀 서버(backend/)에서 받는다. 대시보드와 위치는 스트림이 따로라서 한쪽이 끊겨도 다른 쪽은 계속 받는다.
  */
@@ -41,6 +108,7 @@ class ServerSource(
     private val server: HttpUrl,
     client: OkHttpClient = OkHttpClient(),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val token: String? = null,
 ) : MonitorSource {
     private val store = MonitorStore(SourceMode.SERVER)
     override val feed = store.feed
@@ -184,7 +252,9 @@ class ServerSource(
         store.fail(message, clock())
     }
 
-    private fun request(path: String) = Request.Builder().url(server.newBuilder().addPathSegments(path).build())
+    private fun request(path: String) = Request.Builder()
+        .url(server.newBuilder().addPathSegments(path).build())
+        .apply { if (!token.isNullOrBlank()) header("Authorization", "Bearer $token") }
 
     private suspend fun call(request: Request): String = runInterruptible(Dispatchers.IO) {
         http.newCall(request).execute().use { response ->

@@ -12,8 +12,11 @@ from desktop_app import (
     RuntimeConfig,
     StdlibBackendPublisher,
     load_runtime_config,
+    login_to_server,
+    logout_from_server,
     probe_server,
     save_runtime_config,
+    verify_token,
 )
 from hackrf_cue_model import SpectralCueDetector, load_zip_file
 
@@ -90,3 +93,35 @@ def test_stdlib_publisher_delivers_live_cues_to_real_http_backend(tmp_path: Path
         assert pub.totals["event_upsert"] >= 1
         pub.finish()
         assert pub.totals["event_closed"] == 1
+
+
+def test_login_to_server_and_publish_with_issued_token(tmp_path: Path) -> None:
+    corner = load_zip_file(next(V2_DIR.glob("*corner-active-01*.zip")))
+    off_rows = [r for r in corner.rows if r["phase"] == "HOTSPOT_OFF"]
+    det = SpectralCueDetector(use_v2_features=True)
+    det.fit_baseline(off_rows[:8])
+
+    with live_backend(tmp_path, event_source="model", token="different-static-tok") as (url, _):
+        with pytest.raises(RuntimeError):
+            login_to_server(url, "admin", "bad-pw")
+
+        info = login_to_server(url, "admin", "1234")
+        assert info["username"] == "admin"
+        assert info["role"] == "ADMIN"
+        issued = info["token"]
+        assert verify_token(url, issued) == {"username": "admin", "role": "ADMIN"}
+
+        pub = StdlibBackendPublisher(
+            url,
+            token=issued,
+            session_id="pe-auth-01",
+            display_name="HackRF PE Auth Test",
+            mode="LIVE",
+        )
+        row = corner.rows[8]
+        pub.publish_window(row, det.score_window(row), base_p95=det._base_p95, base_occ=det._base_occ)
+        assert pub.totals["predictions"] == 1
+        pub.finish()
+
+        logout_from_server(url, issued)
+        assert verify_token(url, issued) is None

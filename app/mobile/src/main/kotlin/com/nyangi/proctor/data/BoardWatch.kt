@@ -90,7 +90,7 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
     private val requests = MutableSharedFlow<Int>(extraBufferCapacity = 1)
 
     override var target by mutableStateOf(
-        runCatching { BoardTarget(saved.getString("ssid", null)!!, saved.getInt("alert", 0)) }.getOrDefault(BoardTarget("ms1234", -35)).let { if (saved.getBoolean("ble", false)) it.on(BoardBand.BLE) else it },
+        runCatching { BoardTarget(saved.getString("ssid", "") ?: "", saved.getInt("alert", -35)) }.getOrDefault(BoardTarget("", -35)).let { if (saved.getBoolean("ble", false)) it.on(BoardBand.BLE) else it },
     )
         private set
     private val board = HotspotBoard(context, target)
@@ -106,7 +106,7 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
         private set
     override var cue by mutableStateOf<BoardCue?>(null)
         private set
-    private var appliedCueKey: Pair<String, BoardBand>? = null
+    private var appliedCueKey: Triple<String, BoardBand, Int>? = null
 
     /** 앱이 보이는 동안 돌린다. 어느 화면에 있어도 경보가 울린다. */
     suspend fun run() = alone.withLock { watch() }
@@ -160,9 +160,9 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
     }
 
     override fun reading(rssiDbm: List<Int>): DeviceReading? {
-        val ssid = target.ssid
+        val label = target.ssid.ifBlank { "미등록 2.4GHz 신호" }
         val median = strengthOf(rssiDbm)?.median ?: return null
-        return DeviceReading(keys.keyOf(SignalKind.WIFI_AP, ssid), SignalKind.WIFI_AP, ssid, median.toDouble(), rssiDbm.max(), rssiDbm.size, emptyList())
+        return DeviceReading(keys.keyOf(SignalKind.WIFI_AP, label), SignalKind.WIFI_AP, target.ssid.ifBlank { null }, median.toDouble(), rssiDbm.max(), rssiDbm.size, emptyList())
     }
 
     /** 보드 값은 0.25초의 가운데값이라 그 가운데쯤의 시각으로 본다. */
@@ -186,19 +186,26 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
         this.cue = cue
         if (cue == null) {
             appliedCueKey = null
+            if (target.cueChannel != 0 && measuring == null) aim(target.copy(cueChannel = 0))
             return
         }
-        val key = cue.eventId to cue.band
+        val ch = if (cue.band == BoardBand.HOTSPOT) (cue.channel ?: 0).coerceIn(0, 13) else 0
+        val key = Triple(cue.eventId, cue.band, ch)
         if (key == appliedCueKey || measuring != null) return
         appliedCueKey = key
-        if (target.band != cue.band) listenTo(cue.band)
+        val next = target.on(cue.band).copy(
+            // HackRF 기반 추적은 이름 필터 없이 해당 대역·채널의 미등록 신호 전체를 추적한다.
+            ssid = if (cue.band == BoardBand.HOTSPOT) "" else target.ssid,
+            cueChannel = ch,
+        )
+        if (next != target) aim(next)
     }
 
     override fun skipNearby(skip: Boolean) = board.skipNearby(skip)
 
     /** 대역마다 세기가 달라 경보 기준을 따로 기억한다. */
     private fun BoardTarget.on(band: BoardBand) =
-        BoardTarget(ssid, if (band == BoardBand.BLE) saved.getInt("alertBle", BLE_ALERT_DBM) else saved.getInt("alert", -35), band)
+        BoardTarget(ssid, if (band == BoardBand.BLE) saved.getInt("alertBle", BLE_ALERT_DBM) else saved.getInt("alert", -35), band, if (band == BoardBand.HOTSPOT) cueChannel else 0)
 
     override fun measure(meters: Int) {
         if (measuring == null) requests.tryEmit(meters)
@@ -208,9 +215,15 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
 }
 
 /** 거리별로 잰 값을 묶는 이름. 핫스팟 이름과 겹치지 않게 32바이트보다 길게 둔다. */
-private val BoardTarget.place get() = if (band == BoardBand.BLE) "Bluetooth Low Energy, strongest device" else ssid
+private val BoardTarget.place
+    get() = when {
+        band == BoardBand.BLE -> "Bluetooth Low Energy, strongest device"
+        ssid.isBlank() -> "2.4GHz unregistered Wi-Fi, strongest device"
+        else -> ssid
+    }
 
-private fun BoardState.Hearing.matches(aimed: BoardTarget) = band == aimed.band && (ssid == null || ssid == aimed.ssid)
+private fun BoardState.Hearing.matches(aimed: BoardTarget) =
+    band == aimed.band && (aimed.ssid.isBlank() || ssid == null || ssid == aimed.ssid)
 
 internal fun BoardState.problem() = when (this) {
     BoardState.Unplugged -> MeterProblem.UNPLUGGED

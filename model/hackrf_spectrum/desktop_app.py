@@ -53,6 +53,9 @@ from measure_hackrf import BAND_BY_NAME, SweepStream  # noqa: E402
 
 MODEL_VERSION = "rf-hackrf-v2-p95-occ-ml"
 SNAPSHOT_PATH = "/api/v1/dashboard/snapshot"
+AUTH_LOGIN_PATH = "/api/v1/auth/login"
+AUTH_ME_PATH = "/api/v1/auth/me"
+AUTH_LOGOUT_PATH = "/api/v1/auth/logout"
 SESSION_PATH = "/internal/v1/session"
 PREDICTIONS_PATH = "/internal/v1/predictions"
 MESSAGES_PATH = "/internal/v1/messages"
@@ -97,6 +100,7 @@ def _read_server_txt(path: Path) -> tuple[str | None, str | None]:
 class RuntimeConfig:
     server_url: str = "http://127.0.0.1:8000"
     ingest_token: str = ""
+    username: str = ""
     zone: str = "classroom"
     sensor_id: str = "hackrf-pro-01"
     window_s: int = 10
@@ -143,6 +147,8 @@ def load_runtime_config(
                 cfg.server_url = normalize_url(str(saved["server_url"]))
             if saved.get("ingest_token"):
                 cfg.ingest_token = str(saved["ingest_token"])
+            if saved.get("username"):
+                cfg.username = str(saved["username"])
             if saved.get("zone"):
                 cfg.zone = str(saved["zone"])
             if saved.get("sensor_id"):
@@ -166,6 +172,7 @@ def save_runtime_config(cfg: RuntimeConfig, config_path: Path | None = None) -> 
     payload = {
         "server_url": cfg.server_url,
         "ingest_token": cfg.ingest_token,
+        "username": cfg.username,
         "zone": cfg.zone,
         "sensor_id": cfg.sensor_id,
         "window": cfg.window_s,
@@ -245,6 +252,59 @@ def probe_server(base_url: str, token: str = "") -> tuple[bool, str, str]:
         return False, "", f"HTTP {status}"
     except RuntimeError as exc:
         return False, "", str(exc)
+
+
+def login_to_server(
+    base_url: str,
+    username: str,
+    password: str,
+    *,
+    timeout: float = 5.0,
+) -> dict[str, str]:
+    """Authenticate with ID/PW and return server-issued Bearer token info."""
+    clean_url = normalize_url(base_url)
+    clean_user = username.strip()
+    if not clean_url:
+        raise RuntimeError("서버 주소를 입력하세요.")
+    if not clean_user or not password:
+        raise RuntimeError("아이디와 비밀번호를 입력하세요.")
+    _, _, data = _http_json(
+        clean_url,
+        "POST",
+        AUTH_LOGIN_PATH,
+        {"username": clean_user, "password": password},
+        timeout=timeout,
+    )
+    if not isinstance(data, dict) or not data.get("token"):
+        raise RuntimeError("서버에서 토큰을 받지 못했습니다.")
+    return {
+        "token": str(data["token"]),
+        "username": str(data.get("username", clean_user)),
+        "role": str(data.get("role", "ADMIN")),
+    }
+
+
+def verify_token(base_url: str, token: str, *, timeout: float = 4.0) -> dict[str, str] | None:
+    """Return {'username': ..., 'role': ...} if token is accepted by B backend, else None."""
+    clean_url = normalize_url(base_url)
+    if not clean_url or not token:
+        return None
+    try:
+        _, _, data = _http_json(clean_url, "GET", AUTH_ME_PATH, token=token, timeout=timeout)
+    except RuntimeError:
+        return None
+    if not isinstance(data, dict) or not data.get("username"):
+        return None
+    return {"username": str(data["username"]), "role": str(data.get("role", ""))}
+
+
+def logout_from_server(base_url: str, token: str, *, timeout: float = 4.0) -> None:
+    """Best-effort server-side token revocation."""
+    clean_url = normalize_url(base_url)
+    if not clean_url or not token:
+        return
+    with contextlib.suppress(RuntimeError):
+        _http_json(clean_url, "POST", AUTH_LOGOUT_PATH, token=token, timeout=timeout)
 
 
 def _build_evidence(
@@ -510,7 +570,7 @@ GREEN = "#22c55e"
 
 def run_gui(initial_cfg: RuntimeConfig) -> int:
     import tkinter as tk
-    from tkinter import messagebox, simpledialog
+    from tkinter import messagebox
 
     root = tk.Tk()
     root.title("RFHackertone — HackRF Pro 실시간 감시 & 감독관 단말(ESP32) 연동 대시보드")
@@ -539,7 +599,18 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
     tk.Label(top, text="RFHackertone HackRF Pro Monitor", bg=PANEL, fg=FG, font=("Segoe UI", 14, "bold")).pack(side="left")
 
     server_badge = tk.Label(top, text="서버 확인 중...", bg=CARD, fg=MUTED, font=("Segoe UI", 10, "bold"), padx=10, pady=4)
-    server_badge.pack(side="left", padx=14)
+    server_badge.pack(side="left", padx=(14, 6))
+
+    auth_badge = tk.Label(
+        top,
+        text=f"계정: {cfg.username}" if cfg.username and cfg.ingest_token else "미로그인",
+        bg=CARD,
+        fg=GREEN if (cfg.username and cfg.ingest_token) else AMBER,
+        font=("Segoe UI", 10, "bold"),
+        padx=10,
+        pady=4,
+    )
+    auth_badge.pack(side="left", padx=4)
 
     btn_frame = tk.Frame(top, bg=PANEL)
     btn_frame.pack(side="right")
@@ -815,24 +886,141 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
         worker_ref["thread"] = t
         t.start()
 
-    def open_settings() -> None:
-        url = simpledialog.askstring("메인 서버 설정", "메인 서버 주소 (예: https://...ts.net)", initialvalue=cfg.server_url, parent=root)
-        if url is None:
+    login_dialog_ref: dict[str, Any] = {"win": None}
+
+    def open_login_dialog(initial_hint: str = "") -> None:
+        existing = login_dialog_ref["win"]
+        if existing is not None and existing.winfo_exists():
+            existing.lift()
             return
-        tok = simpledialog.askstring("인제스트 토큰", "RF_INGEST_TOKEN (없으면 비워두기)", initialvalue=cfg.ingest_token, parent=root)
-        if tok is None:
-            return
-        cfg.server_url = normalize_url(url)
-        cfg.ingest_token = tok.strip()
-        save_runtime_config(cfg)
-        banner_sub.configure(text=f"메인 서버: {cfg.server_url} | 구역: {cfg.zone}")
-        append_log(f"설정 저장됨: {cfg.server_url}")
-        refresh_server_status()
+        dlg = tk.Toplevel(root)
+        login_dialog_ref["win"] = dlg
+        dlg.title("서버 로그인 — RFHackertone")
+        dlg.geometry("430x310")
+        dlg.resizable(False, False)
+        dlg.configure(bg=PANEL)
+        dlg.transient(root)
+        dlg.grab_set()
+
+        tk.Label(dlg, text="메인 서버 계정 로그인", bg=PANEL, fg=FG, font=("Segoe UI", 13, "bold")).pack(
+            anchor="w", padx=18, pady=(16, 4)
+        )
+        tk.Label(
+            dlg,
+            text=initial_hint or "서버에서 발급된 아이디·비밀번호로 인증 토큰을 발급받습니다.",
+            bg=PANEL,
+            fg=MUTED,
+            font=("Segoe UI", 9),
+        ).pack(anchor="w", padx=18, pady=(0, 10))
+
+        form = tk.Frame(dlg, bg=PANEL)
+        form.pack(fill="x", padx=18)
+
+        def add_field(label: str, default: str, show: str = "") -> tk.Entry:
+            tk.Label(form, text=label, bg=PANEL, fg=FG, font=("Segoe UI", 9, "bold")).pack(anchor="w", pady=(6, 2))
+            entry = tk.Entry(
+                form,
+                bg=BG,
+                fg=FG,
+                insertbackground=FG,
+                relief="flat",
+                font=("Segoe UI", 10),
+                show=show,
+            )
+            entry.insert(0, default)
+            entry.pack(fill="x", ipady=5)
+            return entry
+
+        url_entry = add_field("메인 서버 주소", cfg.server_url)
+        user_entry = add_field("아이디", cfg.username or "admin")
+        pw_entry = add_field("비밀번호", "", show="*")
+
+        status_lbl = tk.Label(dlg, text="", bg=PANEL, fg=AMBER, font=("Segoe UI", 9), wraplength=390, justify="left")
+        status_lbl.pack(anchor="w", padx=18, pady=(8, 4))
+
+        actions = tk.Frame(dlg, bg=PANEL)
+        actions.pack(fill="x", padx=18, pady=(6, 14))
+
+        def do_login(_event: Any = None) -> None:
+            url_val = normalize_url(url_entry.get())
+            user_val = user_entry.get().strip()
+            pw_val = pw_entry.get()
+            if not url_val or not user_val or not pw_val:
+                status_lbl.configure(text="서버 주소, 아이디, 비밀번호를 모두 입력하세요.", fg=RED)
+                return
+            status_lbl.configure(text="서버 인증 중...", fg=CYAN)
+            login_btn.configure(state="disabled")
+
+            def _worker() -> None:
+                try:
+                    info = login_to_server(url_val, user_val, pw_val)
+                except RuntimeError as exc:
+                    ui_queue.put({"type": "login_fail", "dlg": dlg, "lbl": status_lbl, "btn": login_btn, "text": str(exc)})
+                    return
+                ui_queue.put({"type": "login_ok", "dlg": dlg, "url": url_val, "info": info})
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        def do_logout() -> None:
+            old_tok = cfg.ingest_token
+            old_url = cfg.server_url
+            cfg.ingest_token = ""
+            cfg.username = ""
+            save_runtime_config(cfg)
+            auth_badge.configure(text="미로그인", fg=AMBER)
+            append_log("로그아웃 완료 (저장된 토큰 삭제됨)")
+            if old_tok:
+                threading.Thread(target=logout_from_server, args=(old_url, old_tok), daemon=True).start()
+            status_lbl.configure(text="로그아웃되었습니다. 다시 로그인하세요.", fg=MUTED)
+
+        login_btn = tk.Button(
+            actions,
+            text="로그인",
+            bg="#0284c7",
+            fg=FG,
+            relief="flat",
+            font=("Segoe UI", 10, "bold"),
+            padx=16,
+            pady=5,
+            cursor="hand2",
+            command=do_login,
+        )
+        login_btn.pack(side="left")
+
+        if cfg.ingest_token:
+            tk.Button(
+                actions,
+                text="로그아웃",
+                bg="#475569",
+                fg=FG,
+                relief="flat",
+                font=("Segoe UI", 10),
+                padx=12,
+                pady=5,
+                cursor="hand2",
+                command=do_logout,
+            ).pack(side="left", padx=(8, 0))
+
+        tk.Button(
+            actions,
+            text="닫기",
+            bg=CARD,
+            fg=MUTED,
+            relief="flat",
+            font=("Segoe UI", 10),
+            padx=12,
+            pady=5,
+            cursor="hand2",
+            command=dlg.destroy,
+        ).pack(side="right")
+
+        dlg.bind("<Return>", do_login)
+        (pw_entry if user_entry.get().strip() else user_entry).focus_set()
 
     make_btn("실시간 탐지 시작", "#0284c7", lambda: start_mode("live")).pack(side="left", padx=4)
     make_btn("시연 리플레이", "#4f46e5", lambda: start_mode("replay")).pack(side="left", padx=4)
     make_btn("중지", "#475569", stop_worker).pack(side="left", padx=4)
-    make_btn("서버 설정", "#334155", open_settings).pack(side="left", padx=4)
+    make_btn("로그인 / 서버", "#334155", open_login_dialog).pack(side="left", padx=4)
 
     def poll_queue() -> None:
         dirty = False
@@ -846,6 +1034,31 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                 color = GREEN if ev["ok"] else AMBER
                 server_badge.configure(text=f"서버: {ev['detail']}", fg=color)
                 append_log(f"서버 점검 ({cfg.server_url}): {ev['detail']}")
+            elif kind == "auth_ok":
+                cfg.username = ev["username"]
+                auth_badge.configure(text=f"계정: {cfg.username}", fg=GREEN)
+                append_log(f"저장된 토큰 자동 로그인 확인: {cfg.username}")
+            elif kind == "auth_required":
+                auth_badge.configure(text="미로그인", fg=AMBER)
+                open_login_dialog(ev.get("reason", ""))
+            elif kind == "login_ok":
+                info = ev["info"]
+                cfg.server_url = ev["url"]
+                cfg.ingest_token = info["token"]
+                cfg.username = info["username"]
+                save_runtime_config(cfg)
+                auth_badge.configure(text=f"계정: {cfg.username}", fg=GREEN)
+                banner_sub.configure(text=f"메인 서버: {cfg.server_url} | 구역: {cfg.zone}")
+                append_log(f"로그인 성공: {cfg.username} ({cfg.server_url})")
+                dlg = ev["dlg"]
+                if dlg.winfo_exists():
+                    dlg.destroy()
+                refresh_server_status()
+            elif kind == "login_fail":
+                dlg = ev["dlg"]
+                if dlg.winfo_exists():
+                    ev["lbl"].configure(text=f"로그인 실패: {ev['text']}", fg=RED)
+                    ev["btn"].configure(state="normal")
             elif kind == "log":
                 append_log(ev["text"])
             elif kind == "calibrating":
@@ -905,9 +1118,20 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
             draw_charts()
         root.after(150, poll_queue)
 
+    def startup_auth_check() -> None:
+        if not cfg.ingest_token:
+            ui_queue.put({"type": "auth_required", "reason": "서버 계정으로 로그인하세요 (초기 계정: admin / 1234)"})
+            return
+        info = verify_token(cfg.server_url, cfg.ingest_token)
+        if info is not None:
+            ui_queue.put({"type": "auth_ok", "username": info["username"], "role": info["role"]})
+        else:
+            ui_queue.put({"type": "auth_required", "reason": "저장된 토큰이 유효하지 않습니다. 다시 로그인하세요."})
+
     root.bind("<Configure>", lambda _e: draw_charts())
     root.protocol("WM_DELETE_WINDOW", lambda: (stop_event.set(), root.destroy()))
     refresh_server_status()
+    threading.Thread(target=startup_auth_check, daemon=True).start()
     root.after(200, draw_charts)
     root.after(150, poll_queue)
     if cfg.autostart:
@@ -919,7 +1143,9 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Native desktop HackRF Pro monitor dashboard")
     parser.add_argument("--url", help="Override main server URL")
-    parser.add_argument("--token", help="Override RF_INGEST_TOKEN")
+    parser.add_argument("--token", help="Override Bearer token")
+    parser.add_argument("--username", help="Optional login username")
+    parser.add_argument("--password", help="Optional login password (auto-issues token)")
     parser.add_argument("--autostart", action="store_true", help="Start live HackRF detection immediately")
     args = parser.parse_args(argv)
 
@@ -928,6 +1154,13 @@ def main(argv: list[str] | None = None) -> int:
         cfg.server_url = normalize_url(args.url)
     if args.token:
         cfg.ingest_token = args.token
+    if args.username:
+        cfg.username = args.username
+    if args.username and args.password and not args.token:
+        info = login_to_server(cfg.server_url, args.username, args.password)
+        cfg.ingest_token = info["token"]
+        cfg.username = info["username"]
+        save_runtime_config(cfg)
     if args.autostart:
         cfg.autostart = True
     return run_gui(cfg)
