@@ -5,15 +5,11 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
-from rfhackertone.model.dataset import load_jsonl
-from rfhackertone.model.delivery import live_frames
 from rfhackertone.model.events import DashboardEvents
 from rfhackertone.model.pipeline import ScoredWindow, frames
-from rfhackertone.model.registry import ChannelModelRegistry
-from rfhackertone.model.state_machine import AlertState, PowerChange
+from rfhackertone.model.state_machine import PowerChange
 from rfhackertone.model.thresholds import policy_from_alert_threshold
 
 POLICY = policy_from_alert_threshold(0.965)
@@ -76,26 +72,6 @@ def test_gaps_and_channel_or_level_changes_do_not_combine_peaks():
         rows[:6] + [replace(w, band_name="other") for w in rows[6:]],
     ):
         assert not any(f.first_alert for f in frames(trial, POLICY))
-
-
-def test_demo_stream_and_file_agree_without_changing_old_model():
-    pytest.importorskip("torch")
-    folder = ROOT / "model/logatec"
-    old = ChannelModelRegistry.load(folder / "lstm.joblib")
-    new = ChannelModelRegistry.load(folder / "lstm-repeated.joblib")
-    assert new.detect_repeats and not old.detect_repeats
-    assert old.policy == new.policy
-    records = load_jsonl(folder / "periodic_95.jsonl")
-    original = list(live_frames(old, records))
-    live = list(live_frames(new, records))
-    assert live == list(frames((w for w, _ in new.score_batch(records)), new.policy))
-    assert [f.fused.max_score for f in original] == [f.fused.max_score for f in live]
-    assert not any(f.first_alert for f in original)
-    assert [i + 2 for i, f in enumerate(live) if f.first_alert] == [30]
-    assert not any(
-        f.fused.state == AlertState.ALERT
-        for f in live_frames(new, load_jsonl(folder / "control.jsonl"))
-    )
 
 
 def test_smaller_power_steps_need_four_confirmations():

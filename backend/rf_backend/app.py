@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import re
 import secrets
@@ -15,12 +14,21 @@ from typing import Any
 import uvicorn
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 from starlette.exceptions import HTTPException
 
 from . import demo
 from .config import Settings
-from .contract import SNAPSHOT, ApiError, bad_request, check, check_message, iso, parse_json
+from .contract import (
+    SCHEMA_VERSION,
+    SNAPSHOT,
+    ApiError,
+    bad_request,
+    check,
+    check_message,
+    iso,
+    parse_json,
+)
 from .predictions import parse_prediction
 from .service import Service, dumps
 from .training_api import Training, training_router
@@ -63,7 +71,7 @@ async def stream(service: Service, last_event_id: str | None) -> AsyncIterator[s
         rows = service.messages_after(position)
         for seq, kind, doc in rows:
             position = seq
-            yield sse(kind, doc, json.loads(doc)["message_id"])
+            yield sse(kind, doc, service.message_id(seq))
         if rows:
             continue
         try:
@@ -172,14 +180,17 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
     # --- 계약 API ---------------------------------------------------------
 
     @app.get("/api/v1/dashboard/snapshot")
-    async def get_snapshot() -> JSONResponse:
+    async def get_snapshot(request: Request) -> Response:
         etag = f'"snapshot-{service.epoch}-{service.log_end()}"'
-        return JSONResponse(service.snapshot(), headers={
+        headers = {
             "ETag": etag,
             "Cache-Control": "no-cache",
             # A가 이벤트를 보내기 전에 서버의 모드를 확인한다.
             "X-RF-Event-Source": settings.event_source,
-        })
+        }
+        if request.headers.get("if-none-match") == etag:
+            return Response(status_code=304, headers=headers)
+        return JSONResponse(service.snapshot(), headers=headers)
 
     @app.get("/api/v1/dashboard/stream")
     async def get_stream(request: Request) -> StreamingResponse:
@@ -244,10 +255,23 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
         ):
             raise bad_request("each sensor needs sensor_id, display_name and location")
         # snapshot 스키마로 검사하면 별도의 규칙을 중복해서 만들지 않아도 된다.
+        now = iso(service.now())
         blank = {"status": "OFFLINE", "last_seen_at": None, "bands": []}
         check(SNAPSHOT, {
-            **service.snapshot(), "session": body["session"],
+            "schema_version": SCHEMA_VERSION,
+            "generated_at": now,
+            "system": {"status": "OFFLINE", "overall_state": "NORMAL", "last_update_at": now},
+            "session": body["session"],
+            "model": {"status": "OFFLINE", "version": None, "last_inference_at": None},
+            "summary": {
+                "online_sensor_count": 0,
+                "total_sensor_count": len(sensors),
+                "active_event_count": 0,
+            },
             "sensors": [{**s, **blank} for s in sensors],
+            "score_history": [],
+            "active_events": [],
+            "recent_events": [],
         }, "session")
         service.set_session(body["session"], sensors)
         return {"result": "applied"}
