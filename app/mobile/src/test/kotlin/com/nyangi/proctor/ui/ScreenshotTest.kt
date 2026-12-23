@@ -41,6 +41,7 @@ import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.data.knownRooms
 import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -367,6 +368,10 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
     fun wide_narrow() = shoot("wide-narrow", wideAlert, wide)
     @Test fun wide_measure() = shoot("wide-measure", wideAlert, wide, "측정 경로")
+
+    @Test fun known_b105() = shoot("known-b105", Samples.quiet, knownRooms[0].layout)
+    @Test fun known_b107() = shoot("known-b107", Samples.quiet, knownRooms[1].layout)
+    @Test fun known_b107_measure() = shoot("known-b107-measure", Samples.quiet, knownRooms[1].layout, "측정 경로")
 
     @Test fun room_seats() = shoot("room-edit-seats", null, Samples.longDesks, "교실", "좌석 수")
     @Test fun room_aisles() = shoot("room-edit-aisles", null, Samples.large, "교실", "통로")
