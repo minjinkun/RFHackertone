@@ -77,7 +77,7 @@ class RoomGrid(val rows: Int, val cols: List<Double>, val widths: List<Double>, 
     /** 책상을 못 찾은 칸도 있다고 보고 채운다. 여러 번 봐도 없던 [blank]의 (줄, 칸)만 비워 둔다. */
     fun toLayout(blank: Set<Pair<Int, Int>> = emptySet()) = ClassroomLayout(
         rows, cols.size,
-        cells.map { (it.row to it.col !in blank).let { real -> Desk(it.row, it.col, seatsOf(it), found = real, guessed = real && it.desk == null) } },
+        cells.map { Desk(it.row, it.col, seatsOf(it), found = it.row to it.col !in blank) },
         aisles,
     )
 }

@@ -42,8 +42,6 @@ class ScanScreenTest {
 
     /** 왼쪽 네 칸까지만 본 구조도. */
     private val half = whole.copy(desks = whole.desks.map { if (it.col < 4 && it.row < 7) it else it.copy(found = false) })
-    /** 못 본 자리를 있다고 보고 채운 구조도. */
-    private val filled = whole.copy(desks = whole.desks.map { if (it.found && (it.row + it.col) % 5 == 4) it.copy(guessed = true) else it })
     private val following = DeskScanState(ready = true, lost = null)
 
     private class Pretend(state: DeskScanState) : DeskScan {
@@ -66,7 +64,6 @@ class ScanScreenTest {
     @Test fun start() = shoot("scan-start", DeskScanState())
     @Test fun find() = shoot("scan-find", following)
     @Test fun right() = shoot("scan-right", following.copy(aim = ScanAim.RIGHT, layout = half, checking = 3, inView = setOf(0 to 2, 0 to 3, 1 to 2, 1 to 3, 2 to 2, 2 to 3, 3 to 3)))
-    @Test fun guessed() = shoot("scan-guessed", following.copy(aim = ScanAim.DONE, layout = filled, inView = setOf(0 to 2, 0 to 3, 1 to 2, 1 to 3)))
     @Test fun closer() = shoot("scan-closer", following.copy(aim = ScanAim.CLOSER, layout = half))
     @Test fun fast() = shoot("scan-fast", following.copy(lost = ScanLost.TOO_FAST, layout = half))
     @Test fun done() = shoot("scan-done", following.copy(aim = ScanAim.DONE, layout = knownRooms[0].layout))

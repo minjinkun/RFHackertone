@@ -25,7 +25,6 @@ import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.WalkPhase
 import com.nyangi.proctor.core.WalkState
-import com.nyangi.proctor.core.confirmed
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
@@ -238,13 +237,13 @@ class AppViewModel(
     }
 
     override fun saveRoom(name: RoomName) {
-        val layout = _setup.value.layout?.confirmed()
+        val layout = _setup.value.layout
         if (layout == null || !name.isComplete) return
         keep { now ->
             // 다른 휴대폰의 시계가 빨라도 방금 저장한 것이 더 새것이어야 한다.
             val at = maxOf(clock(), (now.rooms.named(name)?.savedAt ?: 0) + 1)
             val room = SavedRoom(name.trimmed(), layout, at)
-            now.copy(room = room.name, layout = layout, rooms = listOf(room) + now.rooms.filterNot { it.name.sameAs(name) }, error = null)
+            now.copy(room = room.name, rooms = listOf(room) + now.rooms.filterNot { it.name.sameAs(name) }, error = null)
         }
         syncRooms(saving = name)
     }

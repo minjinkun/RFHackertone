@@ -92,7 +92,7 @@ private fun Counts(rows: Int, cols: Int, onChange: (Int, Int) -> Unit, modifier:
 }
 
 private enum class Edit(val word: String, val hint: String) {
-    DESK("책상", "책상이나 줄, 칸의 이름을 누르세요"),
+    DESK("책상", "한 번 누르면 채우고, 다시 누르면 지웁니다"),
     SEATS("좌석 수", "책상을 누를 때마다 1석부터 ${MAX_SEATS}석까지 바뀝니다"),
     AISLE("통로", "통로가 있는 칸 사이를 누르세요"),
 }
@@ -140,14 +140,13 @@ fun RoomEditScreen(
         Row(Modifier.fillMaxWidth().padding(start = EdgePadding, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val hint = when {
                 setup.working -> "사진에 맞춰 다시 찾는 중입니다"
-                mode == Edit.DESK && layout.guesses() > 0 -> "점선은 짐작한 책상입니다. 없으면 누르세요"
                 else -> mode.hint
             }
             Hint(hint, Modifier.weight(1f).padding(vertical = 6.dp))
             // 빈 칸이 많으면 한 번에 채우고 책상이 아닌 것만 빼는 편이 빠르다.
             val gaps = layout.gaps()
             if (mode == Edit.DESK && gaps > 0 && !setup.working) {
-                TextButton({ change(layout.fillGaps()) }, Modifier.heightIn(min = 48.dp)) { Text("빈 칸 ${gaps}개 채우기", style = MaterialTheme.typography.labelLarge) }
+                SideButton("빈칸 ${gaps}개 모두 채우기", { change(layout.fillGaps()) }, Modifier.padding(end = EdgePadding - 8.dp))
             }
         }
         EditMap(
@@ -200,7 +199,7 @@ private fun RoomHeader(layout: ClassroomLayout, setup: SetupState, onRooms: () -
 }
 
 private fun savedState(layout: ClassroomLayout, setup: SetupState): String {
-    val size = listOfNotNull("${layout.seats().size}석", layout.guesses().takeIf { it > 0 }?.let { "그중 ${it}석은 짐작" }, layout.gaps().takeIf { it > 0 }?.let { "빈 칸 $it" }).joinToString(", ")
+    val size = listOfNotNull("${layout.seats().size}석", layout.gaps().takeIf { it > 0 }?.let { "빈 칸 $it" }).joinToString(", ")
     val saved = setup.rooms.named(setup.room)
     return when {
         setup.room == null -> "$size. 저장하면 다음에 다시 씁니다"
@@ -285,7 +284,7 @@ fun EditMap(
         modifier,
         zoomable = !ends,
         layout = layout,
-        description = "책상 구조도 ${layout.rows}줄 ${layout.cols}칸, ${names.size}석, 짐작한 책상 ${layout.guesses()}, 빈 칸 $missing",
+        description = "책상 구조도 ${layout.rows}줄 ${layout.cols}칸, ${names.size}석, 빈 칸 $missing",
         // 빠르게 이어서 누를 수 있게 두 번 눌러 확대하기는 끈다.
         doubleTap = false,
         head = if (aisles || strips) 34.dp else 0.dp,
@@ -308,8 +307,8 @@ fun EditMap(
             for (row in 0 until layout.rows) for (col in 0 until layout.cols) {
                 val desk = layout.deskAt(row, col)
                 if (desk.found) {
-                    drawDesk(g, desk, live = !desk.guessed)
-                    drawNames(g, desk, text, { names[Triple(row, col, it)].orEmpty() }, faint = desk.guessed)
+                    drawDesk(g, desk)
+                    drawNames(g, desk, text, { names[Triple(row, col, it)].orEmpty() })
                 } else {
                     drawEmpty(g, row, col)
                 }
