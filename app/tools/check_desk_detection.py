@@ -1,6 +1,6 @@
 """교실 사진에서 책상을 찾아 상자를 그린 PNG를 저장하고 개수를 센다.
 
-쓰는 법: python check_desk_detection.py 사진폴더 [--tiles 2] [--threshold 0.3] [--out 폴더]
+쓰는 법: python check_desk_detection.py 사진폴더 [--tiles 1] [--threshold 0.3] [--out 폴더]
 계산은 detect/DeskDetector.kt와 같다. 한쪽을 고치면 다른 쪽도 고친다.
 사진에 얼굴이 나올 수 있으니 결과 PNG를 커밋하지 않는다.
 """
@@ -79,8 +79,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("photos", type=Path, nargs="+")
     ap.add_argument("--model", type=Path, default=DEFAULT_MODEL)
-    ap.add_argument("--threshold", type=float, default=0.3)
-    ap.add_argument("--tiles", type=int, default=1)
+    ap.add_argument("--threshold", type=float, default=0.2)
+    ap.add_argument("--tiles", type=int, default=2)
     ap.add_argument("--out", type=Path, default=Path(tempfile.gettempdir()) / "nyangi-desk-check")
     args = ap.parse_args()
     kinds = {".jpg", ".jpeg", ".png", ".webp"}

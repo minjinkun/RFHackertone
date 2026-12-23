@@ -54,7 +54,7 @@ class UprightPhotoTest {
             val (u, v) = brightSpot(photo)
             val s = sightingOf(0, Area(u, v, u, v), photo.width, photo.height, fov)
             val pose = photoPose(rotation)
-            val found = unit(DoubleArray(3) { s.x * pose.right[it] + s.y * pose.down[it] + pose.forward[it] })
+            val found = unit(DoubleArray(3) { s.left * pose.right[it] + s.top * pose.down[it] + pose.forward[it] })
             assertArrayEquals(name, mark, found, .01)
         }
     }

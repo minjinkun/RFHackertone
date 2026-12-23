@@ -15,7 +15,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** 사진에서 책상을 찾아 구조도를 만든다. 책상이 모자라 만들 수 없으면 IllegalStateException을 던진다. */
-class PhotoDeskRecognizer(context: Context, private val tilesPerSide: Int = 1) : DeskRecognizer {
+class PhotoDeskRecognizer(context: Context, private val tilesPerSide: Int = 2) : DeskRecognizer {
     private val app = context.applicationContext
     private val detecting = Mutex()
 

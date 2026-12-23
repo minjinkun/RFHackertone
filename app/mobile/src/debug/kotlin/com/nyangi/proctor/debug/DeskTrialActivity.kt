@@ -103,7 +103,7 @@ class DeskTrial(app: android.app.Application) : AndroidViewModel(app) {
         private set
     var working by mutableStateOf(false)
         private set
-    var tiles by mutableIntStateOf(1)
+    var tiles by mutableIntStateOf(2)
         private set
 
     /** 0이면 스스로 정한다. */
