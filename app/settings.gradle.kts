@@ -14,4 +14,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "nyangi"
-include(":mobile", ":scan")
+include(":mobile", ":scan", ":hotspot")
