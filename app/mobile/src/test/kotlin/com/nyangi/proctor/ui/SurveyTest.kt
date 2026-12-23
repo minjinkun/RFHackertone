@@ -137,7 +137,7 @@ class SurveyTest {
         compose.onNodeWithText("확인할 이벤트 1건").performClick()
         compose.onNodeWithText("확인함").assertExists()
         compose.onNodeWithText("재기 0/6").performClick()
-        compose.onNodeWithText("핫스팟 위치 찾기").assertExists()
+        compose.onNodeWithText("기기 위치 찾기").assertExists()
     }
 
     @Test
@@ -267,12 +267,12 @@ class SurveyTest {
     }
 
     @Test
-    fun `보드를 꽂고 핫스팟을 찾으면 잴 수 있다`() {
+    fun `보드를 꽂으면 잴 수 있다`() {
         open(SurveyState(Samples.survey.stops, problem = MeterProblem.UNPLUGGED))
         compose.onNodeWithText("ESP32를 꽂아 주세요").assertExists()
         shoot("survey-unplugged")
-        survey = survey!!.copy(problem = MeterProblem.NO_HOTSPOT)
-        compose.onNodeWithText("핫스팟을 찾는 중입니다").assertExists()
+        survey = survey!!.copy(problem = MeterProblem.SILENT)
+        compose.onNodeWithText("보드의 응답을 기다리는 중입니다").assertExists()
         shoot("survey-no-hotspot")
         survey = survey!!.copy(problem = null)
         compose.onNodeWithText("여기서 재기").assertExists()
@@ -341,7 +341,7 @@ class SurveyTest {
         compose.onNodeWithText("자리는 아직 모릅니다").assertExists()
         // 뒤로 가면 재던 화면이다.
         compose.onNodeWithContentDescription("뒤로").performClick()
-        compose.onNodeWithText("핫스팟 위치 찾기").assertExists()
+        compose.onNodeWithText("기기 위치 찾기").assertExists()
     }
 
     @Test

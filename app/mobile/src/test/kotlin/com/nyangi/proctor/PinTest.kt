@@ -27,6 +27,7 @@ import kotlin.math.hypot
 import kotlin.math.log10
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -80,6 +81,7 @@ class PinTest {
 
     private var device = GridPoint(2f, 2f)
     private val meter = object : SignalMeter {
+        override val band = MutableStateFlow(SignalKind.WIFI_AP)
         override val problem = flowOf(null)
         override fun askPermission() = Unit
         override suspend fun measure(zoneId: String) = ZoneMeasurement("", Instant.EPOCH, 10_000, 2, emptySet(), listOf(heard(device, stops[zoneId.toInt()])))

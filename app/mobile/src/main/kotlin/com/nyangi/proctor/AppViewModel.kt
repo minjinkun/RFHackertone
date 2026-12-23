@@ -69,6 +69,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
@@ -302,7 +303,16 @@ class AppViewModel(
         val layout = _setup.value.layout ?: return
         if (meter == null || stops.size < SurveyState.MIN_STOPS) return
         _survey.value = SurveyState(stops)
-        scanning = viewModelScope.launch { meter.problem.collect { p -> _survey.update { it?.copy(problem = p) } } }
+        scanning = viewModelScope.launch {
+            launch { meter.problem.collect { p -> _survey.update { it?.copy(problem = p) } } }
+            // 대역이 다르면 들리는 기기도 다르다. 앞에서 잰 지점과 섞지 않는다.
+            meter.band.drop(1).collect {
+                measuring?.cancel()
+                val lost = zones.isNotEmpty()
+                zones.clear()
+                _survey.update { SurveyState(stops, problem = it?.problem, error = "대역을 바꿔서 처음부터 다시 잽니다".takeIf { lost }) }
+            }
+        }
         // 지점의 번호와 좌표는 이 구조도의 것이다. 구조도가 바뀌면 이어서 잴 수 없다.
         surveying = viewModelScope.launch {
             _setup.first { it.layout != layout }
@@ -334,7 +344,7 @@ class AppViewModel(
         measuring = viewModelScope.launch {
             val zone = meter.measure("$stop")
             if (zone.unmeasured.containsAll(SignalKind.entries)) {
-                val message = "핫스팟 신호가 자주 끊겨 재지 못했습니다. 보드와 핫스팟을 확인하고 다시 재 주세요."
+                val message = "보드와 연결이 끊겨 재지 못했습니다. 케이블을 확인하고 다시 재 주세요."
                 _survey.update { it?.copy(measuring = null, startedAt = null, error = message) }
                 return@launch
             }

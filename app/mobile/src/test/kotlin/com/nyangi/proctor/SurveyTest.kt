@@ -80,12 +80,12 @@ class SurveyTest {
     }
 
     @Test
-    fun `두 곳에서만 들린 기기는 빼고 세게 들린 열두 개만 구한다`() {
+    fun `두 곳에서만 들린 기기는 빼고 세게 들린 마흔 개만 구한다`() {
         val zones = (0..2).associateWith { i ->
-            zone(List(30) { room.heard("$it", GridPoint(3f, 3f), stops[i], power = -40.0 - it) } + if (i < 2) listOf(room.heard("두 곳", GridPoint(3f, 3f), stops[i], -20.0)) else emptyList())
+            zone(List(50) { room.heard("$it", GridPoint(3f, 3f), stops[i], power = -40.0 - it / 2.0) } + if (i < 2) listOf(room.heard("두 곳", GridPoint(3f, 3f), stops[i], -20.0)) else emptyList())
         }
         val found = room.findDevices(stops, zones, 0)
-        assertEquals(List(12) { "$it" }, found.map { it.key })
+        assertEquals(List(40) { "$it" }.toSet(), found.map { it.key }.toSet())
     }
 
     @Test
@@ -116,6 +116,7 @@ class SurveyTest {
 
     private class FakeMeter : SignalMeter {
         override val problem = MutableStateFlow<MeterProblem?>(null)
+        override val band = MutableStateFlow(SignalKind.WIFI_AP)
         var answer: (Int) -> ZoneMeasurement = { error("답 없음") }
         override fun askPermission() { problem.value = null }
         override suspend fun measure(zoneId: String) = answer(zoneId.toInt())
@@ -185,6 +186,40 @@ class SurveyTest {
         val state = model.until { it.error != null }
         assertTrue(state.measured.isEmpty())
         assertNull(state.measuring)
+    }
+
+    @Test
+    fun `여러 기기의 위치를 한 번에 찾는다`() {
+        val places = mapOf("a" to GridPoint(1f, 1f), "b" to GridPoint(6f, 1f), "c" to GridPoint(3f, 4f), "d" to GridPoint(7f, 5f))
+        meter.answer = { stop -> zone(places.map { (key, at) -> room.heard(key, at, stops[stop]) }) }
+        val model = model()
+        model.startSurvey(stops)
+        for (i in stops.indices) {
+            model.measureStop(i)
+            model.until { i in it.measured }
+        }
+        val found = model.survey.value!!.devices.associateBy { it.key }
+        assertEquals(places.keys, found.keys)
+        for ((key, at) in places) {
+            val center = found.getValue(key).place.center!!
+            assertTrue("$key: $at → $center", abs(center.x - at.x) < 1.6 && abs(center.y - at.y) < 1.3)
+        }
+    }
+
+    @Test
+    fun `대역을 바꾸면 처음부터 다시 잰다`() {
+        meter.answer = { zone(listOf(room.heard("a", GridPoint(2f, 2f), stops[it]))) }
+        val model = model()
+        model.startSurvey(stops)
+        for (i in 0..2) {
+            model.measureStop(i)
+            model.until { i in it.measured }
+        }
+        meter.band.value = SignalKind.BLE
+        val state = model.until { it.measured.isEmpty() }
+        assertTrue(state.devices.isEmpty() && state.error != null)
+        model.measureStop(4)
+        assertEquals(setOf(4), model.until { it.measured.isNotEmpty() }.measured)
     }
 
     @Test

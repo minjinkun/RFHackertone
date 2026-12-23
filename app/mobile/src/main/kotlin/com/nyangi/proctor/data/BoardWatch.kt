@@ -2,6 +2,7 @@ package com.nyangi.proctor.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -15,14 +16,18 @@ import com.nyangi.proctor.scan.BoardTarget
 import com.nyangi.proctor.scan.DeviceKeys
 import com.nyangi.proctor.scan.DeviceReading
 import com.nyangi.proctor.scan.HotspotBoard
+import com.nyangi.proctor.scan.BoardSighting
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
 import com.nyangi.proctor.scan.beepOnAlarm
 import com.nyangi.proctor.scan.vibrateOnAlarm
 import java.time.Instant
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
@@ -40,10 +45,10 @@ private const val MEASURE_TICKS = SurveyState.SECONDS * 10
 /** 한 거리에서 잰 세기(dBm). [low]와 [high] 사이에 가운데 80%가 들어간다. */
 data class Strength(val median: Int, val low: Int, val high: Int)
 
-/** 1초 넘게 못 들었으면 지금 값이 아니다. */
-val BoardState.now get() = (this as? BoardState.Hearing)?.takeIf { it.heardMsAgo < 1000 }
+/** 채널을 한 바퀴 도는 데 0.6초쯤 걸려 센 기기도 1초 넘게 안 들릴 때가 있다. 2초 넘게 못 들었으면 지금 값이 아니다. */
+val BoardState.now get() = (this as? BoardState.Hearing)?.takeIf { it.heardMsAgo < 2000 }
 
-/** USB로 꽂은 ESP32의 핫스팟 감시. 화면이 보는 것이고, 시험에서는 가짜로 바꾼다. */
+/** USB로 꽂은 ESP32의 신호 감시. 화면이 보는 것이고, 시험에서는 가짜로 바꾼다. */
 interface BoardPanel {
     val state: BoardState
 
@@ -60,7 +65,7 @@ interface BoardPanel {
     fun aim(target: BoardTarget)
     fun listenTo(band: BoardBand)
 
-    /** 블루투스에서 지금 들리는 기기를 빼거나, 뺀 것을 되돌린다. */
+    /** 지금 들리는 기기를 빼거나, 뺀 것을 되돌린다. */
     fun skipNearby(skip: Boolean)
     fun measure(meters: Int)
     fun askPermission()
@@ -74,7 +79,7 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
     private val requests = MutableSharedFlow<Int>(extraBufferCapacity = 1)
 
     override var target by mutableStateOf(
-        runCatching { BoardTarget(saved.getString("ssid", null)!!, saved.getInt("alert", 0)) }.getOrDefault(BoardTarget("ms1234", -35)).let { if (saved.getBoolean("ble", false)) it.on(BoardBand.BLE) else it },
+        aimAt(if (saved.getBoolean("ble", false)) BoardBand.BLE else BoardBand.HOTSPOT),
     )
         private set
     private val board = HotspotBoard(context, target)
@@ -123,23 +128,32 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
     /** [SurveyState.SECONDS]초 동안 0.1초마다 읽는다. 못 들은 순간은 null이다. */
     private suspend fun listen(aimed: BoardTarget) = List(MEASURE_TICKS) {
         delay(100)
-        board.state.value.now?.takeIf { it.matches(aimed) }?.rssiDbm
+        board.state.value.now?.takeIf { it.band == aimed.band }?.rssiDbm
     }
 
     override val problem = board.state.map { it.problem() }.distinctUntilChanged()
 
-    override suspend fun measure(zoneId: String): ZoneMeasurement {
+    private val _band = MutableStateFlow(target.band.kind)
+    override val band = _band.asStateFlow()
+
+    override suspend fun measure(zoneId: String): ZoneMeasurement = coroutineScope {
         val startedAt = Instant.now()
-        val aimed = target
-        val heard = listen(aimed)
-        val found = strengthOf(heard)
-        // 보드는 Wi-Fi만 듣는다. 블루투스는 없는 것이 아니라 재지 않은 것이다.
-        return ZoneMeasurement(
-            zoneId, startedAt, MEASURE_TICKS * 100L, 0,
-            if (found == null) SignalKind.entries.toSet() else setOf(SignalKind.BLE),
-            listOfNotNull(found?.let {
-                DeviceReading(keys.keyOf(SignalKind.WIFI_AP, aimed.ssid), SignalKind.WIFI_AP, aimed.ssid, it.median.toDouble(), heard.filterNotNull().max(), heard.count { rssi -> rssi != null }, emptyList())
-            }),
+        val from = SystemClock.elapsedRealtime()
+        val aimed = target.band
+        val heard = mutableListOf<BoardSighting>()
+        var broken = false
+        val listening = listOf(
+            // 옮겨 오는 동안 들은 것은 이 지점의 값이 아니다.
+            launch(start = CoroutineStart.UNDISPATCHED) { board.sightings.collect { all -> heard += all.filter { it.band == aimed && it.atMs >= from } } },
+            launch(start = CoroutineStart.UNDISPATCHED) { board.state.collect { if (it.problem() != null) broken = true } },
+        )
+        delay(SurveyState.SECONDS * 1000L)
+        listening.forEach { it.cancel() }
+        // 한 대역만 듣는다. 다른 대역은 없는 것이 아니라 재지 않은 것이다.
+        ZoneMeasurement(
+            zoneId, startedAt, SurveyState.SECONDS * 1000L, 0,
+            if (broken) SignalKind.entries.toSet() else SignalKind.entries.toSet() - aimed.kind,
+            if (broken) emptyList() else readings(heard, board.names::get) { keys.keyOf(it.band.kind, it.id) },
         )
     }
 
@@ -148,18 +162,18 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
         board.target = target
         strengths = store.load(target.place)
         val ble = target.band == BoardBand.BLE
-        saved.edit().putString("ssid", target.ssid).putBoolean("ble", ble).putInt(if (ble) "alertBle" else "alert", target.alertDbm).apply()
+        _band.value = target.band.kind
+        saved.edit().putBoolean("ble", ble).putInt(if (ble) "alertBle" else "alert", target.alertDbm).apply()
     }
 
     override fun listenTo(band: BoardBand) {
-        if (measuring == null) aim(target.on(band))
+        if (measuring == null) aim(aimAt(band))
     }
 
     override fun skipNearby(skip: Boolean) = board.skipNearby(skip)
 
     /** 대역마다 세기가 달라 경보 기준을 따로 기억한다. */
-    private fun BoardTarget.on(band: BoardBand) =
-        BoardTarget(ssid, if (band == BoardBand.BLE) saved.getInt("alertBle", BLE_ALERT_DBM) else saved.getInt("alert", -35), band)
+    private fun aimAt(band: BoardBand) = BoardTarget(if (band == BoardBand.BLE) saved.getInt("alertBle", BLE_ALERT_DBM) else saved.getInt("alert", -35), band)
 
     override fun measure(meters: Int) {
         if (measuring == null) requests.tryEmit(meters)
@@ -168,18 +182,24 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
     override fun askPermission() = board.askPermission()
 }
 
-/** 거리별로 잰 값을 묶는 이름. 핫스팟 이름과 겹치지 않게 32바이트보다 길게 둔다. */
-private val BoardTarget.place get() = if (band == BoardBand.BLE) "Bluetooth Low Energy, strongest device" else ssid
+/** 거리별로 잰 값을 묶는 이름. 예전에 핫스팟 이름으로 묶은 것과 겹치지 않게 32바이트보다 길게 둔다. */
+private val BoardTarget.place get() = if (band == BoardBand.BLE) "Bluetooth Low Energy, strongest device" else "2.4 GHz hotspots and routers, strongest device"
 
-private fun BoardState.Hearing.matches(aimed: BoardTarget) = band == aimed.band && (ssid == null || ssid == aimed.ssid)
+/** 한 곳에서 들은 것을 기기마다 하나로 묶는다. 5초에 한 번만 들린 기기도 넣는다. 세기는 그때도 거의 같다. */
+internal fun readings(heard: List<BoardSighting>, nameOf: (String) -> String?, keyOf: (BoardSighting) -> String): List<DeviceReading> =
+    heard.groupBy { it.id }.values.map { same ->
+        val levels = same.map { it.rssiDbm }.sorted()
+        val middle = (levels[(levels.size - 1) / 2] + levels[levels.size / 2]) / 2.0
+        DeviceReading(keyOf(same[0]), same[0].band.kind, nameOf(same[0].id), middle, levels.last(), levels.size, emptyList())
+    }
 
 internal fun BoardState.problem() = when (this) {
     BoardState.Unplugged -> MeterProblem.UNPLUGGED
     BoardState.WrongPort -> MeterProblem.WRONG_PORT
     BoardState.NeedsPermission -> MeterProblem.PERMISSION
     BoardState.Silent, is BoardState.Failed -> MeterProblem.SILENT
-    is BoardState.Searching -> if (band == BoardBand.BLE) MeterProblem.WRONG_BAND else MeterProblem.NO_HOTSPOT
-    is BoardState.Hearing -> MeterProblem.WRONG_BAND.takeIf { band == BoardBand.BLE }
+    // 지금 들리는 것이 없어도 재는 일은 할 수 있다.
+    is BoardState.Searching, is BoardState.Hearing -> null
 }
 
 /** 절반도 못 들었으면 그 거리의 세기라고 할 수 없어 null */
@@ -190,7 +210,7 @@ internal fun strengthOf(heard: List<Int?>): Strength? {
     return Strength(at(.5), at(.1), at(.9))
 }
 
-/** 잴 때마다 바로 남긴다. 핫스팟마다 따로 둔다. */
+/** 잴 때마다 바로 남긴다. 대역마다 따로 둔다. */
 internal class DistanceStore(private val saved: SharedPreferences) {
     fun save(ssid: String, meters: Int, found: Strength) =
         saved.edit().putString("$meters m $ssid", "${found.median} ${found.low} ${found.high}").apply()
