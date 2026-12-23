@@ -13,21 +13,29 @@ class LayoutSolverTest {
     /** 긴 책상은 책상 수가 적어 교실마다 결과가 크게 다르다. 30개로는 평균이 5%p 가까이 흔들린다. */
     private fun roomCount(kind: RoomKind) = if (kind == RoomKind.LONG) 300 else 60
 
-    @Test
-    fun `known counts put at least 87 percent of seen desks in place`() {
+    private fun check(model: BoxModel, misplaced: Double, least: Double) {
         val random = Random(47)
         val report = StringBuilder()
         var worst = 1.0
         for (kind in RoomKind.entries) for (rate in listOf(.7, .85)) {
-            val share = List(roomCount(kind)) {
-                random.photograph(kind, rate, north = random.uniform(-PI, PI))
-            }.parallelStream().mapToDouble { it.placed(it.solve(kind.rows, kind.xs.size)) }.average().asDouble
-            report.appendLine("$kind 장당 인식률 $rate: 제자리 ${"%.1f".format(share * 100)}%")
+            val photos = List(roomCount(kind)) { random.photograph(kind, rate, random.uniform(-PI, PI), model, misplaced) }
+            val share = photos.parallelStream().mapToDouble { it.placed(it.solve(kind.rows, kind.xs.size)) }.average().asDouble
+            report.appendLine("$model $kind 장당 인식률 $rate: 제자리 ${"%.1f".format(share * 100)}%")
             worst = minOf(worst, share)
         }
         println(report)
-        assertTrue(report.toString(), worst >= .87)
+        assertTrue(report.toString(), worst >= least)
     }
+
+    @Test
+    fun `known counts put at least 87 percent of seen desks in place`() = check(BoxModel.CORNERS, misplaced = .07, least = .87)
+
+    /**
+     * 처음 가상 교실은 상자 가운데가 늘 책상 가운데라고 본다. 옆에서 비스듬히 본 실제 상자는 그렇지 않아서
+     * 이 모델에 맞출수록 실제 사진에는 나빠진다. 상자가 예상과 달라도 크게 무너지지 않는지만 본다.
+     */
+    @Test
+    fun `boxes of the first simulation still mostly work`() = check(BoxModel.BAR, misplaced = .04, least = .85)
 
     @Test
     fun `layout has every cell with aisles and seats`() {

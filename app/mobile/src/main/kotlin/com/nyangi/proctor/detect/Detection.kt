@@ -1,5 +1,6 @@
 package com.nyangi.proctor.detect
 
+import com.nyangi.proctor.layout.Cut
 import com.nyangi.proctor.layout.Sighting
 import kotlin.math.PI
 import kotlin.math.abs
@@ -96,19 +97,23 @@ fun boxesForLayout(photos: List<PhotoDetections>): List<List<Area>> {
     val desks = photos.sumOf { p -> p.found.count(Detection::isDesk) }
     val chairs = photos.sumOf { p -> p.found.count { !it.isDesk } }
     val useDesks = desks * CHAIRS_PER_DESK >= chairs
-    return photos.map { p -> p.found.filter { it.isDesk == useDesks }.map(Detection::area).filter(Area::isWhole) }
+    return photos.map { p -> p.found.filter { it.isDesk == useDesks }.map(Detection::area).filter(Area::isUsable) }
 }
 
-/** 옆이나 위가 사진 밖으로 잘리면 윗변 가운데를 알 수 없다. 아래는 잘려도 된다. */
-private fun Area.isWhole() = left > 0.005f && right < 0.995f && top > 0.005f
+/** 이보다 가장자리에 가까우면 사진 밖으로 잘린 것으로 본다. */
+private const val EDGE = 0.005f
 
-/** 상자 윗변의 가운데를 책상 위치로 본다. fovDeg는 사진 긴 변의 화각이다. */
+/** 위나 양옆이 모두 잘리면 어디에 있는 책상인지 알 수 없다. 아래는 잘려도 된다. */
+private fun Area.isUsable() = top > EDGE && (left > EDGE || right < 1 - EDGE)
+
+/** 사진 좌표를 [Sighting]의 좌표로 바꾼다. fovDeg는 사진 긴 변의 화각이다. */
 fun sightingOf(photo: Int, box: Area, width: Int, height: Int, fovDeg: Float): Sighting {
     val focal = max(width, height) / 2.0 / tan(fovDeg * PI / 360)
     return Sighting(
         photo = photo,
-        x = ((box.left + box.right) / 2.0 - 0.5) * width / focal,
-        y = (box.top - 0.5) * height / focal,
-        width = box.width.toDouble() * width / focal,
+        left = (box.left - 0.5) * width / focal,
+        right = (box.right - 0.5) * width / focal,
+        top = (box.top - 0.5) * height / focal,
+        cut = if (box.left <= EDGE) Cut.LEFT else if (box.right >= 1 - EDGE) Cut.RIGHT else Cut.NONE,
     )
 }

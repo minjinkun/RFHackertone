@@ -22,8 +22,9 @@ private const val SIZE = 640
  * D-FINE S 모델로 사진에서 책상과 의자를 찾는다. 메모리를 많이 쓰므로 다 쓰면 바로 닫는다.
  *
  * tilesPerSide가 2 이상이면 사진을 나눠 한 번씩 더 본다. 느려지는 대신 작은 책상을 더 찾는다.
+ * 기본값은 실제 교실 사진 한 장으로 정했다. 제자리에 놓인 책상이 0.3에서 58%, 0.2에서 88%, 나눠 보면 97%였다.
  */
-class DeskDetector(context: Context, private val tilesPerSide: Int = 1, private val threshold: Float = 0.3f) : AutoCloseable {
+class DeskDetector(context: Context, private val tilesPerSide: Int = 2, private val threshold: Float = 0.2f) : AutoCloseable {
     private val environment = OrtEnvironment.getEnvironment()
     private val session: OrtSession = OrtSession.SessionOptions().use { options ->
         options.setIntraOpNumThreads(min(4, Runtime.getRuntime().availableProcessors()))

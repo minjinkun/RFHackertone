@@ -1,6 +1,7 @@
 package com.nyangi.proctor.detect
 
 import com.nyangi.proctor.capture.longSideFov
+import com.nyangi.proctor.layout.Cut
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -62,20 +63,24 @@ class DetectionTest {
     }
 
     @Test
-    fun `boxes cut by the photo edge are not used`() {
-        val photo = PhotoDetections(4000, 3000, listOf(desk(0f, .5f, .1f, .6f), desk(.9f, .5f, 1f, .6f), desk(.4f, .9f, .5f, 1f)))
-        assertEquals(listOf(.4f), boxesForLayout(listOf(photo)).single().map(Area::left))
+    fun `boxes cut at one side are marked and boxes cut at the top are not used`() {
+        val photo = PhotoDetections(
+            4000, 3000,
+            listOf(desk(0f, .5f, .1f, .6f), desk(.9f, .5f, 1f, .6f), desk(.4f, .9f, .5f, 1f), desk(.6f, 0f, .7f, .1f), desk(0f, .3f, 1f, .4f)),
+        )
+        val cuts = boxesForLayout(listOf(photo)).single().map { sightingOf(0, it, 4000, 3000, 69f).cut }
+        assertEquals(listOf(Cut.LEFT, Cut.RIGHT, Cut.NONE), cuts)
     }
 
     @Test
     fun `sighting is measured from the photo centre in focal lengths`() {
         val s = sightingOf(2, Area(.75f, .5f, 1f, .7f), 4000, 3000, 90f)
         assertEquals(2, s.photo)
-        assertEquals(.75, s.x, 1e-6)
-        assertEquals(.0, s.y, 1e-6)
-        assertEquals(.5, s.width, 1e-6)
+        assertEquals(.5, s.left, 1e-6)
+        assertEquals(1.0, s.right, 1e-6)
+        assertEquals(.0, s.top, 1e-6)
         // 세로 사진도 긴 변을 기준으로 한다.
-        assertEquals(.75, sightingOf(0, Area(.4f, .875f, .6f, 1f), 3000, 4000, 90f).y, 1e-6)
+        assertEquals(.75, sightingOf(0, Area(.4f, .875f, .6f, 1f), 3000, 4000, 90f).top, 1e-6)
     }
 
     @Test
