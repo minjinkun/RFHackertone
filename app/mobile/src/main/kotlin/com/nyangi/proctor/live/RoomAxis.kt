@@ -11,12 +11,15 @@ import kotlin.math.sqrt
 private const val BINS = 180
 private const val QUARTER = PI / 2
 
-/**
- * 이보다 흐린 경계는 보지 않는다(밝기 0~255의 차이에 16을 곱한 값).
- * 흐린 무늬는 가로세로로 딱 떨어지게 재져서, 방의 방향이 아니라 카메라가 보는 쪽으로 답이 쏠린다.
- */
-private const val FAINT = 16 * 40
+/** 이보다 흐린 경계는 보지 않는다(밝기 0~255의 차이에 16을 곱한 값). */
+private const val FAINT = 16 * 30
 private const val STRONG = 16 * 120.0
+
+/** 선의 각도를 재려고 함께 보는 둘레(점). 점 하나의 경사는 가로세로로 딱 떨어지게 재져서 카메라가 보는 쪽으로 쏠린다. */
+private const val AROUND = 4
+
+/** 둘레의 경사가 이만큼은 한 방향이어야 선으로 본다. */
+private const val STRAIGHT = 0.85
 
 /**
  * 방이 어느 쪽으로 놓였는지 장면의 선으로 찾는다.
@@ -26,8 +29,6 @@ private const val STRONG = 16 * 120.0
  */
 class RoomAxis {
     private val votes = DoubleArray(BINS)
-    private var looks = 0
-
     /** 방의 방향(라디안). 90도마다 같은 방향이라 0 이상 90도 미만이다. 아직 모르면 null이다. */
     var angle: Double? = null
         private set
@@ -41,8 +42,12 @@ class RoomAxis {
         this.angle = angle
     }
 
+    private var across = ShortArray(0)
+    private var down = ShortArray(0)
+
     /** 장면 하나를 더한다. gray는 왼쪽 위부터 적은 밝기(0~255)이고 한 줄이 [width]칸이다. */
     fun see(look: Look, gray: ByteArray, width: Int, height: Int) {
+        measureSlopes(gray, width, height)
         val now = DoubleArray(BINS)
         val stepX = 2 * look.tanX / width
         val stepY = 2 * look.tanY / height
@@ -50,20 +55,25 @@ class RoomAxis {
         val cosYaw = cos(look.yaw)
         val sinPitch = sin(look.pitch)
         val cosPitch = cos(look.pitch)
-        for (j in 1 until height - 1 step 2) for (i in 1 until width - 1 step 2) {
+        for (j in AROUND + 1 until height - AROUND - 1 step 3) for (i in AROUND + 1 until width - AROUND - 1 step 3) {
             val at = j * width + i
-            fun light(k: Int) = gray[at + k].toInt() and 0xFF
-            val upLeft = light(-width - 1)
-            val upRight = light(-width + 1)
-            val downLeft = light(width - 1)
-            val downRight = light(width + 1)
-            // 둘레 여덟 점을 함께 봐야 비스듬한 선의 각도가 정확하다.
-            val gx = 3 * (upRight - upLeft + downRight - downLeft) + 10 * (light(1) - light(-1))
-            val gy = 3 * (downLeft - upLeft + downRight - upRight) + 10 * (light(width) - light(-width))
-            if (abs(gx) + abs(gy) < FAINT) continue
+            if (abs(across[at].toInt()) + abs(down[at].toInt()) < FAINT) continue
+            var xx = 0.0
+            var yy = 0.0
+            var xy = 0.0
+            for (dj in -AROUND..AROUND) for (di in -AROUND..AROUND) {
+                val gx = across[at + dj * width + di].toDouble()
+                val gy = down[at + dj * width + di].toDouble()
+                xx += gx * gx
+                yy += gy * gy
+                xy += gx * gy
+            }
+            val straight = hypot(xx - yy, 2 * xy) / (xx + yy)
+            if (straight < STRAIGHT) continue
+            val slope = atan2(2 * xy, xx - yy) / 2
             // 장면에서 선에 수직인 방향. 가로세로로 다르게 줄인 장면이라 한 칸의 각도가 서로 다르다.
-            val nx = gx / stepX
-            val ny = -gy / stepY
+            val nx = cos(slope) / stepX
+            val ny = -sin(slope) / stepY
             val x = (i + 0.5) * stepX - look.tanX
             val y = look.tanY - (j + 0.5) * stepY
             val c = -(nx * x + ny * y)
@@ -77,14 +87,34 @@ class RoomAxis {
             if (size == 0.0 || abs(nh) < 0.2 * size) continue
             var turn = atan2(nb, -na) % QUARTER
             if (turn < 0) turn += QUARTER
-            now[(turn / QUARTER * BINS).toInt().coerceAtMost(BINS - 1)] += hypot(gx.toDouble(), gy.toDouble()).coerceAtMost(STRONG) * abs(nh) / size
+            now[(turn / QUARTER * BINS).toInt().coerceAtMost(BINS - 1)] +=
+                hypot(across[at].toDouble(), down[at].toDouble()).coerceAtMost(STRONG) * abs(nh) / size
         }
         val sum = now.sum()
         if (sum <= 0) return
         // 무늬가 많은 장면 하나가 전체를 끌고 가지 않게 장면마다 같은 무게를 준다.
         for (k in now.indices) votes[k] += now[k] / sum
-        looks++
         settle()
+    }
+
+    /** 점마다 밝기가 가로와 세로로 얼마나 가파르게 바뀌는지. */
+    private fun measureSlopes(gray: ByteArray, width: Int, height: Int) {
+        if (across.size != gray.size) {
+            across = ShortArray(gray.size)
+            down = ShortArray(gray.size)
+        }
+        for (j in 1 until height - 1) for (at in j * width + 1 until (j + 1) * width - 1) {
+            val upLeft = gray[at - width - 1].toInt() and 0xFF
+            val up = gray[at - width].toInt() and 0xFF
+            val upRight = gray[at - width + 1].toInt() and 0xFF
+            val left = gray[at - 1].toInt() and 0xFF
+            val right = gray[at + 1].toInt() and 0xFF
+            val downLeft = gray[at + width - 1].toInt() and 0xFF
+            val below = gray[at + width].toInt() and 0xFF
+            val downRight = gray[at + width + 1].toInt() and 0xFF
+            across[at] = (3 * (upRight - upLeft + downRight - downLeft) + 10 * (right - left)).toShort()
+            down[at] = (3 * (downLeft - upLeft + downRight - upRight) + 10 * (below - up)).toShort()
+        }
     }
 
     private fun settle() {

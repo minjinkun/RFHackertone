@@ -98,7 +98,7 @@ fun ReadoutRow(readout: Readout, spoken: String, seconds: Long?, now: Boolean, m
 
 /** 휴대폰의 글자 크기 설정을 따르지 않는 큰 글자. 이미 충분히 크다. */
 @Composable
-private fun Big(
+fun Big(
     word: String,
     size: Dp,
     color: Color = Bright,

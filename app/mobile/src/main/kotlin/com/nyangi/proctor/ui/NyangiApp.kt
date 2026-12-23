@@ -36,8 +36,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.ClassroomLayout
+import com.nyangi.proctor.core.DeskScan
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.SetupState
@@ -74,12 +76,16 @@ fun NyangiApp(
     monitor: MonitorState?,
     actions: AppActions,
     survey: SurveyState? = null,
+    /** 실시간으로 책상을 찾는 것. 없으면 사진으로 찾는다. */
+    scan: DeskScan? = null,
     cameraPreview: @Composable (Modifier) -> Unit,
 ) = NyangiTheme {
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
     // 앱을 켜면 강의실부터 고른다. 지금 교실은 한 번 눌러 그대로 이어 간다. 고른 것이 없으면 교실 탭이 곧 그 화면이다.
     var page by rememberSaveable { mutableStateOf(if (setup.rooms.isNotEmpty() && (setup.layout != null || setup.room != null)) ROOMS else null) }
     var newIn by remember { mutableStateOf<RoomName?>(null) }
+    // ARCore를 쓸 수 없는 휴대폰에서는 사진으로 찾는다.
+    var byPhotos by rememberSaveable { mutableStateOf(false) }
     val close = { page = null }
     val flashed = rememberSaveable { mutableStateOf<String?>(null) }
     // 사진이 있으면 줄 수를 바꿀 때 책상을 다시 찾아 구조도를 통째로 바꾼다. 손으로 고친 뒤에는 고친 것을 지킨다.
@@ -131,7 +137,19 @@ fun NyangiApp(
                 HorizontalDivider(color = Rule)
                 TabBar(tab, waiting) { tab = it }
             }
-            CAMERA -> CameraScreen(
+            CAMERA -> if (scan != null && !byPhotos) {
+                val now by scan.state.collectAsStateWithLifecycle()
+                ScanScreen(
+                    setup.room?.short,
+                    now,
+                    // 줄 수를 바꿀 때 다시 찾을 사진이 없으므로 손으로 고친 것처럼 지킨다.
+                    onDone = { found -> edited.value = true; actions.editLayout(found.copy(scale = layout?.scale)); tab = Tab.ROOM; close() },
+                    onRestart = scan::restart,
+                    onPhotos = { byPhotos = true },
+                    onClose = close,
+                    camera = { scan.View(it) },
+                )
+            } else CameraScreen(
                 setup,
                 onTake = actions::takePhoto,
                 onRemove = actions::removePhoto,
