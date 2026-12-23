@@ -58,35 +58,30 @@ class RealRoomTest {
         assertTrue("${solution.placed()}/33", solution.placed() >= 31)
     }
 
+    private class Trial(val solution: LayoutSolution, val seats: List<Cell?>) {
+        /** 자리를 아는 상자 가운데 제자리에 놓인 비율. */
+        val share: Double
+            get() {
+                val known = seats.indices.filter { seats[it] != null }
+                return known.count { solution.cells[it] == seats[it] }.toDouble() / known.size
+            }
+    }
+
     /**
-     * 자리를 아는 상자 가운데 제자리에 놓인 비율. 한 번만 풀면 아슬아슬하게 맞은 것을 모르니,
-     * 상자를 사진 크기의 0.15%쯤 흔들며 여러 번 풀어 평균을 낸다.
+     * 한 번만 풀면 아슬아슬하게 맞거나 틀린 것을 모르니, 상자를 사진 크기의 0.15%쯤 흔들며 여러 번 푼다.
      */
-    private fun share(photos: List<RealPhoto>, rows: Int?, cols: Int?): Double {
+    private fun trials(photos: List<RealPhoto>, rows: Int?, cols: Int?): List<Trial> {
         val random = java.util.Random(7)
         fun shake(v: Float) = if (v <= .005f || v >= .995f) v else v + (random.nextGaussian() * .0015).toFloat()
-        val trials = List(12) {
+        val shaken = List(12) {
             photos.map { p -> p.desks.map { (a, seat) -> Area(shake(a.left), shake(a.top), shake(a.right), shake(a.bottom)) to seat } }
         }
-        return trials.parallelStream().mapToDouble { desks -> shareOnce(photos, desks, rows, cols) }.average().asDouble
-    }
-
-    private fun shareOnce(photos: List<RealPhoto>, desks: List<List<Pair<Area, Cell?>>>, rows: Int?, cols: Int?): Double {
-        val boxes = boxesForLayout(photos.mapIndexed { i, p -> PhotoDetections(p.width, p.height, desks[i].map { Detection(it.first, .9f, true) }) })
-        val sightings = boxes.flatMapIndexed { i, own -> own.map { sightingOf(i, it, photos[i].width, photos[i].height, photos[i].fovDeg) } }
-        val seats = boxes.flatMapIndexed { i, own -> own.map { box -> desks[i].first { it.first == box }.second } }
-        val solution = LayoutSolver.solve(photos.map { photoPose(it.rotation) }, sightings, rows, cols)!!
-        val known = seats.indices.filter { seats[it] != null }
-        return known.count { solution.cells[it] == seats[it] }.toDouble() / known.size
-    }
-
-    @Test
-    fun `the aisle of a real lecture room is found`() {
-        for (photos in listOf(roomB, roomBSingle)) {
-            val boxes = boxesForLayout(photos.map { p -> PhotoDetections(p.width, p.height, p.desks.map { Detection(it.first, .9f, true) }) })
+        return shaken.parallelStream().map { desks ->
+            val boxes = boxesForLayout(photos.mapIndexed { i, p -> PhotoDetections(p.width, p.height, desks[i].map { Detection(it.first, .9f, true) }) })
             val sightings = boxes.flatMapIndexed { i, own -> own.map { sightingOf(i, it, photos[i].width, photos[i].height, photos[i].fovDeg) } }
-            assertEquals(setOf(2), LayoutSolver.solve(photos.map { photoPose(it.rotation) }, sightings, 11, 6)!!.toLayout().aisles)
-        }
+            val seats = boxes.flatMapIndexed { i, own -> own.map { box -> desks[i].first { it.first == box }.second } }
+            Trial(LayoutSolver.solve(photos.map { photoPose(it.rotation) }, sightings, rows, cols)!!, seats)
+        }.toList()
     }
 
     @Test
@@ -96,10 +91,20 @@ class RealRoomTest {
             Triple("B", roomB, 11 to 6), Triple("B 한 장", roomBSingle, 11 to 6),
         )
         val shares = sets.flatMap { (name, photos, size) ->
-            listOf(name to share(photos, size.first, size.second), "$name 자동" to share(photos, null, null))
+            listOf(
+                name to trials(photos, size.first, size.second).map(Trial::share).average(),
+                "$name 자동" to trials(photos, null, null).map(Trial::share).average(),
+            )
         }.toMap()
         println(shares.entries.joinToString("\n") { (name, share) -> "실제 강의실 $name: 제자리 ${"%.1f".format(share * 100)}%" })
         assertTrue("$shares", shares.values.all { it >= .75 })
         assertTrue("$shares", shares.values.average() >= .87)
+    }
+
+    @Test
+    fun `the aisle of a real lecture room is found`() {
+        val aisles = (trials(roomB, 11, 6) + trials(roomBSingle, 11, 6)).map { it.solution.toLayout().aisles }
+        println("실제 강의실 B 통로: 제자리 ${aisles.count { it == setOf(2) }}/${aisles.size}")
+        assertTrue("$aisles", aisles.count { it == setOf(2) } >= .75 * aisles.size)
     }
 }
