@@ -53,6 +53,7 @@ import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
+import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.TrackingState
@@ -82,6 +83,8 @@ fun MonitorScreen(
     onConnection: () -> Unit,
     onRoom: () -> Unit,
     onRecords: () -> Unit,
+    check: RoomCheck,
+    onCheck: () -> Unit,
     /** 재던 것이 있으면 남아 있다. */
     survey: SurveyState?,
     /** 지점을 넘기면 처음부터 재고, null이면 재던 것을 이어서 연다. */
@@ -191,6 +194,8 @@ fun MonitorScreen(
                     SideButton("자세히", { onEvent(lead.eventId) }, Modifier.weight(1f).heightIn(min = 58.dp))
                 }
             }
+            // 지금 확인할 이벤트가 있으면 그 일만 남긴다.
+            if (lead == null && !measuring) CheckEntry(check, monitor, onCheck)
             if (monitor.lastReceivedAt == null) SideButton("연결 설정", onConnection, Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 12.dp))
             EventRows(events - setOfNotNull(lead), monitor, if (short) 92.dp else 168.dp, onEvent)
             // 짧은 화면에서는 구조도가 먼저라 빼고, 기록 탭에 붙은 수로 알린다.

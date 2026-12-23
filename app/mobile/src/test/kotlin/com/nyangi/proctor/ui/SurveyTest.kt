@@ -150,6 +150,25 @@ class SurveyTest {
         shoot("survey-device-2")
     }
 
+    @Test
+    fun `점검했으면 새로 나타난 기기를 구분하고 어느 쪽도 넘겨짚지 않는다`() {
+        open(Samples.surveyAfterCheck)
+        compose.onNodeWithText("점검 뒤 새로 나타남, Wi-Fi").assertExists()
+        compose.onNodeWithText("점검 때도 있었음, Wi-Fi").assertExists()
+        compose.onNodeWithText("점검 뒤에 나타났을 뿐, 시험에 썼다는 뜻은 아닙니다.", substring = true).assertExists()
+        shoot("survey-arrival-new")
+        compose.onNodeWithText("예시 학교 와이파이").performClick()
+        compose.onNodeWithText("이미 켜 둔 학생 기기일 수 있지만", substring = true).assertExists()
+        shoot("survey-arrival-before")
+        compose.onNodeWithText("이름이 아주 긴 무선 이어폰 Pro 3세대").performClick()
+        compose.onNodeWithText("점검 때 있었는지 모름, 블루투스").assertExists()
+        compose.onNodeWithText("새로 나타난 기기인지 알 수 없고", substring = true).assertExists()
+        // 점검하지 않았으면 전과 같다.
+        survey = Samples.survey
+        compose.onNodeWithText("점검", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("신호가 잡혔을 뿐, 시험에 썼다는 뜻은 아닙니다.", substring = true).assertExists()
+    }
+
     /** 예시 대신 실제 계산으로 구한 원을 그린다. [count]곳에서 쟀다. */
     private fun located(count: Int): SurveyState {
         val room = Samples.large

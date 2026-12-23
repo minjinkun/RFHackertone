@@ -1,11 +1,5 @@
 package com.nyangi.proctor.ui
 
-import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.provider.Settings
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -24,30 +18,24 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.nyangi.proctor.core.Arrival
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.FoundDevice
@@ -63,18 +51,11 @@ import com.nyangi.proctor.route.RouteRequest
 import com.nyangi.proctor.route.planRoute
 import com.nyangi.proctor.route.podiumPoint
 import com.nyangi.proctor.scan.ScanProblem
-import com.nyangi.proctor.scan.scanPermissions
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 
-/** 풀지 않으면 잴 수 없는 문제. Wi-Fi 검색 제한은 느려질 뿐이라 뺀다. */
-val SurveyState.blocking get() = problems - ScanProblem.WIFI_THROTTLED
-
 /** [stop]은 지금 재거나 다음에 잴 지점이다. */
-fun SurveyState.readout(stop: Int?): Readout = when {
-    ScanProblem.PERMISSION in blocking -> Readout("권한", request = "필요")
-    blocking.isNotEmpty() -> Readout("설정", request = "필요")
+fun SurveyState.readout(stop: Int?): Readout = problems.readout() ?: when {
     measuring != null -> Readout("${measuring + 1}번", "재는 중", "멈춰 있기")
     stop == null -> Readout("${stops.size}곳", "모두", "쟀습니다")
     stop in measured -> Readout("${stop + 1}번", "지점으로", "다시 가기")
@@ -86,10 +67,29 @@ val FoundDevice.isOutside get() = outsideChance > 0.5
 
 val FoundDevice.kind get() = if (bluetooth) "블루투스" else "Wi-Fi"
 val FoundDevice.title get() = name?.takeIf(String::isNotBlank) ?: "이름 없는 $kind 기기"
+
+/** 시험 전 점검에 비추어 본 말. 점검하지 않았으면 null. */
+val FoundDevice.arrivalWord
+    get() = when (arrival) {
+        Arrival.NEW -> "점검 뒤 새로 나타남"
+        Arrival.BEFORE -> "점검 때도 있었음"
+        Arrival.UNKNOWN -> "점검 때 있었는지 모름"
+        null -> null
+    }
+
+/** 고른 기기를 두고 넘겨짚지 않게 하는 말. 원래 있던 기기도 안전하다고 하지 않는다. */
+private val FoundDevice?.caution
+    get() = when (this?.arrival) {
+        null -> "신호가 잡혔을 뿐, 시험에 썼다는 뜻은 아닙니다."
+        Arrival.NEW -> "점검 뒤에 나타났을 뿐, 시험에 썼다는 뜻은 아닙니다."
+        Arrival.BEFORE -> "점검 때 이미 켜 둔 학생 기기일 수 있지만, 시험에 썼다는 뜻은 아닙니다."
+        Arrival.UNKNOWN -> "새로 나타난 기기인지 알 수 없고, 시험에 썼다는 뜻도 아닙니다."
+    }
+
 val FoundDevice.whereWord get() = if (isOutside) "교실 밖일 수 있음" else place.label
 
 /**
- * 휴대폰을 들고 지점을 돌며 주변 기기의 위치를 찾는다. 걷는 동안 힐끗 보므로 지금 할 일 하나만 크게 쓴다.
+ * 지점을 돌며 주변 기기의 위치를 찾는다. 걷는 동안 힐끗 보므로 지금 할 일 하나만 크게 쓴다.
  *
  * [monitor]의 지금 확인할 이벤트는 이 화면을 보는 동안에도 놓치지 않게 알린다. [onPin]에는 이벤트 ID와 고른 기기를 넘긴다.
  */
@@ -113,13 +113,13 @@ fun SurveyScreen(
     val waiting = monitor?.toCheck.orEmpty().size
     val stop = survey.measuring ?: picked ?: survey.next
     val device = survey.devices.firstOrNull { it.key == chosen } ?: survey.devices.firstOrNull()
-    val blocked = survey.blocking.isNotEmpty()
+    val blocked = survey.problems.blocking.isNotEmpty()
     val pinnable = monitor?.pinnable.orEmpty()
     // 붙일 이벤트가 있고 고른 기기의 자리를 알 때만 버튼이 나온다. 이벤트가 하나면 묻지 않고 붙인다.
     val pin = if (device == null || device.isOutside || device.place.center == null || pinnable.isEmpty()) null else {
         { pinnable.singleOrNull()?.let { onPin(it.eventId, device) } ?: run { pinning = true } }
     }
-    val elapsed = elapsedSeconds(survey, clock)
+    val elapsed = elapsedSeconds(survey.measuring != null, survey.startedAt, clock)
     val route by produceState(emptyList<GridPoint>(), layout, survey.stops) {
         value = withContext(Dispatchers.Default) { planRoute(RouteRequest(layout, 0, layout.podiumPoint, survey.stops)).points }
     }
@@ -138,13 +138,9 @@ fun SurveyScreen(
                 ReadoutRow(readout, listOf(readout.big, readout.side, readout.request).filter(String::isNotEmpty).joinToString(" "), elapsed.takeIf { survey.measuring != null }, now = false)
                 Hint(guide(survey, stop, elapsed), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp), if (survey.error != null) Bright else Dim)
             }
-            if (survey.measuring != null) {
-                LinearProgressIndicator({ elapsed / SurveyState.LEAST_SECONDS.toFloat() }, Modifier.fillMaxWidth(), color = Bright, trackColor = Cell, gapSize = 0.dp, drawStopIndicator = {})
-            } else {
-                HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
-            }
+            MeasureLine(survey.measuring != null, elapsed)
             if (blocked) {
-                Problems(survey.blocking, onRecheck, Modifier.weight(1f))
+                Problems(survey.problems.blocking, onRecheck, Modifier.weight(1f))
                 return@Column
             }
             SeatMap(
@@ -213,29 +209,13 @@ private fun PickEvent(device: FoundDevice, monitor: MonitorState, events: List<R
     }
 }
 
-/** 재기 시작한 뒤 지난 시간(초). 재지 않을 때는 0이다. */
-@Composable
-private fun elapsedSeconds(survey: SurveyState, clock: () -> Long): Long {
-    var now by remember { mutableLongStateOf(clock()) }
-    LaunchedEffect(survey.measuring, survey.startedAt) {
-        while (survey.measuring != null) {
-            now = clock()
-            delay(250)
-        }
-    }
-    val from = survey.startedAt ?: return 0
-    return if (survey.measuring == null) 0 else ((now - from) / 1000).coerceAtLeast(0)
-}
-
 private fun guide(survey: SurveyState, stop: Int?, elapsed: Long): String = when {
-    ScanProblem.PERMISSION in survey.blocking -> "주변 신호를 재려면 휴대폰의 허락이 있어야 합니다"
-    survey.blocking.isNotEmpty() -> "아래의 것을 켜면 바로 잴 수 있습니다"
-    survey.measuring != null && elapsed < SurveyState.LEAST_SECONDS -> "이 자리에 가만히 서 있어 주세요. ${SurveyState.LEAST_SECONDS}초 넘게 걸립니다"
-    survey.measuring != null -> "Wi-Fi 결과를 기다립니다. 길면 ${SurveyState.MOST_SECONDS}초까지 걸립니다"
+    survey.problems.blocking.isNotEmpty() -> survey.problems.guide()
+    survey.measuring != null -> waitGuide(elapsed)
     survey.error != null -> survey.error
     stop == null -> "구조도의 지점을 누르면 다시 잴 수 있습니다"
     survey.measured.isEmpty() && ScanProblem.WIFI_THROTTLED in survey.problems ->
-        "구조도에서 희게 칠한 번호에 서서 재기를 누르세요. Wi-Fi 검색이 제한돼 있어 오래 걸릴 수 있습니다. 개발자 옵션에서 끌 수 있습니다"
+        "구조도에서 희게 칠한 번호에 서서 재기를 누르세요. $SLOW_WIFI"
     else -> "구조도에서 희게 칠한 번호에 서서 재기를 누르세요"
 }
 
@@ -256,7 +236,7 @@ private fun Found(survey: SurveyState, selected: FoundDevice?, short: Boolean, o
     Hint(
         listOfNotNull(
             "흰 원 안에 있을 가능성 약 ${(CIRCLE_CHANCE * 100).toInt()}%.".takeIf { circle },
-            "신호가 잡혔을 뿐, 시험에 썼다는 뜻은 아닙니다.",
+            selected.caution,
             "남은 지점을 더 재면 범위가 좁아집니다".takeIf { survey.next != null && !short },
         ).joinToString(" "),
         Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 6.dp),
@@ -276,7 +256,10 @@ private fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
         }
         Column(Modifier.weight(1f)) {
             Text(device.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Hint("${device.kind}, 신호 세기 ${device.strongestDbm} dBm")
+            // 점검했으면 신호 세기보다 그때도 있었는지가 먼저다. 새로 나타난 것만 밝게 쓴다.
+            val arrival = device.arrivalWord
+            if (arrival == null) Hint("${device.kind}, 신호 세기 ${device.strongestDbm} dBm")
+            else Hint("$arrival, ${device.kind}", color = if (device.arrival == Arrival.NEW) Bright else Dim)
         }
         Sentence(
             device.whereWord,
@@ -284,73 +267,4 @@ private fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
             if (device.isOutside) Dim else Bright,
             MaterialTheme.typography.titleMedium.copy(textAlign = TextAlign.End),
         )
-    }
-
-/** 풀어야 할 문제와 푸는 버튼. 설정에 다녀오면 저절로 다시 확인한다. */
-@Composable
-private fun Problems(problems: Set<ScanProblem>, onRecheck: () -> Unit, modifier: Modifier) {
-    val context = LocalContext.current
-    var denied by rememberSaveable { mutableStateOf(false) }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { answer ->
-        denied = answer.values.any { !it }
-        onRecheck()
-    }
-    LifecycleResumeEffect(Unit) {
-        onRecheck()
-        onPauseOrDispose {}
-    }
-    Column(modifier) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            for (problem in ScanProblem.entries) if (problem in problems) LineRow {
-                Column(Modifier.weight(1f)) {
-                    Sentence(problem.title, style = MaterialTheme.typography.titleMedium)
-                    Hint(problem.help)
-                }
-                problem.settings?.let { screen -> SideButton("설정 열기", { context.open(Intent(screen)) }) }
-            }
-        }
-        val permission = ScanProblem.PERMISSION in problems
-        // 두 번 거절하면 휴대폰이 더 묻지 않으므로 설정에서 켜는 길을 준다.
-        if (permission && denied) Hint("허용하지 않은 권한이 있습니다. 설정의 권한에서 근처 기기와 위치를 허용하고, 위치는 '정확한 위치 사용'까지 켜 주세요", Modifier.padding(horizontal = EdgePadding), Bright)
-        MainButton(
-            if (!permission) "다시 확인" else if (denied) "설정에서 허용하기" else "권한 허용하기",
-            {
-                if (!permission) onRecheck()
-                else if (denied) context.open(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", context.packageName, null)))
-                else ask.launch(scanPermissions)
-            },
-            Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 12.dp),
-        )
-    }
-}
-
-/** 제조사가 화면을 뺐으면 열리지 않을 수 있다. 그때도 설명은 남아 있다. */
-private fun Context.open(intent: Intent) {
-    runCatching { startActivity(intent) }
-}
-
-private val ScanProblem.title
-    get() = when (this) {
-        ScanProblem.PERMISSION -> "근처 기기와 위치 권한"
-        ScanProblem.BLUETOOTH_OFF -> "블루투스가 꺼져 있습니다"
-        ScanProblem.WIFI_OFF -> "Wi-Fi가 꺼져 있습니다"
-        ScanProblem.LOCATION_OFF -> "위치가 꺼져 있습니다"
-        ScanProblem.WIFI_THROTTLED -> "Wi-Fi 검색이 제한돼 있습니다"
-    }
-
-private val ScanProblem.help
-    get() = when (this) {
-        ScanProblem.PERMISSION -> "안드로이드는 주변 신호를 찾는 앱에 위치 권한을 요구합니다. '정확한 위치'로 허용해 주세요"
-        ScanProblem.BLUETOOTH_OFF -> "설정에서 블루투스를 켜 주세요"
-        ScanProblem.WIFI_OFF -> "설정에서 Wi-Fi를 켜 주세요. 연결하지 않아도 됩니다"
-        ScanProblem.LOCATION_OFF -> "꺼져 있으면 휴대폰이 결과를 주지 않습니다. 설정에서 켜 주세요"
-        ScanProblem.WIFI_THROTTLED -> "개발자 옵션에서 Wi-Fi 검색 제한을 끄면 빨라집니다"
-    }
-
-private val ScanProblem.settings
-    get() = when (this) {
-        ScanProblem.BLUETOOTH_OFF -> Settings.ACTION_BLUETOOTH_SETTINGS
-        ScanProblem.WIFI_OFF -> Settings.ACTION_WIFI_SETTINGS
-        ScanProblem.LOCATION_OFF -> Settings.ACTION_LOCATION_SOURCE_SETTINGS
-        ScanProblem.PERMISSION, ScanProblem.WIFI_THROTTLED -> null
     }

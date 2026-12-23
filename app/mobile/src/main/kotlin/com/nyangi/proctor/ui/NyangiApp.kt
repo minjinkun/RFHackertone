@@ -40,6 +40,7 @@ import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.DeskScan
 import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SurveyState
@@ -65,6 +66,7 @@ private const val ROOMS = "rooms"
 private const val NEW_ROOM = "new-room"
 private const val SAVE_ROOM = "save-room"
 private const val SURVEY = "survey"
+private const val CHECK = "check"
 
 /** 다른 교실을 고르면 사라지는 것이 있는지. 저장하지 않은 구조도와, 아직 구조도로 만들지 않은 사진이다. */
 private val SetupState.losesWork get() = unsaved || layout == null && photos.isNotEmpty()
@@ -76,6 +78,7 @@ fun NyangiApp(
     monitor: MonitorState?,
     actions: AppActions,
     survey: SurveyState? = null,
+    check: RoomCheck = RoomCheck(),
     /** 실시간으로 책상을 찾는 것을 새로 만든다. 없으면 사진으로만 찾는다. */
     newScan: (() -> DeskScan)? = null,
     cameraPreview: @Composable (Modifier) -> Unit,
@@ -107,7 +110,8 @@ fun NyangiApp(
         actions.saveRoom(name)
         edited.value = true
     }
-    val back = { page = if (page == NEW_ROOM) ROOMS else under; under = null; afterSave = null }
+    val closeCheck = { actions.closeCheck(); tab = Tab.MONITOR; close() }
+    val back = { if (page == CHECK) actions.closeCheck(); page = if (page == NEW_ROOM) ROOMS else under; under = null; afterSave = null }
     val rooms: @Composable ((() -> Unit)?, Modifier) -> Unit = { onBack, modifier ->
         // 다른 감독관이 그사이 저장한 교실도 보이게 목록을 열 때마다 받아 온다.
         LaunchedEffect(Unit) { actions.refreshRooms() }
@@ -135,7 +139,7 @@ fun NyangiApp(
         val layout = setup.layout
         when (val open = page) {
             null -> Column {
-                Tabs(tab, setup, monitor, actions, survey, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
+                Tabs(tab, setup, monitor, actions, survey, check, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
                     onScan = newScan?.let { { if (setup.unsaved) leave { page = LIVE_SCAN } else page = LIVE_SCAN } },
                 )
                 HorizontalDivider(color = Rule)
@@ -182,6 +186,7 @@ fun NyangiApp(
                     actions::recheckSurvey, { actions.endSurvey(); close() }, close, whole,
                 )
             }
+            CHECK -> CheckScreen(check, monitor, actions::openCheck, actions::measureCheck, actions::clearCheck, closeCheck, whole)
             ROOMS -> rooms(back, whole)
             NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); close() }, back, whole, newIn)
             SAVE_ROOM -> RoomNameScreen(setup, saving = true, remember { System.currentTimeMillis() }, { name ->
@@ -233,6 +238,7 @@ private fun Tabs(
     monitor: MonitorState?,
     actions: AppActions,
     survey: SurveyState?,
+    check: RoomCheck,
     flashed: MutableState<String?>,
     edited: MutableState<Boolean>,
     rooms: @Composable ((() -> Unit)?, Modifier) -> Unit,
@@ -268,7 +274,7 @@ private fun Tabs(
         monitor == null -> ConnectionScreen(null, actions::useServer, actions::useExample, onBack = null, modifier, setup) { onOpen(ROOMS) }
         tab == Tab.SENSORS -> SensorScreen(monitor, modifier)
         tab == Tab.RECORDS -> RecordScreen(monitor, onOpen, modifier)
-        else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, { onTab(Tab.RECORDS) }, survey, { stops ->
+        else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, { onTab(Tab.RECORDS) }, check, { onOpen(CHECK) }, survey, { stops ->
             if (stops != null) actions.startSurvey(stops)
             onOpen(SURVEY)
         }, flashed, modifier)
