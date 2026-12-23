@@ -43,20 +43,27 @@ class FusedDetection:
     source_scope: SourceScope
 
 
-def _finish_cluster(cluster: list[SensorDetection]) -> FusedDetection:
+def fuse_latest(
+    cluster: list[SensorDetection], *, require_multiple: bool = False, watch_threshold: float = 0.0
+) -> FusedDetection:
     strongest_by_sensor: dict[str, SensorDetection] = {}
     for item in cluster:
         previous = strongest_by_sensor.get(item.sensor_id)
         if previous is None or (item.state, item.score) > (previous.state, previous.score):
             strongest_by_sensor[item.sensor_id] = item
     detections = list(strongest_by_sensor.values())
-    supporting = [item for item in detections if item.state >= AlertState.WATCH]
+    supporting = [
+        item
+        for item in detections
+        if item.state >= AlertState.WATCH and item.score >= watch_threshold
+    ]
     base_state = max(item.state for item in detections)
 
     if len(supporting) >= 2:
         state = AlertState.ALERT
         confidence = FusionConfidence.HIGH
-        source_scope = SourceScope.INTERNAL_LIKELY
+        # External sources may also reach several receivers.
+        source_scope = SourceScope.UNKNOWN
     elif len(detections) >= 2:
         state = base_state
         confidence = FusionConfidence.MEDIUM
@@ -66,12 +73,19 @@ def _finish_cluster(cluster: list[SensorDetection]) -> FusedDetection:
         confidence = FusionConfidence.LOW
         source_scope = SourceScope.UNKNOWN
 
+    if require_multiple and len(supporting) < 2:
+        state = min(state, AlertState.WATCH)
+    contributors = (
+        supporting
+        if len(supporting) >= 2
+        else [d for d in detections if d.state >= AlertState.WATCH] or detections
+    )
     return FusedDetection(
-        timestamp=max(item.timestamp for item in detections),
+        timestamp=max(item.timestamp for item in cluster),
         session_id=detections[0].session_id,
         band_name=detections[0].band_name,
-        sensor_ids=tuple(sorted(strongest_by_sensor)),
-        max_score=max(item.score for item in detections),
+        sensor_ids=tuple(sorted(d.sensor_id for d in contributors)),
+        max_score=max(item.score for item in contributors),
         state=state,
         confidence=confidence,
         source_scope=source_scope,
@@ -107,8 +121,8 @@ def fuse_detections(
         ):
             cluster.append(detection)
             continue
-        results.append(_finish_cluster(cluster))
+        results.append(fuse_latest(cluster))
         cluster = [detection]
         anchor = detection
-    results.append(_finish_cluster(cluster))
+    results.append(fuse_latest(cluster))
     return results
