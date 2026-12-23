@@ -188,11 +188,14 @@ class CaptureSession(context: Context) : PhotoCamera {
 }
 
 @OptIn(ExperimentalCamera2Interop::class)
-private fun CameraInfo.longSideFov(aspect: Float): Float {
+internal fun CameraInfo.longSideFov(aspect: Float): Float {
     val camera = Camera2CameraInfo.from(this)
     val size = checkNotNull(camera.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE))
     val all = checkNotNull(camera.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE))
     val active = checkNotNull(camera.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
+    // 렌즈마다 잰 초점거리가 있으면 그것을 쓴다. 센서 크기로 어림하면 2~3도 크게 나오는 휴대폰이 있다.
+    val measured = if (Build.VERSION.SDK_INT >= 28) camera.getCameraCharacteristic(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION) else null
+    if (measured != null && measured[0] > 0) return longSideFov(active.width().toFloat(), active.height().toFloat(), measured[0], aspect)
     val focal = checkNotNull(camera.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)).first()
     val w = size.width * active.width() / all.width
     val h = size.height * active.height() / all.height
