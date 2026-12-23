@@ -234,6 +234,12 @@ class ScreenshotTest {
     @Test fun records_detail() = shoot("records-detail", Samples.quiet, Samples.small, "기록", "교실 앞쪽")
     @Test fun choose_source() = shoot("connection-start", null)
 
+    @Test fun measure_large() = shoot("measure-48", Samples.quiet, Samples.large, "측정 경로 보기")
+    @Test fun measure_event() = shoot("measure-48-alert", Samples.alert, Samples.large, "측정 경로 보기")
+    @Test fun measure_small() = shoot("measure-12-alert", Samples.alert, Samples.small, "측정 경로 보기")
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun measure_tiny() = shoot("measure-tiny", Samples.quiet, Samples.large, "측정 경로 보기")
+
     /** 휴대폰이 아이콘을 읽는 방법 그대로 불러와 그린다. */
     @Test
     fun app_icon() {
