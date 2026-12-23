@@ -125,7 +125,7 @@ class ScreenshotTest {
     @Test fun room_aisles() = shoot("room-edit-aisles", null, Samples.large, "교실", "통로")
     @Test fun room_scale() = shoot("room-scale", null, Samples.small, "교실", "책상 위치 (선택)")
 
-    private val photos = List(2) { CapturedPhoto("none-$it.jpg", FloatArray(9), 70f) }
+    private val photos = List(2) { CapturedPhoto("build/none-$it.jpg", FloatArray(9), 70f) }
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")

@@ -102,7 +102,7 @@ fun CameraScreen(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SHOTS.forEachIndexed { slot, name ->
                         val index = taken.indexOf(slot)
-                        Shot(name, setup.photos.getOrNull(index), slot == next, !setup.working) {
+                        Shot(name, setup.photos.getOrNull(index), slot == next && !setup.working, !setup.working) {
                             order = order - slot + slot
                             onRemove(index)
                         }
