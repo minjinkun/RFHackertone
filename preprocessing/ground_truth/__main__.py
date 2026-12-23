@@ -4,27 +4,18 @@ import argparse
 import csv
 import json
 from collections import Counter
-from contextlib import closing
-from datetime import datetime, timedelta
+from datetime import datetime
 from itertools import pairwise
 from pathlib import Path
-from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from ..public_rf.features import encode, timestamp
 from ..public_rf.sources import digest
 from .labels import CAPTURE, CUTOFFS, MIN_COVERAGE, MIN_SPAN, US, classify, reviews
+from .output import CREDIT, SCENARIO, package, publish
 
 POLICY = "logatec-persistent-v1"
 # A uses 20 s between peaks, 2 s to pair edges and 11 previous LSTM steps.
 HISTORY_SECONDS = 20 + 2 + 11
-SCENARIO = "LOG-a-TEC sustained RF proxy / natural traffic / no injection or exam"
-SPLITS = {"dev": ("baseline", "tune", "validation"), "test": ("test",)}
-CREDIT = (
-    "SensorLab, Jožef Stefan Institute © 2019. Gale et al., Automatic Detection of "
-    "Wireless Transmissions, IEEE Access 2020. https://log-a-tec.eu/datasets.html "
-    "Derived windows, consensus labels and time splits. CC BY-NC-SA 4.0 "
-    "https://creativecommons.org/licenses/by-nc-sa/4.0/"
-)
 
 
 def load_source(public, clips):
@@ -176,61 +167,7 @@ def write_context(public, out, evidence, selected):
     return result
 
 
-def write_split(store, out, name, roles, rows):
-    from rf_backend.training import Exporter
-    from rfhackertone.model.dataset import load_jsonl, parse_record
-
-    sessions = [f"{POLICY}-{group}" for group in roles]
-    expected = [parse_record(r) for r in rows.values() if r["collection"]["session_id"] in sessions]
-    if {r.ground_truth for r in expected} != {"NORMAL", "ANOMALY"}:
-        raise ValueError(f"Both classes are required in {name}")
-    dataset = store.create_dataset(
-        {
-            "name": f"logatec-persistent-{name}",
-            "created_by": "C",
-            "description": f"{SCENARIO}. {CREDIT}",
-            "filters": {
-                "session_ids": sessions,
-                "sources": ["REAL"],
-                "ground_truths": ["NORMAL", "ANOMALY"],
-            },
-        }
-    )["dataset"]
-    path = out / f"{name}.jsonl"
-    part = path.with_suffix(".part")
-    exporter = Exporter(dataset)
-    with part.open("wb") as stream:
-        while page := exporter.next(store):
-            stream.write(page)
-    if (
-        digest(part) != dataset["sha256"]
-        or load_jsonl(part) != expected
-        or dataset["summary"]["by_source"] != {"REAL": len(expected)}
-    ):
-        raise ValueError(f"B export differs from the selected C rows for {name}")
-    part.replace(path)
-    return {
-        k: dataset[k] for k in ("name", "version", "sha256", "sample_count", "filters", "summary")
-    }
-
-
-def package(out):
-    # Fixed timestamps and file order keep the small handoff independent of SQLite state.
-    with ZipFile(out / "logatec-v1.zip", "w") as archive:
-        for name in (
-            "manifest.json",
-            "labels.csv",
-            "dev.jsonl",
-            "test.jsonl",
-            "validation-context.jsonl",
-            "test-context.jsonl",
-        ):
-            archive.writestr(ZipInfo(name), (out / name).read_bytes(), compress_type=ZIP_DEFLATED)
-
-
 def build(raw, public, out):
-    from rf_backend.training import TrainingStore, verify
-
     clips = reviews(raw)
     manifest, rows, reviewed = load_source(public, clips)
     selected, evidence = label(rows, reviewed, clips)
@@ -246,36 +183,7 @@ def build(raw, public, out):
         "parent": CAPTURE.session_id,
         "parent_sha256": manifest["quality"]["windows_sha256"],
     }
-    with closing(TrainingStore(db, min_free_bytes=512 * 1024**2)) as store:
-        if any(not s["session_id"].startswith(POLICY + "-") for s in store.sessions()):
-            raise ValueError("Use a separate offline database for the RF proxy")
-        for groups in SPLITS.values():
-            for group in groups:
-                sid = f"{POLICY}-{group}"
-                batch = [r for r in selected.values() if r["collection"]["session_id"] == sid]
-                if not batch:
-                    raise ValueError(f"No windows for {group}")
-                end = datetime.fromisoformat(batch[-1]["timestamp"]) + timedelta(seconds=2)
-                store.put_session(
-                    {
-                        **manifest["session"],
-                        "session_id": sid,
-                        "display_name": sid,
-                        "started_at": batch[0]["timestamp"],
-                        "ended_at": timestamp(end, 0),
-                        "note": f"{SCENARIO}. {CREDIT}",
-                        "config": config,
-                    }
-                )
-                store.put_sensor({**manifest["sensor"], "session_id": sid})
-                result = store.ingest(batch)
-                if result["rejected"] or result["accepted"] + result["duplicate"] != len(batch):
-                    raise ValueError(f"Incomplete B import for {sid}: {result}")
-                print(sid, result)
-        files = {
-            name: write_split(store, out, name, groups, selected) for name, groups in SPLITS.items()
-        }
-    verify(db)
+    files = publish(db, out, manifest, config, selected, POLICY, "logatec-persistent")
     audit = out / "labels.csv"
     with audit.open("w", encoding="utf-8", newline="") as stream:
         writer = csv.DictWriter(stream, fieldnames=evidence[0], lineterminator="\n")
