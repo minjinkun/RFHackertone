@@ -23,6 +23,8 @@ class Transition:
 
 
 class AlertStateMachine:
+    ALERT_WINDOWS = 12
+
     def __init__(
         self,
         *,
@@ -42,7 +44,7 @@ class AlertStateMachine:
         self.release_threshold = release_threshold
         self.release_windows = release_windows
         self.state = AlertState.NORMAL
-        self._scores: deque[float] = deque(maxlen=12)
+        self._scores: deque[float] = deque(maxlen=self.ALERT_WINDOWS)
         self._low_streak = 0
 
     @staticmethod
@@ -51,7 +53,10 @@ class AlertStateMachine:
 
     def _candidate(self) -> AlertState:
         scores = list(self._scores)
-        if len(scores) >= 12 and self._count(scores, self.alert_threshold, 12) >= 8:
+        if (
+            len(scores) >= self.ALERT_WINDOWS
+            and self._count(scores, self.alert_threshold, self.ALERT_WINDOWS) >= 8
+        ):
             return AlertState.ALERT
         if len(scores) >= 8 and self._count(scores, self.watch_threshold, 8) >= 5:
             return AlertState.WATCH
@@ -71,7 +76,7 @@ class AlertStateMachine:
         else:
             self._low_streak = 0
 
-        if candidate > self.state:
+        if candidate > self.state and score >= self.release_threshold:
             self.state = candidate
             self._low_streak = 0
         elif self.state > AlertState.NORMAL and self._low_streak >= self.release_windows:

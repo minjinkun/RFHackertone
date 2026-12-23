@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,6 +60,8 @@ import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.SessionMode
 import com.nyangi.proctor.place.UNKNOWN_PLACE
+import com.nyangi.proctor.route.MeasurePlan
+import com.nyangi.proctor.route.planMeasurement
 import kotlinx.coroutines.delay
 
 @Composable
@@ -73,6 +76,12 @@ fun MonitorScreen(
 ) {
     val events = monitor.snapshot.activeEvents.byUrgency()
     val lead = events.firstOrNull()?.takeIf { it.reviewStatus == ReviewStatus.UNREVIEWED }
+    var measuring by rememberSaveable { mutableStateOf(false) }
+    val target = events.firstOrNull()?.let { e -> monitor.places[e.eventId]?.takeIf { it.seatIds.isNotEmpty() } }
+    // 걷는 동안 추정 위치가 조금씩 바뀌어도 잴 곳은 그대로 둔다. 다른 이벤트로 바뀔 때만 다시 고른다.
+    val measure = remember(layout, measuring, events.firstOrNull()?.eventId, target == null) {
+        if (measuring) layout?.planMeasurement(target?.seatIds.orEmpty()) else null
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val short = maxHeight < 700.dp
         // 자리를 모르는 신호뿐이면 구조도에 표시할 것이 없다. 짧은 화면에서는 여러 센서의 막대가 그 자리를 쓴다.
@@ -95,8 +104,10 @@ fun MonitorScreen(
                     // 자리를 모르는 신호뿐이면 좌석이 평소처럼 보이지 않게 색을 뺀다.
                     live = monitor.connection != Connection.LOST && !placeless,
                     zoomable = true,
+                    measure = measure,
                     onSpot = onEvent,
                 )
+                if (layout.desks.any { it.found }) MeasureRow(measure, events.isEmpty(), target?.label) { measuring = !measuring }
             }
             // 걸으면서 잘못 누를 수 있으므로 방금 한 표시는 이 화면에서 바로 되돌린다.
             var marked by remember { mutableStateOf(emptyList<String>()) }
@@ -127,6 +138,22 @@ fun MonitorScreen(
             }
             if (events.isEmpty()) Quiet(monitor, onConnection) else EventRows(events - setOfNotNull(lead), monitor, if (short) 92.dp else 168.dp, onEvent)
         }
+    }
+}
+
+/** 센서를 들고 어디서 몇 초씩 잴지. 자세한 자리는 구조도의 번호로 보여 준다. */
+@Composable
+private fun MeasureRow(plan: MeasurePlan?, quiet: Boolean, around: String?, onToggle: () -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(start = EdgePadding, end = 8.dp).heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            if (plan == null) {
+                Hint("센서를 들고 잴 곳")
+            } else {
+                Text("번호 순서로 ${plan.stops.size}곳, ${plan.dwellSeconds}초씩 멈추기", style = MaterialTheme.typography.titleMedium)
+                Hint("약 ${lengthOf(plan.totalSeconds.toLong())}, " + if (quiet) "신호가 잡히는 동안 재야 합니다" else around?.let { "$it 기준" } ?: "교실 전체 기준")
+            }
+        }
+        TextButton(onToggle, Modifier.heightIn(min = 48.dp)) { Text(if (plan == null) "측정 경로 보기" else "숨기기", style = MaterialTheme.typography.labelLarge, color = Ink) }
     }
 }
 
