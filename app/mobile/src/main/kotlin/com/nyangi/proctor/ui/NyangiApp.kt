@@ -51,6 +51,7 @@ import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.BoardPanel
 import com.nyangi.proctor.data.ReviewStatus
+import com.nyangi.proctor.data.RfEvent
 import kotlinx.coroutines.delay
 
 private enum class Tab(val word: String, val icon: ImageVector) {
@@ -119,6 +120,13 @@ fun NyangiApp(
         actions.saveRoom(name)
         edited.value = true
     }
+    // 이미 잰 것이 있으면 다른 경고를 찾으러 가기 전에 묻는다.
+    var replacing by remember { mutableStateOf<RfEvent?>(null) }
+    fun go(event: RfEvent) { actions.searchFor(event); under = null; page = SURVEY }
+    fun search(event: RfEvent) {
+        if (survey == null || survey.measured.isEmpty() && !survey.busy && survey.search?.eventId != event.eventId) return go(event)
+        if (survey.busy || survey.search?.eventId == event.eventId) { under = null; page = SURVEY } else replacing = event
+    }
     val closeCheck = { actions.closeCheck(); tab = Tab.MONITOR; close() }
     val back = {
         if (page == CHECK) actions.closeCheck()
@@ -155,7 +163,7 @@ fun NyangiApp(
         val layout = setup.layout
         when (val open = page) {
             null -> Column {
-                Tabs(tab, setup, monitor, actions, survey, check, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
+                Tabs(tab, setup, monitor, actions, survey, check, flashed, edited, rooms, ::save, ::search, { page = it }, { tab = it }, inside.weight(1f),
                     onScan = newScan?.let { { if (setup.unsaved) leave { page = LIVE_SCAN } else page = LIVE_SCAN } },
                 )
                 if (board != null && (board.plugged || tab == Tab.SENSORS)) BoardBar(board) { page = BOARD }
@@ -201,7 +209,7 @@ fun NyangiApp(
                     val walk = survey.walk
                     // 붙인 결과를 바로 보고, 잘못 붙였으면 그 자리에서 뗀다.
                     val pin = { eventId: String, device: FoundDevice -> actions.pinDevice(eventId, device.key); under = SURVEY; page = eventId }
-                    if (walk != null) WalkScreen(layout, survey, walk, monitor, actions::startWalk, actions::finishWalk, actions::prepareWalk, pin, actions::askForBoard, end, close, Modifier.weight(1f), actions::walkFor)
+                    if (walk != null) WalkScreen(layout, survey, walk, monitor, actions::startWalk, actions::finishWalk, actions::prepareWalk, pin, actions::askForBoard, end, close, Modifier.weight(1f), actions::walkFor, ::go)
                     else SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::askForBoard, end, close, Modifier.weight(1f), onWalk = { actions.prepareWalk() })
                     if (board != null) BoardBar(board) { page = BOARD_FROM_SURVEY }
                 }
@@ -220,9 +228,14 @@ fun NyangiApp(
             else -> {
                 val event = monitor?.snapshot?.run { activeEvents + recentEvents }?.firstOrNull { it.eventId == open }
                 if (event == null) LaunchedEffect(open) { closeEvent() } else {
-                    EventScreen(layout, monitor, event, { actions.review(event.eventId, it) }, { actions.unpin(event.eventId) }, closeEvent, whole)
+                    EventScreen(layout, monitor, event, { actions.review(event.eventId, it) }, { actions.unpin(event.eventId) }, survey, { search(event) }, closeEvent, whole)
                 }
             }
+        }
+    }
+    replacing?.let { event ->
+        Ask("재던 것을 지우고 새로 찾을까요?", "앞에서 재어 찾은 기기의 위치가 사라집니다. 이벤트에 붙인 자리는 그대로 남습니다.", { replacing = null }) {
+            MainButton("지우고 새로 찾기", { replacing = null; go(event) }, Modifier.fillMaxWidth())
         }
     }
     leaving?.let { go -> AskToLeave(setup, { leaving = null }, { leaving = null; go() }) {
@@ -264,6 +277,7 @@ private fun Tabs(
     edited: MutableState<Boolean>,
     rooms: @Composable ((() -> Unit)?, Modifier) -> Unit,
     onSave: (RoomName) -> Unit,
+    onSearch: (RfEvent) -> Unit,
     onOpen: (String) -> Unit,
     onTab: (Tab) -> Unit,
     modifier: Modifier,
@@ -298,7 +312,7 @@ private fun Tabs(
         else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, { onTab(Tab.RECORDS) }, check, { onOpen(CHECK) }, survey, { stops ->
             if (stops != null) actions.startSurvey(stops)
             onOpen(SURVEY)
-        }, flashed, modifier)
+        }, onSearch, flashed, modifier)
     }
 }
 

@@ -30,12 +30,14 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 0.1초마다 하나씩 20초 */
 const val BOARD_HISTORY = 200
@@ -48,6 +50,9 @@ private const val MEASURE_TICKS = SurveyState.SECONDS * 10
 
 /** 한 지점을 재는 동안 보드가 이보다 오래 끊겨 있었으면(0.1초 단위) 안 들린 것을 믿을 수 없어 다시 재게 한다. */
 private const val MOST_QUIET_TICKS = MEASURE_TICKS / 10
+
+/** 대역을 바꾼 보드가 이 안에 돌아오지 않으면 빠졌거나 고장 난 것으로 본다. */
+private const val SWITCH_MS = 12_000L
 
 /** 들리는 기기를 이 간격으로 다시 추린다. 더 자주 바꾸면 누르려던 줄이 옮겨 간다. */
 private const val NEAR_EVERY_MS = 2_000L
@@ -65,6 +70,9 @@ interface BoardPanel {
 
     /** [state]는 초당 수십 번 바뀐다. 꽂혔는지만 볼 때는 이것을 써야 앱 전체를 매번 다시 그리지 않는다. */
     val plugged: Boolean get() = state != BoardState.Unplugged
+
+    /** 대역을 바꿔 보드가 다시 켜지는 중. 이때 잠깐 빠진 것처럼 보인다. */
+    val switching: Boolean get() = false
 
     /** 못 들은 순간은 0이 아니라 null이다. */
     val history: List<Int?>
@@ -109,7 +117,10 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
     private val nearby = NearDevices()
     override var state by mutableStateOf<BoardState>(BoardState.Unplugged)
         private set
-    override val plugged by derivedStateOf { state != BoardState.Unplugged }
+    override var switching by mutableStateOf(false)
+        private set
+    private val switches = MutableStateFlow(false)
+    override val plugged by derivedStateOf { state != BoardState.Unplugged || switching }
     override val history = mutableStateListOf<Int?>()
     override var near by mutableStateOf(emptyList<NearDevice>())
         private set
@@ -136,6 +147,14 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
             }
         }
         launch { board.seen.collect { nearby.add(it) } }
+        launch {
+            switches.collectLatest { on ->
+                switching = on
+                if (!on) return@collectLatest
+                withTimeoutOrNull(SWITCH_MS) { board.state.first { it.band == target.band } }
+                switches.value = false
+            }
+        }
         launch {
             while (true) {
                 val old = before()?.comparedBy(::hasHeard)
@@ -179,7 +198,7 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
         }
     }
 
-    override val problem = combine(board.state, targets) { state, target -> state.problem(target.focus != null) }.distinctUntilChanged()
+    override val problem = combine(board.state, targets, switches) { state, target, switching -> state.problem(target, switching) }.distinctUntilChanged()
 
     override val listening = MutableStateFlow(Listening(target.band))
 
@@ -211,6 +230,7 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
 
     private fun aim(next: BoardTarget) {
         if (next.band != target.band || next.focus != target.focus) nearby.forget()
+        if (next.band != target.band && board.state.value != BoardState.Unplugged) switches.value = true
         target = next
         targets.value = next
         board.target = next
@@ -223,7 +243,7 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
     override fun alertFrom(dbm: Int) = aim(target.copy(alertDbm = dbm))
 
     override fun listenTo(band: BoardBand) {
-        if (!busy && band != target.band) aim(targetOn(band))
+        if (!busy && (band != target.band || target.focus != null)) aim(targetOn(band))
     }
 
     override fun follow(id: String?) {
@@ -254,14 +274,22 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
     override fun askPermission() = board.askPermission()
 }
 
-internal fun BoardState.problem(following: Boolean = false) = when (this) {
-    BoardState.Unplugged -> MeterProblem.UNPLUGGED
+private val BoardState.band
+    get() = when (this) {
+        is BoardState.Hearing -> band
+        is BoardState.Searching -> band
+        else -> null
+    }
+
+internal fun BoardState.problem(target: BoardTarget, switching: Boolean = false) = when (this) {
+    BoardState.Unplugged -> if (switching) MeterProblem.SWITCHING else MeterProblem.UNPLUGGED
     BoardState.WrongPort -> MeterProblem.WRONG_PORT
     BoardState.NeedsPermission -> MeterProblem.PERMISSION
-    BoardState.Silent, is BoardState.Failed -> MeterProblem.SILENT
+    BoardState.Silent, is BoardState.Failed -> if (switching) MeterProblem.SWITCHING else MeterProblem.SILENT
     BoardState.Outdated -> MeterProblem.OUTDATED
-    is BoardState.Searching -> if (following) MeterProblem.FOCUS_LOST else MeterProblem.NOTHING_HEARD
-    is BoardState.Hearing -> null
+    // 방금 바꿨으면 아직 옛 대역의 값이 남아 있다. 그것으로 재기 시작하지 않는다.
+    is BoardState.Searching -> if (band != target.band) MeterProblem.SWITCHING else if (target.focus != null) MeterProblem.FOCUS_LOST else MeterProblem.NOTHING_HEARD
+    is BoardState.Hearing -> MeterProblem.SWITCHING.takeIf { band != target.band }
 }
 
 /** 절반도 못 들었으면 그 거리의 세기라고 할 수 없어 null */

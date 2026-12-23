@@ -30,6 +30,8 @@ import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.WalkPhase
 import com.nyangi.proctor.core.WalkState
+import com.nyangi.proctor.data.RfEvent
+import com.nyangi.proctor.place.searchBand
 import com.nyangi.proctor.scan.BoardBand
 import kotlin.math.roundToInt
 
@@ -57,6 +59,8 @@ fun WalkScreen(
     modifier: Modifier = Modifier,
     /** 이 기기 하나만 들으며 다시 걷는다. null이면 모두 듣는다. */
     onWalkFor: (String?) -> Unit = {},
+    /** 이 경고에 맞춰 다시 준비한다. */
+    onSearch: (RfEvent) -> Unit = {},
 ) = BoxWithConstraints(modifier.fillMaxSize()) {
     val ready = walk.phase == WalkPhase.READY
     val walking = walk.phase == WalkPhase.WALKING
@@ -86,11 +90,12 @@ fun WalkScreen(
                 survey.error != null -> survey.error
                 // 걷는 중에 잠깐 끊긴 것은 길을 잃게 하지 않고 한 줄로만 알린다.
                 walking && survey.problem != null -> "${survey.problem.title}. 보드가 빠지지 않았는지 봐 주세요"
-                ready && survey.problem != null -> "풀리면 바로 걸을 수 있습니다"
-                ready -> "${survey.listening.word} 들으며 번호 순서대로 천천히 걷습니다. 보드를 몸 앞에 드세요. 모두 ${walk.meters.roundToInt()}m쯤입니다"
+                ready && survey.problem != null -> "준비되면 바로 걸을 수 있습니다"
+                ready -> "보드를 몸 앞에 들고 번호 순서대로 천천히 걷습니다. 모두 ${walk.meters.roundToInt()}m쯤입니다"
                 walking -> "휴대폰을 걷는 쪽으로 향한 채 걸어 주세요. ${walk.steps}걸음, ${walk.walkedM.roundToInt()}m쯤 걸었습니다"
                 walk.phase == WalkPhase.WORKING -> "걸은 길 전체로 위치를 다시 구합니다"
                 survey.devices.isEmpty() -> "${walk.spots}개 구간에서 신호를 들었습니다"
+                survey.listening.band == BoardBand.BLE -> "기기 ${survey.devices.size}대의 위치를 어림했습니다. 광고를 끈 이어폰은 여기에 없습니다"
                 // 짧은 화면에서는 목록이 한두 줄만 보이므로 몇 대인지 알린다.
                 else -> "기기 ${survey.devices.size}대의 위치를 어림했습니다. ${walk.spots}개 구간에서 들었습니다"
             }
@@ -100,8 +105,8 @@ fun WalkScreen(
         val notice = @Composable { if (waiting > 0) Notice(checkWord(waiting), now = monitor?.connection != Connection.LOST, onBack, tag = monitor?.sourceTag()) }
         if (survey.problem != null && ready) {
             notice()
+            Goal(survey, monitor, onWalkFor, onSearch)
             Problem(survey.problem, onRecheck, Modifier.weight(1f))
-            if (following) SideButton("모두 듣기", { onWalkFor(null) }, Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 12.dp))
             return@Column
         }
         SeatMap(
@@ -114,14 +119,7 @@ fun WalkScreen(
         notice()
         Column(Modifier.weight(1f).padding(top = if (waiting > 0) 8.dp else 0.dp)) {
             when {
-                ready && following -> LineRow {
-                    Column(Modifier.weight(1f)) {
-                        Text(deviceTitle(survey.listening.name, survey.listening.band == BoardBand.BLE), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Hint("하나만 훨씬 자주 듣습니다")
-                    }
-                    SideButton("모두 듣기", { onWalkFor(null) })
-                }
-                ready -> Unit
+                ready -> Goal(survey, monitor, onWalkFor, onSearch)
                 walk.phase == WalkPhase.DONE && survey.error != null -> Unit
                 device == null && walk.phase != WalkPhase.DONE -> Hint(if (walking) "조금 더 걸으면 임시 위치가 나옵니다" else "", Modifier.padding(horizontal = EdgePadding))
                 else -> FoundList(survey.devices, device, if (walking) "아직 임시 위치입니다. 끝까지 걸으면 다시 구합니다" else device.note) { chosen = it.key }
@@ -149,4 +147,21 @@ fun WalkScreen(
     if (pinning && monitor != null && device != null && pinnable.isNotEmpty()) {
         PickEvent(device, monitor, pinnable, { pinning = false }) { pinning = false; onPin(it.eventId, device) }
     }
+}
+
+/** 걷기 전에 무엇을 왜 듣는지, 무엇은 못 듣는지 알린다. */
+@Composable
+private fun Goal(survey: SurveyState, monitor: MonitorState?, onWalkFor: (String?) -> Unit, onSearch: (RfEvent) -> Unit) = LineRow {
+    val listening = survey.listening
+    // 서버는 경고 중에도 추정을 바꾼다. 핫스팟으로 알고 왔는데 그사이 블루투스라고 하면 걷기 전에 바꿀 수 있게 한다.
+    val other = monitor?.toCheck.orEmpty().byUrgency().firstOrNull()
+        ?.takeIf { it.eventId != survey.search?.eventId && it.isPlaceUnknown(monitor?.places?.get(it.eventId)) && it.searchBand.board.let { band -> band != null && band != listening.band } }
+    Column(Modifier.weight(1f)) {
+        val title = if (listening.focus != null) deviceTitle(listening.name, listening.band == BoardBand.BLE) else listening.band.goal
+        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (other != null) Hint("지금 확인할 경고는 ${other.signalWord()}입니다", color = Bright)
+        else Hint(listOfNotNull(if (listening.focus != null) "하나만 훨씬 자주 듣습니다" else survey.reason(), listening.band.limit).joinToString(". "))
+    }
+    if (other != null) SideButton("경고에 맞추기", { onSearch(other) })
+    else if (listening.focus != null) SideButton("모두 듣기", { onWalkFor(null) })
 }

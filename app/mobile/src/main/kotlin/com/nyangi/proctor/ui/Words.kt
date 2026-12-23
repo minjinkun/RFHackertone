@@ -103,6 +103,7 @@ fun bandWord(name: String) = when (name) {
     "wifi-2g" -> "Wi-Fi 2.4GHz"
     "wifi-5g" -> "Wi-Fi 5GHz"
     "ble" -> "블루투스"
+    "lte" -> "LTE"
     else -> name
 }
 
@@ -111,7 +112,7 @@ fun RfEvent.placeWord(place: Place?) = place?.label ?: placeHint ?: UNKNOWN_PLAC
 fun RfEvent.isPlaceUnknown(place: Place?) = placeWord(place) == UNKNOWN_PLACE
 
 /** 어떤 신호인지. 모델이 채널을 짚었으면 함께 쓴다. 틀릴 수 있으므로 추정이라고 한다. */
-fun RfEvent.signalWord() = bandWord(bandName) + (channel?.let { " ${it}번 채널 추정" } ?: if (isHopping) " 블루투스 추정" else "")
+fun RfEvent.signalWord() = bandWord(bandName) + (channel?.let { " ${it}번 채널 추정" } ?: if (isHopping && bandName != "ble") " 블루투스 추정" else "")
 
 /** 이벤트를 부르는 이름. 자리를 모르는 이벤트끼리도 구분되게 대역과 센서 수로 부른다. */
 fun RfEvent.title(place: Place?) =

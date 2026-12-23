@@ -13,6 +13,7 @@ import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.place.placeOf
 import com.nyangi.proctor.route.metersOf
+import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.DeskSpot
 import com.nyangi.proctor.scan.DeviceReading
 import com.nyangi.proctor.scan.MISS_CHANCE
@@ -53,6 +54,9 @@ interface SignalMeter {
 
     /** 이 기기 하나만 듣는다. null이면 모두 듣는다. */
     fun follow(id: String?)
+
+    /** 이 대역의 기기를 모두 듣는다. 대역이 바뀌면 보드가 다시 켜지느라 몇 초 걸린다. */
+    fun listenTo(band: BoardBand)
 
     /** 점검할 때처럼 핫스팟을 하나도 빼지 않고 모두 듣는다. */
     fun listenToAllHotspots()

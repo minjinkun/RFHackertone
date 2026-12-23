@@ -28,14 +28,18 @@ import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.Samples
+import com.nyangi.proctor.core.Search
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.WalkPhase
 import com.nyangi.proctor.core.WalkState
+import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.findDevices
+import com.nyangi.proctor.place.searchBand
 import com.nyangi.proctor.route.WalkPath
 import com.nyangi.proctor.route.metersOf
 import com.nyangi.proctor.route.walkStops
+import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.DeviceReading
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
@@ -83,6 +87,10 @@ class SurveyTest {
         override fun walkFor(key: String?) {
             calls += "only $key"
             survey = walking(WalkPhase.READY).copy(listening = Listening(focus = key, name = "예시 핫스팟".takeIf { key != null }))
+        }
+        override fun searchFor(event: RfEvent) {
+            calls += "search ${event.eventId}"
+            if (survey?.busy != true) survey = walking(WalkPhase.READY).copy(devices = emptyList(), listening = Listening(event.searchBand.board ?: BoardBand.HOTSPOT), search = Search(event.eventId, event.searchBand))
         }
         override fun finishWalk() { calls += "finish"; survey = walking(WalkPhase.DONE) }
     }
@@ -132,14 +140,14 @@ class SurveyTest {
         compose.onNodeWithText("이 기기만 다시 걷기").assertDoesNotExist()
         compose.onNodeWithText("예시 핫스팟").performClick()
         compose.onNodeWithText("이 기기만 다시 걷기").performClick()
-        compose.onNodeWithText("예시 핫스팟 하나만 들으며", substring = true).assertExists()
+        compose.onNodeWithText("하나만 훨씬 자주 듣습니다", substring = true).assertExists()
         shoot("walk-only-ready")
         survey = survey!!.copy(problem = MeterProblem.FOCUS_LOST)
         compose.onNodeWithText("신호 안 들림").assertExists()
         shoot("walk-only-lost")
         survey = survey!!.copy(problem = null)
         compose.onNodeWithText("모두 듣기").performClick()
-        compose.onNodeWithText("핫스팟과 공유기를 모두 들으며", substring = true).assertExists()
+        compose.onNodeWithText("2.4GHz 핫스팟을 찾습니다").assertExists()
         assertEquals(listOf("only a", "only null"), calls)
     }
 
@@ -174,6 +182,91 @@ class SurveyTest {
         shoot("big-walk-ready")
         survey = walking(WalkPhase.DONE)
         shoot("big-walk-done")
+    }
+
+    /** 자리를 모르는 경고 하나. */
+    private fun unknown(band: String, id: String = oneId) = one.run { copy(snapshot = snapshot.copy(activeEvents = snapshot.activeEvents.map { it.copy(eventId = id, bandName = band) })) }
+
+    @Test
+    fun `자리를 모르는 경고에서 대역을 맞춰 바로 걷고, 무엇을 왜 듣는지와 못 듣는 것을 알린다`() {
+        openApp(unknown("ble"))
+        compose.onNodeWithText("경고, 블루투스", substring = true).assertExists()
+        shoot("search-alert")
+        compose.onNodeWithText("걸으며 위치 찾기").performClick()
+        assertEquals(listOf("search $oneId"), calls)
+        compose.onNodeWithText("블루투스 신호를 찾습니다").assertExists()
+        compose.onNodeWithText("경고의 대역에 맞췄습니다. 연결된 채 광고를 끈 이어폰은", substring = true).assertExists()
+        compose.onNodeWithText("안 들려도 없다는 뜻은 아닙니다", substring = true).assertExists()
+        shoot("search-ready")
+        // 대역을 바꾸면 보드가 다시 켜진다.
+        survey = survey!!.copy(problem = MeterProblem.SWITCHING)
+        compose.onNodeWithText("듣는 대역을 바꾸는 중입니다").assertExists()
+        compose.onNodeWithText("블루투스 신호를 찾습니다").assertExists()
+        compose.onNodeWithText("측정 시작").assertDoesNotExist()
+        shoot("search-switching")
+        // 손으로 바꾸면 경고에 맞췄다고 하지 않는다.
+        survey = survey!!.copy(problem = null, listening = Listening(BoardBand.HOTSPOT))
+        compose.onNodeWithText("경고의 대역과 다릅니다. 5GHz로", substring = true).assertExists()
+        survey = survey!!.copy(listening = Listening(BoardBand.BLE), measured = setOf(0), devices = Samples.survey.devices, walk = survey!!.walk!!.copy(phase = WalkPhase.DONE))
+        compose.onNodeWithText("광고를 끈 이어폰은 여기에 없습니다", substring = true).assertExists()
+        shoot("search-done")
+    }
+
+    @Test
+    fun `걷기 전에 경고의 추정이 바뀌면 맞출지 묻고, 걷는 도중에는 그대로 둔다`() {
+        openApp(unknown("wifi-2g"))
+        compose.onNodeWithText("걸으며 위치 찾기").performClick()
+        monitor = unknown("ble", "next")
+        compose.onNodeWithText("지금 확인할 경고는 블루투스입니다").assertExists()
+        shoot("search-changed")
+        compose.onNodeWithText("경고에 맞추기").performClick()
+        assertEquals("search next", calls.last())
+        compose.onNodeWithText("블루투스 신호를 찾습니다").assertExists()
+        survey = walking(WalkPhase.WALKING)
+        monitor = unknown("wifi-2g", "third")
+        compose.onNodeWithText("경고에 맞추기").assertDoesNotExist()
+        compose.onNodeWithText("확인할 이벤트 1건").performClick()
+        compose.onNodeWithText("재던 화면으로").performClick()
+        compose.onNodeWithText("측정 종료").assertExists()
+        assertEquals("search next", calls.last())
+    }
+
+    @Test
+    fun `들을 수 없는 신호는 직접 둘러보게 한다`() {
+        openApp(unknown("lte"))
+        compose.onNodeWithText("LTE는 이 장비로 위치를 찾을 수 없습니다").assertExists()
+        compose.onNodeWithText("걸으며 위치 찾기").assertDoesNotExist()
+        compose.onNodeWithText("측정 경로").assertDoesNotExist()
+        compose.onNodeWithText("확인함").assertExists()
+        shoot("search-lte")
+        compose.onNodeWithText("자세히").performClick()
+        compose.onNodeWithText("직접 둘러보세요").assertExists()
+        shoot("search-lte-event")
+        monitor = unknown("wifi-5g")
+        compose.onNodeWithText("5GHz Wi-Fi는 이 장비로 위치를 찾을 수 없습니다").assertExists()
+        monitor = unknown("wifi-2g")
+        compose.onNodeWithText("걸으며 위치 찾기").performClick()
+        assertEquals(listOf("search $oneId"), calls)
+    }
+
+    @Test
+    fun `이미 잰 것이 있으면 지우기 전에 묻는다`() {
+        survey = walking(WalkPhase.DONE)
+        openApp(unknown("ble"))
+        compose.onNodeWithText("걸으며 위치 찾기").performClick()
+        compose.onNodeWithText("재던 것을 지우고 새로 찾을까요?").assertExists()
+        assertTrue(calls.isEmpty())
+        compose.onNodeWithText("지우고 새로 찾기").performClick()
+        assertEquals(listOf("search $oneId"), calls)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun search_tiny() {
+        openApp(unknown("ble"))
+        shoot("tiny-search-alert")
+        compose.onNodeWithText("걸으며 위치 찾기").performClick()
+        shoot("tiny-search-ready")
     }
 
     @OptIn(ExperimentalRoborazziApi::class)
