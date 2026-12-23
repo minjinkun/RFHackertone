@@ -4,7 +4,9 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -18,9 +20,12 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.text
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
@@ -51,11 +56,19 @@ fun RfEvent.readout(place: Place?): Readout {
     return Readout(seat.groupValues[1], seat.groupValues[2], request())
 }
 
+/** "152개"처럼 센 것. 읽을 것은 숫자이므로 단위는 작게 쓴다. */
+private val counted = Regex("(\\d+)([가-힣]+)")
+
+/** 폭이 [width]인 큰 글자 줄의 높이. 어떤 말이 와도 같아야 아래의 구조도가 움직이지 않는다. */
+@Composable
+fun readoutHeight(width: Dp) = (if (LocalDensity.current.fontScale > 1f) 112.dp else 104.dp) * (width / 371.dp).coerceAtMost(1f)
+
 private fun bigSize(word: String) = when {
+    counted.matches(word) -> if (word.count(Char::isDigit) <= 2) 88.dp else 72.dp
     word.length <= 2 -> if (word.any { it in '가'..'힣' } && word.none(Char::isDigit)) 64.dp else 88.dp
     word.length == 3 && word.any(Char::isDigit) -> 72.dp
-    // "152개"
-    word.length == 4 && word.any(Char::isDigit) -> 60.dp
+    // "교실 앞쪽 왼쪽"
+    word.length > 7 -> 32.dp
     else -> 40.dp
 }
 
@@ -66,15 +79,16 @@ private fun bigSize(word: String) = when {
  */
 @Composable
 fun ReadoutRow(readout: Readout, spoken: String, seconds: Long?, now: Boolean, modifier: Modifier = Modifier) {
-    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = EdgePadding)) {
+    BoxWithConstraints(modifier.fillMaxWidth().padding(horizontal = EdgePadding), Alignment.BottomStart) {
         val fit = (maxWidth / 371.dp).coerceAtMost(1f)
+        Spacer(Modifier.height(readoutHeight(maxWidth)))
         val grow = LocalDensity.current.fontScale.coerceIn(1f, 1.2f)
         val wide = bigSize(readout.big) <= 40.dp
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp * fit)) {
             val said = Modifier.clearAndSetSemantics { text = AnnotatedString(spoken); liveRegion = LiveRegionMode.Polite }
             if (wide) {
                 Column(Modifier.weight(1f).alignBy(LastBaseline).then(said)) {
-                    Big(readout.big.wholeWords(), 40.dp * fit, if (now) Now else Bright, maxLines = 2)
+                    Big(readout.big.wholeWords(), bigSize(readout.big) * fit, if (now) Now else Bright, maxLines = 2)
                     if (readout.request.isNotEmpty()) Big(readout.request, 28.dp * fit * grow, Bright)
                 }
             } else {
@@ -108,7 +122,11 @@ fun Big(
     weight: FontWeight = FontWeight.Black,
     maxLines: Int = 1,
 ) = Text(
-    word,
+    buildAnnotatedString {
+        val (count, unit) = counted.matchEntire(word)?.destructured ?: return@buildAnnotatedString append(word)
+        append(count)
+        withStyle(SpanStyle(fontSize = 0.5.em)) { append(unit) }
+    },
     modifier,
     color = color,
     maxLines = maxLines,

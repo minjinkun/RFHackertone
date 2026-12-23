@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
@@ -223,7 +224,7 @@ private fun AskToLeave(setup: SetupState, onCancel: () -> Unit, onDrop: () -> Un
     val what = when {
         saved != null -> "${saved.name.short}에서 바뀐 것: ${layout.changesFrom(saved.layout).joinToString(", ")}."
         setup.room != null -> "${setup.room?.short}, ${layout.summary()}."
-        else -> "이름 없는 교실, ${layout.summary()}."
+        else -> "이름 없는 강의실, ${layout.summary()}."
     }
     Ask("지금 구조도를 저장할까요?", "$what 저장하지 않으면 사라집니다.", onCancel) {
         MainButton(if (setup.room == null) "이름 정하고 저장" else "저장하고 계속", onSave, Modifier.fillMaxWidth())
@@ -298,7 +299,7 @@ private fun TabBar(selected: Tab, waiting: Int, missed: Int, onSelect: (Tab) -> 
                 if (t != selected && count > 0) {
                     BadgedBox({
                         val now = t == Tab.MONITOR
-                        Badge(Modifier.semantics { contentDescription = word }, if (now) Now else Frame, if (now) NowInk else Bright) { Text("$count", style = MaterialTheme.typography.labelMedium) }
+                        Badge(Modifier.offset(6.dp, (-2).dp).semantics { contentDescription = word }, if (now) Now else Frame, if (now) NowInk else Bright) { Text("$count", style = MaterialTheme.typography.labelMedium) }
                     }) { Icon(t.icon, null) }
                 } else {
                     Icon(t.icon, null)

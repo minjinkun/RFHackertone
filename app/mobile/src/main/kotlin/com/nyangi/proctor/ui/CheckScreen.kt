@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -158,20 +157,24 @@ fun CheckScreen(
             return@Column
         }
         if (check.measuring || next != null) Steps(if (next == null) RoomCheck.GOOD_SPOTS else next, Modifier.padding(horizontal = EdgePadding, vertical = 14.dp))
+        val stepping = check.measuring || next != null
         // 재기 전에 읽어야 하는 말이라 버튼과 목록보다 위에 둔다.
         if (running && (next != null || again) && !check.measuring) Told("시험이 시작된 뒤입니다", "지금 켜진 기기는 모두 원래 있던 것으로 기억합니다. 나중에 재도 새로 나타난 기기로 나오지 않습니다")
-        if (check.done && check.unmeasured.isNotEmpty()) Told(
+        if (!stepping && check.unmeasured.isNotEmpty()) Told(
             "${check.unmeasured.joinToString("와 ") { it.word }}는 재지 못했습니다",
             "신호가 없는 것이 아니라 모르는 것입니다" + if (SignalKind.WIFI_AP in check.unmeasured) ". 이대로면 새로 나타난 핫스팟을 가려내지 못합니다" else "",
         )
         when {
-            !check.done -> if (!check.measuring) Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(EdgePadding), Arrangement.spacedBy(4.dp)) {
-                Sentence("학생 휴대폰을 끄게 한 뒤에 재세요", style = MaterialTheme.typography.titleMedium)
-                Hint("켜 둔 핫스팟도 원래 있던 것으로 기억하기 때문입니다")
-            } else Spacer(Modifier.weight(1f))
+            // 재는 동안에는 갈 곳 하나만 보인다. 목록은 다 잰 뒤에 나온다.
+            stepping -> Column(Modifier.weight(1f).padding(EdgePadding), Arrangement.spacedBy(4.dp)) {
+                if (!check.done && !check.measuring && !running) {
+                    Sentence("학생 휴대폰을 끄게 한 뒤에 재세요", style = MaterialTheme.typography.titleMedium)
+                    Hint("켜 둔 핫스팟은 원래 있던 것으로 기억합니다")
+                }
+            }
             check.devices.isEmpty() -> Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(EdgePadding), Arrangement.spacedBy(4.dp)) {
                 Sentence(if (check.count == 0) "기억할 만큼 들린 신호가 없습니다" else "이름은 저장하지 않아 개수만 남았습니다", style = MaterialTheme.typography.titleMedium)
-                Hint("시험 중에 주변 기기를 재면 이때와 견주어 새로 나타난 기기를 먼저 보여 줍니다. ${RoomCheck.KEEP_MS / 3_600_000}시간이 지나면 지워집니다")
+                Hint("시험 중에 재면 새로 나타난 기기를 먼저 보여 줍니다. ${RoomCheck.KEEP_MS / 3_600_000}시간이 지나면 지워집니다")
             }
             else -> Heard(check.devices, Modifier.weight(1f))
         }
@@ -203,9 +206,9 @@ private fun RoomCheck.guide(next: Int?, elapsed: Long): String = when {
     measuring -> waitGuide(elapsed)
     error != null -> error
     next == null -> summary() + if (spots < RoomCheck.GOOD_SPOTS) ". ${RoomCheck.GOOD_SPOTS}곳을 모두 재야 원래 있던 신호를 덜 놓칩니다" else ""
-    next > 0 -> "교실 ${checkSpot(next)}에 서서 재기를 누르세요. 지금까지 신호 ${count}개를 기억했습니다"
-    ScanProblem.WIFI_THROTTLED in problems -> "교탁 앞에 서서 재기를 누르세요. $SLOW_WIFI"
-    else -> "교탁 앞에 서서 재기를 누르세요. 교실에 원래 있는 신호를 기억해 둡니다"
+    next > 0 -> "지금까지 신호 ${count}개를 기억했습니다"
+    ScanProblem.WIFI_THROTTLED in problems -> SLOW_WIFI
+    else -> "교실에 원래 있는 신호를 기억해 둡니다"
 }
 
 /** 재기 전이나 결과를 믿기 전에 알아야 할 것. */
@@ -239,27 +242,24 @@ private fun Heard(devices: List<HeardDevice>, modifier: Modifier) = Column(modif
     val named = heard.few.size + heard.bluetooth.size + heard.many.size
     Column(Modifier.padding(start = EdgePadding, end = EdgePadding, top = 12.dp, bottom = 4.dp)) {
         Sentence(if (named == 0) "이름을 알린 기기가 없습니다" else "학생 것으로 보이는 이름이 있으면 끄게 하세요", style = MaterialTheme.typography.titleMedium)
-        Hint(if (named == 0) "학생 핫스팟이 켜져 있어도 여기서는 알 수 없습니다. 학생 휴대폰을 껐는지 직접 확인하세요" else "끈 뒤 처음부터 다시 점검합니다. 그대로 두면 원래 있던 것으로 기억합니다")
+        Hint(if (named == 0) "학생 핫스팟이 켜져 있어도 여기서는 알 수 없습니다. 학생 휴대폰을 껐는지 직접 확인하세요" else "끈 뒤 처음부터 다시 점검하세요. 그대로 두면 원래 있던 것이 됩니다")
     }
     LazyColumn {
-        names("Wi-Fi 이름", "한두 대만 쓰는 이름입니다. 핫스팟은 보통 여기에 나옵니다", heard.few)
-        names("블루투스 이름", "이어폰이나 시계일 수 있습니다", heard.bluetooth)
-        names("여러 대가 쓰는 Wi-Fi 이름", "학교 공유기는 보통 여러 대가 같은 이름을 씁니다", heard.many)
+        names("핫스팟일 수 있는 이름", heard.few)
+        names("블루투스 이름", heard.bluetooth)
+        names("여러 대가 쓰는 Wi-Fi 이름", heard.many)
         val nameless = heard.namelessWifi + heard.namelessBluetooth
         if (nameless > 0) item {
             SectionTitle("이름 없는 신호 ${nameless}개", top = 20.dp)
             val kinds = listOfNotNull("Wi-Fi ${heard.namelessWifi}개".takeIf { heard.namelessWifi > 0 }, "블루투스 ${heard.namelessBluetooth}개".takeIf { heard.namelessBluetooth > 0 })
-            Hint("${kinds.joinToString(", ")}. 누구 것인지는 알 수 없지만 모두 기억했습니다", Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 16.dp))
+            Hint(kinds.joinToString(", "), Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 16.dp))
         }
     }
 }
 
-private fun LazyListScope.names(title: String, about: String, list: List<HeardName>) {
+private fun LazyListScope.names(title: String, list: List<HeardName>) {
     if (list.isEmpty()) return
-    item {
-        SectionTitle("$title ${list.size}개", top = 20.dp)
-        Hint(about, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 4.dp))
-    }
+    item { SectionTitle("$title ${list.size}개", top = 20.dp) }
     items(list) { heard ->
         LineRow {
             Text(heard.name, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -284,7 +284,7 @@ fun CheckEntry(check: RoomCheck, monitor: MonitorState, onCheck: () -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             Text("시험 전 점검", style = MaterialTheme.typography.labelLarge)
-            Hint(check.at?.let { "${clockTime(it)}에 점검, 신호 ${check.count}개 기억함" } ?: if (monitor.examRunning) "하지 않았습니다. 지금도 할 수 있습니다" else "하지 않았습니다")
+            Hint(check.at?.let { "${clockTime(it)}에 점검, 신호 ${check.count}개 기억함" } ?: "하지 않았습니다")
         }
         Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
     }

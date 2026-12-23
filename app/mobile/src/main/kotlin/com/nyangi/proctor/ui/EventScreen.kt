@@ -56,7 +56,8 @@ fun EventScreen(
     val active = event.status == EventStatus.ACTIVE
     var removing by rememberSaveable { mutableStateOf(false) }
     // 짧은 화면에서는 줄 사이를 좁혀 칠한 좌석이 아래로 덜 밀리게 한다.
-    val mapHeight = if ((layout?.rows ?: 0) <= 4) 260.dp else if (LocalConfiguration.current.screenHeightDp < 700) 290.dp else 390.dp
+    val phone = LocalConfiguration.current
+    val mapHeight = layout?.mapHeight(phone.screenWidthDp.dp - 24.dp, if (layout.rows <= 4) 260.dp else if (phone.screenHeightDp < 700) 290.dp else 390.dp) ?: 0.dp
     Column(modifier.fillMaxSize()) {
         TopBar(if (active) "진행 중인 이벤트" else "끝난 이벤트", onBack) { monitor.sourceTag()?.let { Tag(it) } }
         ConnectionBand(monitor)
@@ -80,7 +81,8 @@ fun EventScreen(
                     live = monitor.connection != Connection.LOST,
                 )
             }
-            if (place?.pinned != true) Hint(positionLine(event, place, monitor), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
+            // 지금 위치라면 바로 아래의 설명과 표로 충분하다.
+            if (place?.pinned != true && (place?.center == null || !monitor.isCurrent(place))) Hint(positionLine(event, place, monitor), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
             if (layout != null && place?.center != null) {
                 Hint(
                     when {
@@ -88,7 +90,7 @@ fun EventScreen(
                         monitor.isCurrent(place) -> "십자는 추정 위치, 동그란 선은 95% 범위, 흰 선은 지나온 길입니다"
                         else -> "빈 동그라미는 마지막 추정 위치, 점선은 그때의 95% 범위입니다"
                     },
-                    Modifier.padding(horizontal = EdgePadding),
+                    Modifier.padding(start = EdgePadding, end = EdgePadding, top = if (place.pinned || monitor.isCurrent(place)) 8.dp else 0.dp),
                 )
             }
 

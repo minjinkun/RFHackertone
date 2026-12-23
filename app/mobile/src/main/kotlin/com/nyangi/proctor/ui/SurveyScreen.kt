@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,6 +32,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -126,32 +128,39 @@ fun SurveyScreen(
 
     BoxWithConstraints(modifier.fillMaxSize()) {
         val short = maxHeight < 700.dp
+        val scale = LocalDensity.current.fontScale
+        val lines = linesUnder(maxWidth)
+        // 걷는 동안 번호를 찾아 보므로, 기기 목록과 알림 줄이 나와도 구조도는 움직이지 않는다.
+        val around = 56.dp + topHeight(maxWidth, lines) + 16.dp + 82.dp + 48.dp * scale + (if (short || scale > 1.15f) 124.dp else 196.dp) * scale
+        val mapHeight = layout.mapHeight(maxWidth - 24.dp, maxHeight - around)
+        val notice = @Composable { if (waiting > 0) Notice(checkWord(waiting), now = monitor?.connection != Connection.LOST, onBack, tag = monitor?.sourceTag()) }
         Column {
             TopBar("주변 기기 재기", onBack) {
                 TextButton({ if (survey.measured.isEmpty()) onEnd() else ending = true }, Modifier.heightIn(min = 48.dp)) {
                     Text("끝내기", style = MaterialTheme.typography.labelLarge)
                 }
             }
-            if (waiting > 0) Notice(checkWord(waiting), now = monitor?.connection != Connection.LOST, onBack, tag = monitor?.sourceTag())
             Column(Modifier.padding(top = 6.dp, bottom = 12.dp)) {
                 val readout = survey.readout(stop)
                 ReadoutRow(readout, listOf(readout.big, readout.side, readout.request).filter(String::isNotEmpty).joinToString(" "), elapsed.takeIf { survey.measuring != null }, now = false)
-                Hint(guide(survey, stop, elapsed), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp), if (survey.error != null) Bright else Dim)
+                Hint(guide(survey, stop, elapsed), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp).heightIn(min = linesHeight(lines)), if (survey.error != null) Bright else Dim)
             }
             MeasureLine(survey.measuring != null, elapsed)
             if (blocked) {
+                notice()
                 Problems(survey.problems.blocking, onRecheck, Modifier.weight(1f))
                 return@Column
             }
             SeatMap(
                 layout,
                 listOfNotNull(device?.takeIf { !it.isOutside }?.spot()),
-                Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp).height(mapHeight),
                 zoomable = true,
                 walk = Walk(survey.stops, route, survey.measured, stop, surveying = true),
                 onStop = { if (survey.measuring == null) picked = it.takeIf { i -> i != survey.next } },
             )
-            Found(survey, device, short) { chosen = it.key }
+            notice()
+            Column(Modifier.weight(1f).padding(top = if (waiting > 0) 8.dp else 0.dp)) { Found(survey, device) { chosen = it.key } }
             Row(Modifier.padding(horizontal = EdgePadding, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
                 val wide = Modifier.weight(2f).heightIn(min = 58.dp)
                 val side = Modifier.weight(1.4f).heightIn(min = 58.dp)
@@ -175,7 +184,7 @@ fun SurveyScreen(
     if (pinning && monitor != null && device != null && pinnable.isNotEmpty()) {
         PickEvent(device, monitor, pinnable, { pinning = false }) { pinning = false; onPin(it.eventId, device) }
     }
-    if (ending) Ask("측정을 끝낼까요?", "${survey.measured.size}곳에서 잰 값과 찾은 기기 위치가 사라집니다. 뒤로 가면 남겨 두고 나중에 이어서 잴 수 있습니다.", { ending = false }) {
+    if (ending) Ask("재기를 끝낼까요?", "${survey.measured.size}곳에서 잰 값과 찾은 기기 위치가 사라집니다. 뒤로 가면 남겨 두고 나중에 이어서 잴 수 있습니다.", { ending = false }) {
         MainButton("끝내고 지우기", { ending = false; onEnd() }, Modifier.fillMaxWidth())
     }
 }
@@ -216,7 +225,9 @@ private fun guide(survey: SurveyState, stop: Int?, elapsed: Long): String = when
     stop == null -> "구조도의 지점을 누르면 다시 잴 수 있습니다"
     survey.measured.isEmpty() && ScanProblem.WIFI_THROTTLED in survey.problems ->
         "구조도에서 희게 칠한 번호에 서서 재기를 누르세요. $SLOW_WIFI"
-    else -> "구조도에서 희게 칠한 번호에 서서 재기를 누르세요"
+    survey.measured.isEmpty() -> "구조도에서 희게 칠한 번호에 서서 재기를 누르세요"
+    // 두 번째부터는 큰 글자로 충분하다.
+    else -> ""
 }
 
 /** 구조도에 그릴 위치. 확인할 이벤트가 아니므로 분홍과 빨강을 쓰지 않는다. */
@@ -224,9 +235,9 @@ private fun FoundDevice.spot() = Spot(key, RfState.NORMAL, place, current = true
 
 /** 찾은 기기. 고른 것을 구조도에 그린다. */
 @Composable
-private fun Found(survey: SurveyState, selected: FoundDevice?, short: Boolean, onSelect: (FoundDevice) -> Unit) {
+private fun Found(survey: SurveyState, selected: FoundDevice?, onSelect: (FoundDevice) -> Unit) {
     val left = SurveyState.MIN_STOPS - survey.measured.size
-    if (left > 0) return Hint("${SurveyState.MIN_STOPS}곳을 재면 기기의 위치가 나옵니다" + if (survey.measured.isEmpty()) "" else ". ${left}곳 남았습니다", Modifier.padding(horizontal = EdgePadding))
+    if (left > 0) return Hint("${left}곳${if (survey.measured.isEmpty()) "을" else " 더"} 재면 기기의 위치가 나옵니다", Modifier.padding(horizontal = EdgePadding))
     if (survey.devices.isEmpty()) return Column(Modifier.padding(horizontal = EdgePadding)) {
         Sentence("위치를 구할 만큼 들린 기기가 없습니다", style = MaterialTheme.typography.titleMedium)
         Hint("공유기에 접속만 한 기기나 LTE 기기는 원래 들리지 않습니다")
@@ -237,12 +248,10 @@ private fun Found(survey: SurveyState, selected: FoundDevice?, short: Boolean, o
         listOfNotNull(
             "흰 원 안에 있을 가능성 약 ${(CIRCLE_CHANCE * 100).toInt()}%.".takeIf { circle },
             selected.caution,
-            "남은 지점을 더 재면 범위가 좁아집니다".takeIf { survey.next != null && !short },
         ).joinToString(" "),
         Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 6.dp),
     )
-    // 짧은 화면에서는 어디로 갈지 보이는 것이 먼저라 고른 것 하나와 다음 줄이 살짝 보이게만 둔다.
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = if (short) 84.dp else 190.dp)) {
+    LazyColumn(Modifier.fillMaxWidth()) {
         items(survey.devices, key = { it.key }) { DeviceRow(it, it == selected) { onSelect(it) } }
     }
 }
