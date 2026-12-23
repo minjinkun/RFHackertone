@@ -17,6 +17,9 @@ import com.nyangi.proctor.data.SessionMode
 import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.place.UNKNOWN_PLACE
+import com.nyangi.proctor.place.channel
+import com.nyangi.proctor.place.isHopping
+import com.nyangi.proctor.place.placeHint
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -103,9 +106,12 @@ fun bandWord(name: String) = when (name) {
     else -> name
 }
 
-fun RfEvent.placeWord(place: Place?) = place?.label ?: locationHint ?: UNKNOWN_PLACE
+fun RfEvent.placeWord(place: Place?) = place?.label ?: placeHint ?: UNKNOWN_PLACE
 
 fun RfEvent.isPlaceUnknown(place: Place?) = placeWord(place) == UNKNOWN_PLACE
+
+/** 어떤 신호인지. 모델이 채널을 짚었으면 함께 쓴다. 틀릴 수 있으므로 추정이라고 한다. */
+fun RfEvent.signalWord() = bandWord(bandName) + (channel?.let { " ${it}번 채널 추정" } ?: if (isHopping) " 블루투스 추정" else "")
 
 /** 이벤트를 부르는 이름. 자리를 모르는 이벤트끼리도 구분되게 대역과 센서 수로 부른다. */
 fun RfEvent.title(place: Place?) =
@@ -160,7 +166,7 @@ fun Evidence.word(value: JsonPrimitive?): String {
     return when (unit) {
         "ratio" -> plain(number.movePointRight(2)) + "%"
         "count" -> plain(number) + "개"
-        null -> plain(number)
+        null, "score" -> plain(number)
         else -> "${plain(number)} $unit"
     }
 }

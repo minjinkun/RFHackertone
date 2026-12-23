@@ -45,6 +45,7 @@ import com.nyangi.proctor.data.SessionInfo
 import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.knownRooms
+import com.nyangi.proctor.place.resolvePlaces
 import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -227,6 +228,39 @@ class ScreenshotTest {
     }
 
     private val unknownOne = unknown.run { copy(snapshot = snapshot.copy(activeEvents = snapshot.activeEvents.drop(1).map { it.copy(bandName = "wifi-2g") })) }
+
+    /** 고정한 HackRF의 실측(corner-active-01)을 팀 서버로 재생했을 때 온 이벤트. 위치 칸에 채널이 있다. */
+    private val hackrf = Samples.alert.run {
+        val event = snapshot.activeEvents.single().copy(
+            eventId = "hackrf-0",
+            bandName = "2.4GHz",
+            sensorIds = listOf("hackrf-pro-01"),
+            durationSeconds = 50.0,
+            locationHint = "2.4GHz ch6 (100%)",
+            explanation = "2.4GHz ch6 (확률 100%) 지속 이상 활동 감지 — E 휴대 채널 락온(CH 6) 및 근방 확인 권장",
+            evidence = listOf(
+                Evidence("유력 채널(ch6) 추론 확률", JsonPrimitive(0.998), JsonPrimitive(0.077), "ratio"),
+                Evidence("HackRF 다변량 이상 점수", JsonPrimitive(20.82), JsonPrimitive(2.74), "score"),
+                Evidence("ch6 95백분위 전력(p95)", JsonPrimitive(-45.97), JsonPrimitive(-53.55), "dB"),
+                Evidence("ch6 +6dB 점유율", JsonPrimitive(0.139), JsonPrimitive(0.0845), "ratio"),
+            ),
+        )
+        val sensor = snapshot.sensors.first().copy(sensorId = "hackrf-pro-01", displayName = "hackrf-pro-01", location = null)
+        val now = snapshot.copy(activeEvents = listOf(event), sensors = listOf(sensor))
+        copy(snapshot = now, places = resolvePlaces(knownRooms[1].layout, now, emptyMap(), 0), mode = SourceMode.SERVER)
+    }
+
+    /** B107에는 H6이 있다. 채널을 좌석으로 읽으면 엉뚱한 자리로 보내게 된다. */
+    @Test
+    fun hackrf_channel() {
+        shoot("monitor-hackrf", hackrf, knownRooms[1].layout)
+        compose.onNodeWithText("경고, 2.4GHz 6번 채널 추정", substring = true).assertExists()
+        compose.onNodeWithText("H6 부근", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("자세히").performClick()
+        compose.onNodeWithText("2.4GHz 6번 채널 추정").assertExists()
+        compose.onNodeWithText("20.8").assertExists()
+        compose.onRoot().captureRoboImage("build/screens/event-hackrf.png")
+    }
 
     /** 끊긴 뒤에는 센서 시각도 마지막 수신보다 늦을 수 없다. */
     private val cut = Samples.disconnected.run {

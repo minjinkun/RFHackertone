@@ -102,7 +102,7 @@ fun EventScreen(
             if (compared.isNotEmpty()) EvidenceTable(event, compared, monitor, if (active) "지금" else "당시")
 
             SectionTitle("신호")
-            val facts = listOf("대역" to bandWord(event.bandName), "이상 점수 (0~1)" to scoreWord(event.anomalyScore)) +
+            val facts = listOf("대역" to event.signalWord(), "이상 점수 (0~1)" to scoreWord(event.anomalyScore)) +
                 single.map { e -> e.split(event.sensorIds).let { (id, label) -> listOfNotNull(id?.let(monitor::sensorName), label).joinToString(" ") } to e.word(e.current) } +
                 // 추적과 품질은 서버가 찾은 위치에만 있다.
                 if (place != null && !event.isPlaceUnknown(place) && !place.pinned) {

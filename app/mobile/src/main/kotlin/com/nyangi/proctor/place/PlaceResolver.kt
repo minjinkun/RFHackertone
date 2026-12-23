@@ -84,16 +84,35 @@ fun ClassroomLayout.placeOf(area: MeterArea): Place? {
     )
 }
 
+/** 앞이 글자면 좌석 이름이 아니다. "ch6"은 H6이 아니라 6번 채널이다. */
+private val SEAT = Regex("(?<![A-Za-z])[A-Za-z]\\d{1,2}(?!\\d)")
+private val CHANNEL = Regex("\\bch\\s*(\\d{1,3})", RegexOption.IGNORE_CASE)
+private val HOPPING = Regex("FHSS", RegexOption.IGNORE_CASE)
+private val BAND = Regex("\\d\\s*[GM]Hz", RegexOption.IGNORE_CASE)
+
+/**
+ * 서버가 알려 준 자리. 한곳에 고정한 HackRF는 자리를 모르므로 모델이 이 칸에 "2.4GHz ch6 (83%)"나 "2.4GHz 광대역 FHSS"처럼
+ * 신호의 채널을 적어 보낸다. 그것은 자리가 아니다.
+ */
+val RfEvent.placeHint
+    get() = locationHint?.takeIf { text -> SEAT.containsMatchIn(text) || listOf(CHANNEL, HOPPING, BAND).none { it.containsMatchIn(text) } }
+
+/** 모델이 짚은 채널. 한두 채널 어긋날 수 있다. */
+val RfEvent.channel get() = locationHint?.let(CHANNEL::find)?.groupValues?.get(1)?.toInt()
+
+/** 채널을 계속 옮겨 다니는 신호. 연결된 블루투스 기기가 이렇다. */
+val RfEvent.isHopping get() = locationHint?.let(HOPPING::containsMatchIn) == true
+
 /** 좌표 없이 글로만 온 위치. 좌석으로 바꿀 수 없는 말이면 글만 보여 준다. */
 private fun ClassroomLayout.described(event: RfEvent, snapshot: Snapshot): Place {
     val sensor = event.sensorIds.singleOrNull()?.let { id -> snapshot.sensors.find { it.sensorId == id } }
-    val text = event.locationHint ?: sensor?.location ?: return Place(UNKNOWN_PLACE)
+    val text = (if (event.locationHint != null) event.placeHint else sensor?.location) ?: return Place(UNKNOWN_PLACE)
     return placeFromText(text) ?: Place(text)
 }
 
 /** "A4, A3, B4" 같은 좌석 이름이나 "교실 중앙 앞쪽" 같은 구역 이름을 좌석으로 바꾼다. 모르는 말이면 null. */
 fun ClassroomLayout.placeFromText(text: String): Place? {
-    val named = knownSeats(Regex("[A-Za-z]\\d{1,2}(?!\\d)").findAll(text).map { it.value.uppercase() }.toList())
+    val named = knownSeats(SEAT.findAll(text).map { it.value.uppercase() }.toList())
     if (named.isNotEmpty()) return Place(near(named), named)
     val zone = zoneSeats(text)
     return if (zone.isEmpty()) null else Place(text, zone)
