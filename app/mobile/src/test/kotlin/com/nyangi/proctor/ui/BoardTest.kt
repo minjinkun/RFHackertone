@@ -88,15 +88,15 @@ class BoardTest {
 
     @Test fun choosesTheBand() {
         val panel = show("board-hotspot", near)
-        compose.onNodeWithText("지금 들리는 기기 빼기").assertDoesNotExist()
+        compose.onNodeWithText("지금 들리는 기기 빼기").performScrollTo().performClick()
         compose.onNodeWithText("블루투스 (BLE)").performScrollTo().performClick()
-        assertEquals(listOf("BLE"), panel.calls)
+        assertEquals(listOf("skip true", "BLE"), panel.calls)
     }
 
     @Test fun bluetoothHasNoNameToFillIn() {
         val panel = show("board-ble", near.copy(band = BoardBand.BLE, name = "Buds", devices = 4), BoardBand.BLE)
         compose.onNodeWithText("가장 센 기기: Buds", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("감시할 핫스팟 이름").assertDoesNotExist()
+        compose.onNodeWithText("특정 핫스팟 이름 필터 (선택)").assertDoesNotExist()
         compose.onNodeWithText("지금 들리는 기기 빼기").performScrollTo().performClick()
         assertEquals(listOf("skip true"), panel.calls)
         assertEquals(MeterProblem.WRONG_BAND, panel.state.problem())
@@ -197,10 +197,19 @@ class BoardTest {
         ctx.getSharedPreferences("board", Context.MODE_PRIVATE).edit().clear().commit()
         val watch = BoardWatch(ctx)
         assertEquals(BoardBand.HOTSPOT, watch.target.band)
+        assertEquals("", watch.target.ssid)
+        assertEquals(0, watch.target.cueChannel)
+
+        val wifiCue = BoardCue("e-wifi", BoardBand.HOTSPOT, 6, "HackRF 제안: 2.4GHz 6번 채널")
+        watch.followCue(wifiCue)
+        assertEquals(BoardBand.HOTSPOT, watch.target.band)
+        assertEquals("", watch.target.ssid)
+        assertEquals(6, watch.target.cueChannel)
 
         val bleCue = BoardCue("e-ble", BoardBand.BLE, null, "HackRF 제안: 블루투스(BLE) 대역")
         watch.followCue(bleCue)
         assertEquals(BoardBand.BLE, watch.target.band)
+        assertEquals(0, watch.target.cueChannel)
         assertEquals(bleCue, watch.cue)
 
         // 감독관이 수동으로 핫스팟으로 되돌리면 같은 이벤트로 다시 덮어쓰지 않는다.
@@ -213,9 +222,12 @@ class BoardTest {
         watch.followCue(bleCue2)
         assertEquals(BoardBand.BLE, watch.target.band)
 
-        // 이벤트 종료 시 제안을 비운다.
+        // 이벤트 종료 시 제안을 비우고 채널 집중을 해제한다.
+        watch.followCue(wifiCue.copy(eventId = "e-wifi-2"))
+        assertEquals(6, watch.target.cueChannel)
         watch.followCue(null)
         assertNull(watch.cue)
+        assertEquals(0, watch.target.cueChannel)
     }
 
     @Test fun boardScreenShowsHackRfCueNoticeAndQuickSwitchButton() {

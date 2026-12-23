@@ -44,6 +44,8 @@ import com.nyangi.proctor.data.RoomListener
 import com.nyangi.proctor.data.RoomShare
 import com.nyangi.proctor.data.SCHEMA_VERSION
 import com.nyangi.proctor.data.ServerSource
+import com.nyangi.proctor.data.loginToServer
+import com.nyangi.proctor.data.logoutFromServer
 import com.nyangi.proctor.data.SessionInfo
 import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.Snapshot
@@ -132,6 +134,8 @@ class AppViewModel(
                 val deleted = deletedRooms()
                 saved.read<List<SavedRoom>>(ROOMS).orEmpty().mergedWith(known.filterNot { it.isDeletedBy(deleted) })
             },
+            serverAddress = saved.getString(SERVER, null) ?: builtInServer.orEmpty(),
+            authUser = saved.getString(AUTH_USER, null),
         ),
     )
     val setup: StateFlow<SetupState> = _setup.asStateFlow()
@@ -143,6 +147,7 @@ class AppViewModel(
     private var receiving: Job? = null
     private var taking: Job? = null
     private var finding: Job? = null
+    private var loggingIn: Job? = null
     private var share: RoomShare? = null
     private var syncing: Job? = null
 
@@ -510,12 +515,78 @@ class AppViewModel(
         if (connect(address)) saved.edit { putString(SERVER, address) }
     }
 
+    override fun login(address: String, username: String, password: String) {
+        val cleanAddr = address.trim()
+        val url = serverUrl(cleanAddr)
+        if (url == null) {
+            _setup.update { it.copy(authBusy = false, authError = "서버 주소를 확인해 주세요. 예: 192.168.0.10:8000") }
+            return
+        }
+        val cleanUser = username.trim()
+        if (cleanUser.isEmpty() || password.isEmpty()) {
+            _setup.update { it.copy(authBusy = false, authError = "아이디와 비밀번호를 입력해 주세요.") }
+            return
+        }
+        loggingIn?.cancel()
+        loggingIn = viewModelScope.launch {
+            _setup.update { it.copy(authBusy = true, authError = null, serverAddress = cleanAddr) }
+            try {
+                val session = loginToServer(url, cleanUser, password)
+                saved.edit {
+                    putString(SERVER, cleanAddr)
+                    putString(AUTH_TOKEN, session.token)
+                    putString(AUTH_USER, session.username)
+                }
+                _setup.update {
+                    it.copy(
+                        serverAddress = cleanAddr,
+                        authUser = session.username,
+                        authBusy = false,
+                        authError = null,
+                    )
+                }
+                connect(cleanAddr, session.token)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IOException) {
+                _setup.update {
+                    it.copy(
+                        authBusy = false,
+                        authError = e.message ?: "서버에 연결할 수 없습니다. 주소와 와이파이를 확인해 주세요.",
+                    )
+                }
+            }
+        }
+    }
+
+    override fun logout() {
+        loggingIn?.cancel()
+        val oldToken = saved.getString(AUTH_TOKEN, null)
+        val currentAddr = saved.getString(SERVER, null) ?: builtInServer
+        saved.edit {
+            remove(AUTH_TOKEN)
+            remove(AUTH_USER)
+        }
+        _setup.update { it.copy(authUser = null, authError = null, authBusy = false) }
+        val url = currentAddr?.let(::serverUrl)
+        if (url != null && !oldToken.isNullOrBlank()) {
+            viewModelScope.launch { logoutFromServer(url, oldToken) }
+        }
+        if (currentAddr != null && source.value?.feed?.value?.mode == SourceMode.SERVER) {
+            connect(currentAddr, token = null)
+        }
+    }
+
     /** 주소를 저장하지 않고 연결만 한다. 넣어 둔 주소를 저장하면 앱을 새 주소로 바꿔 깔아도 옛 주소로 간다. */
-    private fun connect(address: String): Boolean {
+    private fun connect(address: String, token: String? = saved.getString(AUTH_TOKEN, null)): Boolean {
         val url = serverUrl(address)
         pins.value = saved.read<List<Pin>>(PINS).orEmpty()
         shareWith(url)
-        receive(if (url == null) NoSource("서버 주소를 확인해 주세요. 예: 192.168.0.10:8000", clock()) else ServerSource(url, clock = clock))
+        if (url != null) _setup.update { it.copy(serverAddress = address) }
+        receive(
+            if (url == null) NoSource("서버 주소를 확인해 주세요. 예: 192.168.0.10:8000", clock())
+            else ServerSource(url, clock = clock, token = token),
+        )
         return url != null
     }
 
@@ -558,6 +629,8 @@ class AppViewModel(
         const val ROOMS = "rooms"
         const val DELETED = "deleted"
         const val SERVER = "server"
+        const val AUTH_TOKEN = "auth_token"
+        const val AUTH_USER = "auth_user"
         const val PINS = "pins"
         const val MAX_PHOTOS = 6
         const val MAX_PINS = 50

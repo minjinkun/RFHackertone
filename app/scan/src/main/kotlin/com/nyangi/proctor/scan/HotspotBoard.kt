@@ -66,11 +66,17 @@ sealed interface BoardState {
     ) : BoardState
 }
 
-/** 감시할 핫스팟의 이름과, 이 세기 이상이면 경보를 내는 기준(dBm). */
-data class BoardTarget(val ssid: String, val alertDbm: Int, val band: BoardBand = BoardBand.HOTSPOT) {
+/** 감시할 핫스팟 이름(비우면 모든 미등록 2.4GHz 신호), 경보 기준(dBm), 대역, HackRF 추천 채널(0=전체). */
+data class BoardTarget(
+    val ssid: String = "",
+    val alertDbm: Int = -35,
+    val band: BoardBand = BoardBand.HOTSPOT,
+    val cueChannel: Int = 0,
+) {
     init {
-        require(ssid.isNotBlank() && ssid.none { it.isISOControl() } && ssid.toByteArray().size <= 32) { "핫스팟 이름은 1~32바이트" }
+        require(ssid.none { it.isISOControl() } && ssid.toByteArray().size <= 32) { "핫스팟 이름은 32바이트 이하" }
         require(alertDbm in -100..-1) { "경보 기준은 -100~-1dBm" }
+        require(cueChannel in 0..13) { "추천 채널은 0~13" }
     }
 }
 
@@ -182,7 +188,12 @@ class HotspotBoard internal constructor(
             // 보드가 켜지는 중에 보낸 설정은 사라진다. 그래서 말을 시작한 뒤에 보내고, 돌려준 값이 다르면 다시 보낸다.
             val want = target
             if (want != sent || (!last.agreesWith(want) && now() - sentAt > RESEND_MS)) {
-                port.write("T${want.alertDbm}\nS${want.ssid}\n${want.band.command}\n".toByteArray())
+                val cuePart = if (want.cueChannel > 0 || (last.cue != null && last.cue != want.cueChannel) || (sent != null && sent.cueChannel != want.cueChannel)) {
+                    "C${want.cueChannel}\n"
+                } else {
+                    ""
+                }
+                port.write("T${want.alertDbm}\nS${want.ssid.trim()}\n$cuePart${want.band.command}\n".toByteArray())
                 sent = want
                 sentAt = now()
             }
@@ -220,19 +231,24 @@ internal data class BoardMessage(
     val band: String? = null,
     val name: String? = null,
     val devices: Int? = null,
+    val cue: Int? = null,
 ) {
     /** 대역을 알리지 않는 예전 펌웨어는 핫스팟만 듣는다. */
     fun band() = BoardBand.entries.firstOrNull { it.word == band } ?: BoardBand.HOTSPOT
 
     fun state(): BoardState? = when {
-        state == "searching" -> BoardState.Searching(ssid, band())
+        state == "searching" -> BoardState.Searching(ssid?.ifBlank { null }, band())
         state == "ok" && rssi != null && heardMsAgo != null && channel != null && limit != null ->
-            BoardState.Hearing(ssid, rssi, heardMsAgo, channel, limit, alarm, band = band(), name = name?.ifBlank { null }, devices = devices)
+            BoardState.Hearing(ssid?.ifBlank { null }, rssi, heardMsAgo, channel, limit, alarm, band = band(), name = name?.ifBlank { null }, devices = devices)
         else -> null
     }
 
     /** 보드가 알려주지 않은 값은 맞는 것으로 본다. */
-    fun agreesWith(target: BoardTarget) = band() == target.band && (ssid == null || ssid == target.ssid.trim()) && (limit == null || limit == target.alertDbm)
+    fun agreesWith(target: BoardTarget) =
+        band() == target.band &&
+            (ssid == null || ssid == target.ssid.trim()) &&
+            (limit == null || limit == target.alertDbm) &&
+            (cue == null || cue == target.cueChannel)
 }
 
 private val boardJson = Json { ignoreUnknownKeys = true }

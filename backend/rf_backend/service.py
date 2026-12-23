@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from .auth import AuthStore
 from .config import Settings
 from .contract import (
     REVIEW_REQUEST,
@@ -92,6 +93,7 @@ class Service:
         self.generation = 0
         self.location = LocationStore(self)
         self.rooms = RoomStore(self)
+        self.auth = AuthStore(self)
 
     def close(self) -> None:
         self.db.close()
@@ -620,7 +622,14 @@ class Service:
 
     # --- 리뷰 -------------------------------------------------------------
 
-    def review(self, event_id: str, body: Any, key: str | None) -> dict[str, Any]:
+    def review(
+        self,
+        event_id: str,
+        body: Any,
+        key: str | None,
+        *,
+        reviewed_by: str | None = None,
+    ) -> dict[str, Any]:
         check(REVIEW_REQUEST, body, "review")
         request = dumps([body["action"], body["note"]])
         if key:
@@ -645,8 +654,7 @@ class Service:
                 "event_id": event_id,
                 "review_status": REVIEW_STATUS[body["action"]],
                 "reviewed_at": None if reset else now,
-                # 계약에 감독관 인증이 없어 누가 눌렀는지 알 수 없다.
-                "reviewed_by": None,
+                "reviewed_by": None if reset else reviewed_by,
                 "note": body["note"],
             }
             self.db.execute(

@@ -160,4 +160,42 @@ class ServerSourceTest {
         assertTrue(source.until { it.problem != null }.problem!!.message.startsWith("다른 곳에서 먼저 바뀐"))
         assertEquals(ReviewStatus.UNREVIEWED, source.feed.value.snapshot!!.activeEvents.single().reviewStatus)
     }
+
+    @Test
+    fun `아이디와 비밀번호로 로그인해 토큰을 받고 틀리면 이유를 알린다`() = runBlocking {
+        routes["/api/v1/auth/login"] = { count ->
+            if (count == 0) json("""{"token":"issued-tok-1","username":"admin","role":"ADMIN","issued_at":"2026-12-23T21:00:00Z"}""")
+            else status(401)
+        }
+        val session = loginToServer(server.url("/"), "admin", "1234")
+        assertEquals("issued-tok-1", session.token)
+        assertEquals("admin", session.username)
+        assertEquals("ADMIN", session.role)
+        assertEquals("""{"username":"admin","password":"1234"}""", requests.first().body!!.utf8())
+
+        val error = runCatching { loginToServer(server.url("/"), "admin", "wrong") }.exceptionOrNull()
+        assertNotNull(error)
+        assertEquals("아이디 또는 비밀번호가 맞지 않습니다.", error!!.message)
+    }
+
+    @Test
+    fun `토큰이 있으면 서버 요청에 Bearer 헤더를 붙인다`() = runBlocking {
+        val reviewPath = "/api/v1/events/$eventId/review"
+        routes[dashboard] = { openStream() }
+        routes[snapshot] = { json(example("snapshot.live.json")) }
+        routes[reviewPath] = { json(example("review.response.json")) }
+
+        val source = ServerSource(server.url("/"), token = "issued-tok-42")
+        val job = launch(Dispatchers.Default) { source.run() }
+        withTimeout(20_000) {
+            source.until { it.snapshot != null }
+            source.review(eventId, ReviewAction.ACKNOWLEDGE)
+        }
+        job.cancel()
+
+        val snapReq = requests.first { it.url.encodedPath == snapshot }
+        val revReq = requests.first { it.url.encodedPath == reviewPath }
+        assertEquals("Bearer issued-tok-42", snapReq.headers["Authorization"])
+        assertEquals("Bearer issued-tok-42", revReq.headers["Authorization"])
+    }
 }

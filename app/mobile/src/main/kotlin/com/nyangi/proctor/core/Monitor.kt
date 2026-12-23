@@ -90,6 +90,11 @@ data class SetupState(
     /** 저장해 둔 교실. 최근에 쓴 것이 앞이다. */
     val rooms: List<SavedRoom> = emptyList(),
     val sharing: RoomSharing = RoomSharing.OFF,
+    val serverAddress: String = "",
+    /** 서버에서 토큰을 발급받은 로그인 계정 이름. 미로그인이면 null. */
+    val authUser: String? = null,
+    val authError: String? = null,
+    val authBusy: Boolean = false,
 ) {
     /** 지금 구조도가 저장해 둔 것과 다른지. 이름을 정하지 않은 구조도도 저장하지 않은 것이다. */
     val unsaved get() = layout != null && rooms.named(room)?.layout != layout
@@ -162,4 +167,6 @@ interface AppActions {
     fun review(eventId: String, action: ReviewAction)
     fun useExample()
     fun useServer(address: String)
+    fun login(address: String, username: String, password: String) = Unit
+    fun logout() = Unit
 }
