@@ -316,16 +316,17 @@ private fun Header(monitor: MonitorState, onConnection: () -> Unit) {
     }
 }
 
-/** 정상인 것은 흐리게, 아닌 것은 밝고 굵게 쓴다. 정상인 서버는 따로 말하지 않는다. */
+/** 정상인 것은 흐리게, 아닌 것은 밝고 굵게 쓴다. 정상인 서버는 시작 전에만 말한다. */
 private fun MonitorState.statusText() = buildAnnotatedString {
     val (server, serverOk) = serverWord()
     val model = snapshot.model.status
     val sum = snapshot.summary
     val parts = buildList {
-        if (!serverOk) add(server to false)
+        if (!serverOk || beforeExam) add(server to serverOk)
         // 아직 받은 것이 없으면 모델과 센서는 꺼진 것이 아니라 모르는 것이다.
         if (lastReceivedAt != null) {
-            add("센서 ${sum.onlineSensorCount}/${sum.totalSensorCount}" to (sum.onlineSensorCount == sum.totalSensorCount))
+            if (sum.totalSensorCount == 0) add("센서 없음" to false)
+            else add("센서 ${sum.onlineSensorCount}/${sum.totalSensorCount}" to (sum.onlineSensorCount == sum.totalSensorCount))
             add(model.word to (model == ModelStatus.READY))
         }
     }
