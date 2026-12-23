@@ -8,10 +8,13 @@ import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.DeskRecognizer
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.Listening
 import com.nyangi.proctor.core.MeterArea
 import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.PhotoCamera
 import com.nyangi.proctor.core.Samples
+import com.nyangi.proctor.core.Search
+import com.nyangi.proctor.core.SearchBand
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.CIRCLE_CHANCE
 import com.nyangi.proctor.core.WalkPhase
@@ -26,6 +29,7 @@ import com.nyangi.proctor.route.WalkPath
 import com.nyangi.proctor.route.metersOf
 import com.nyangi.proctor.route.walkStops
 import com.nyangi.proctor.route.planMeasurement
+import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.DeskSpot
 import com.nyangi.proctor.scan.DeviceReading
 import com.nyangi.proctor.scan.PositionM
@@ -162,7 +166,7 @@ class SurveyTest {
 
     private val meter = FakeMeter()
 
-    private fun model() = AppViewModel(
+    private fun model(stepping: StepSource = steps) = AppViewModel(
         RuntimeEnvironment.getApplication().getSharedPreferences("survey", Context.MODE_PRIVATE),
         object : PhotoCamera {
             @Composable
@@ -172,7 +176,7 @@ class SurveyTest {
         object : DeskRecognizer {
             override suspend fun recognize(photos: List<CapturedPhoto>, rows: Int?, cols: Int?): ClassroomLayout = error("모델 없음")
         },
-        ::example, meter = meter, stepping = steps, keepWalk = { name, json -> kept[name] = json },
+        ::example, meter = meter, stepping = stepping, keepWalk = { name, json -> kept[name] = json },
     ).also { it.editLayout(room) }
 
     private fun AppViewModel.until(condition: (SurveyState) -> Boolean) = runBlocking { withTimeout(20_000) { survey.first { it != null && condition(it) }!! } }
@@ -277,6 +281,67 @@ class SurveyTest {
         assertNull(model.survey.value!!.listening.focus)
         model.prepareWalk(false)
         assertEquals(WalkPhase.READY to false, model.survey.value!!.walk!!.run { phase to backOpen })
+    }
+
+    private fun alert(id: String, band: String, hint: String? = null) = Samples.alert.snapshot.activeEvents.single().copy(eventId = id, bandName = band, locationHint = hint)
+
+    @Test
+    fun `경고에 맞춰 보드의 대역을 정하고 바로 걸을 준비를 한다`() {
+        val model = model()
+        meter.follow("aaaaaaaaaaaa")
+        model.searchFor(alert("e1", "ble"))
+        with(model.survey.value!!) {
+            assertEquals(WalkPhase.READY, walk!!.phase)
+            assertEquals("하나만 추적하던 중이어도 모두 듣는다", Listening(BoardBand.BLE), listening)
+            assertEquals(Search("e1", SearchBand.BLUETOOTH), search)
+        }
+        // 손으로 바꾼 대역은 다시 준비해도 되돌리지 않는다.
+        meter.listenTo(BoardBand.HOTSPOT)
+        model.prepareWalk(false)
+        assertEquals(BoardBand.HOTSPOT to "e1", model.survey.value!!.run { listening.band to search?.eventId })
+        // 다른 경고를 고르면 그것에 맞춘다. 뒤가 막혔다고 한 것은 남는다.
+        model.searchFor(alert("e2", "2.4GHz", "2.4GHz 광대역 FHSS"))
+        assertEquals(Triple(BoardBand.BLE, "e2", false), model.survey.value!!.run { Triple(listening.band, search?.eventId, walk!!.backOpen) })
+        // 어느 쪽인지 모르면 듣던 대로 듣는다.
+        model.searchFor(alert("e3", "2.4GHz"))
+        assertEquals(BoardBand.BLE to SearchBand.UNKNOWN, model.survey.value!!.run { listening.band to search?.band })
+        // 측정 경로로 시작한 것은 경고와 상관없다.
+        model.startSurvey(stops)
+        assertNull(model.survey.value!!.search)
+        assertEquals(BoardBand.BLE, model.survey.value!!.listening.band)
+    }
+
+    @Test
+    fun `들을 수 없는 신호는 걷게 하지 않고, 걷는 도중에는 다른 경고가 와도 바꾸지 않는다`() {
+        val model = model()
+        model.searchFor(alert("e1", "lte"))
+        model.searchFor(alert("e2", "wifi-5g"))
+        assertNull(model.survey.value)
+        assertEquals(BoardBand.HOTSPOT, meter.listening.value.band)
+
+        model.searchFor(alert("e3", "wifi-2g", "2.4GHz ch6 (83%)"))
+        // 보드가 다시 켜질 때까지는 걷기 시작하지 않는다.
+        meter.problem.value = MeterProblem.SWITCHING
+        model.startWalk()
+        assertEquals(WalkPhase.READY, model.survey.value!!.walk!!.phase)
+        meter.problem.value = null
+        model.startWalk()
+        assertEquals(WalkPhase.WALKING, model.survey.value!!.walk!!.phase)
+        model.searchFor(alert("e4", "ble"))
+        with(model.survey.value!!) { assertEquals(Triple(WalkPhase.WALKING, "e3", BoardBand.HOTSPOT), Triple(walk!!.phase, search!!.eventId, listening.band)) }
+        assertEquals(BoardBand.HOTSPOT, meter.listening.value.band)
+        model.endSurvey()
+    }
+
+    @Test
+    fun `걸음을 셀 수 없는 휴대폰이면 멈춰서 재게 한다`() {
+        val model = model(FakeSteps(available = false))
+        model.searchFor(alert("e1", "ble"))
+        with(model.survey.value!!) {
+            assertNull(walk)
+            assertTrue(error!!.contains("멈춰서"))
+            assertEquals(BoardBand.BLE, listening.band)
+        }
     }
 
     @Test

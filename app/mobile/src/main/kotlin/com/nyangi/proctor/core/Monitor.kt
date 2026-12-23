@@ -138,6 +138,9 @@ interface AppActions {
     fun startWalk() = Unit
     fun finishWalk() = Unit
 
+    /** 경고를 낸 신호를 찾으러 나선다. 보드가 들을 대역을 맞추고 걸을 준비를 한다. 재거나 걷는 중이면 아무것도 바꾸지 않는다. */
+    fun searchFor(event: RfEvent) = Unit
+
     /** 이 기기([FoundDevice.key]) 하나만 훨씬 자주 들으며 처음부터 다시 걷는다. null이면 모두 듣는다. */
     fun walkFor(key: String?) = Unit
 

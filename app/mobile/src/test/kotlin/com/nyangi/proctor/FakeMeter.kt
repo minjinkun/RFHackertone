@@ -4,6 +4,7 @@ import com.nyangi.proctor.core.Listening
 import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.data.Heard
 import com.nyangi.proctor.data.SignalMeter
+import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.ZoneMeasurement
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +24,7 @@ class FakeMeter(var answer: suspend (String) -> ZoneMeasurement = { error("ë‹µ ì
     override suspend fun measure(zoneId: String) = answer(zoneId)
     override fun nameOf(id: String) = names[id]
     override fun follow(id: String?) { listening.value = Listening(listening.value.band, id, id?.let(names::get)) }
+    override fun listenTo(band: BoardBand) { if (!busy) listening.value = Listening(band) }
     override fun listenToAllHotspots() { if (!busy) listening.value = Listening() }
     override fun hasHeard(ids: Set<String>) = ever?.any { it in ids } ?: true
 }

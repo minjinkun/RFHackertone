@@ -42,7 +42,6 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.FoundDevice
 import com.nyangi.proctor.core.GridPoint
-import com.nyangi.proctor.core.Listening
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.CIRCLE_CHANCE
@@ -53,7 +52,6 @@ import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.route.RouteRequest
 import com.nyangi.proctor.route.planRoute
 import com.nyangi.proctor.route.podiumPoint
-import com.nyangi.proctor.scan.BoardBand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -237,14 +235,6 @@ internal fun PickEvent(device: FoundDevice, monitor: MonitorState, events: List<
     }
 }
 
-/** 무엇을 듣는지. 뒤에 "들으며"가 온다. */
-internal val Listening.word
-    get() = when {
-        focus != null -> "${name ?: "고른 기기"} 하나만"
-        band == BoardBand.BLE -> "블루투스 기기를 모두"
-        else -> "핫스팟과 공유기를 모두"
-    }
-
 private fun guide(survey: SurveyState, stop: Int?, elapsed: Long): String = when {
     survey.problem != null -> "풀리면 바로 잴 수 있습니다"
     survey.measuring != null && elapsed < SurveyState.SECONDS -> STAND_STILL
@@ -263,7 +253,10 @@ internal fun FoundDevice.spot() = Spot(key, RfState.NORMAL, place, current = tru
 @Composable
 private fun Found(survey: SurveyState, selected: FoundDevice?, onSelect: (FoundDevice) -> Unit) {
     val left = SurveyState.MIN_STOPS - survey.measured.size
-    if (left > 0) return Hint("${left}곳${if (survey.measured.isEmpty()) "을" else " 더"} 재면 기기의 위치가 나옵니다", Modifier.padding(horizontal = EdgePadding))
+    if (left > 0) return Column(Modifier.padding(horizontal = EdgePadding)) {
+        Hint("${left}곳${if (survey.measured.isEmpty()) "을" else " 더"} 재면 기기의 위치가 나옵니다")
+        if (survey.measured.isEmpty()) Hint(listOfNotNull(survey.listening.band.goal, survey.reason(), survey.listening.band.limit).joinToString(". "))
+    }
     FoundList(survey.devices, selected, selected.note, onSelect)
 }
 

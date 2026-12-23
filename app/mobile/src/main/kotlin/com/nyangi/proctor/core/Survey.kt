@@ -11,6 +11,9 @@ enum class MeterProblem {
     /** 꽂혀 있지만 값을 보내지 않는다. */
     SILENT,
 
+    /** 들을 대역을 바꿔 보드가 다시 켜지는 중이다. */
+    SWITCHING,
+
     /** 핫스팟 하나만 듣던 예전 펌웨어다. */
     OUTDATED,
 
@@ -29,6 +32,20 @@ data class Listening(
     /** 추적하는 기기가 스스로 알린 이름. */
     val name: String? = null,
 )
+
+/** 경고를 낸 신호를 찾으려면 들어야 하는 것. [board]가 null이면 보드의 대역을 바꾸지 않는다. */
+enum class SearchBand(val board: BoardBand?, /** 보드로 찾아볼 수 있는지 */ val canHear: Boolean = true) {
+    HOTSPOT(BoardBand.HOTSPOT),
+    BLUETOOTH(BoardBand.BLE),
+
+    /** 어느 쪽인지 모른다. 듣던 대로 듣는다. */
+    UNKNOWN(null),
+    WIFI_5G(null, canHear = false),
+    LTE(null, canHear = false),
+}
+
+/** 경고 하나를 보고 찾으러 나선 것. */
+data class Search(val eventId: String, val band: SearchBand)
 
 enum class WalkPhase { READY, WALKING, /** 걸은 길 전체로 다시 계산하는 중 */ WORKING, DONE }
 
@@ -66,7 +83,12 @@ data class SurveyState(
     /** 멈춰서 재는 동안에는 null. */
     val walk: WalkState? = null,
     val listening: Listening = Listening(),
+    /** 경고에서 시작했으면 그 경고. 그 뒤에 이벤트가 닫혀도 남는다. */
+    val search: Search? = null,
 ) {
+    /** 재거나 걷거나 계산하는 중. 다른 경고가 와도 대역을 바꾸거나 처음부터 다시 하지 않는다. */
+    val busy get() = measuring != null || walk?.phase == WalkPhase.WALKING || walk?.phase == WalkPhase.WORKING
+
     /** 다음에 갈 지점. 모두 쟀으면 null. */
     val next get() = stops.indices.firstOrNull { it !in measured }
 

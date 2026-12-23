@@ -53,6 +53,7 @@ import kotlin.math.roundToInt
 
 private const val WEAK = -90f
 private const val STRONG = -10f
+private const val SWITCHING = "대역을 바꾸는 중"
 private val DISTANCES = listOf(1, 2, 3, 5, 8)
 
 /** USB로 꽂은 ESP32가 듣는 신호. 기준보다 센 기기가 있으면 지금 확인할 일이라 분홍이다. */
@@ -83,8 +84,9 @@ private fun Now(panel: BoardPanel) {
                 if (now != null) Big(if (alarm) "가까움" else "감시 중", 28.dp)
             }
         }
-        if (now == null) Sentence(state.title(panel.target.focus != null), style = MaterialTheme.typography.titleLarge)
-        Hint(if (alarm) "기준보다 셉니다. 시험에 썼다는 뜻은 아닙니다" else state.help(panel.target.focus != null))
+        val switching = panel.switching
+        if (now == null) Sentence(if (switching) SWITCHING else state.title(panel.target.focus != null), style = MaterialTheme.typography.titleLarge)
+        Hint(if (alarm) "기준보다 셉니다. 시험에 썼다는 뜻은 아닙니다" else if (now == null && switching) "보드가 다시 켜지느라 몇 초 걸립니다" else state.help(panel.target.focus != null))
     }
     if (state == BoardState.NeedsPermission) MainButton("USB 사용 허용", panel::askPermission, Modifier.fillMaxWidth().padding(horizontal = EdgePadding))
 }
@@ -109,7 +111,7 @@ fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (now == null) "신호 감시: ${panel.state.title(following)}" else if (alarm) "$thing${if (following) "가" else "이"} 가까이 있음" else if (following) "기기 하나만 추적 중" else "$thing 감시 중",
+            if (now == null) "신호 감시: ${if (panel.switching) SWITCHING else panel.state.title(following)}" else if (alarm) "$thing${if (following) "가" else "이"} 가까이 있음" else if (following) "기기 하나만 추적 중" else "$thing 감시 중",
             Modifier.weight(1f),
             color = if (alarm) Now else Bright,
             style = MaterialTheme.typography.titleMedium,
@@ -252,7 +254,7 @@ private fun BoardState.help(following: Boolean) = when (this) {
     BoardState.Unplugged -> "데이터가 되는 USB-C 케이블로 ESP32를 휴대폰에 꽂으세요"
     BoardState.WrongPort -> "보드에서 USB라고 적힌 단자를 쓰세요"
     BoardState.NeedsPermission -> "허용해야 보드의 값을 읽을 수 있습니다"
-    BoardState.Silent -> "대역을 바꾸면 몇 초 걸립니다. 계속 이러면 보드에 최신 hotspot_alarm 펌웨어를 넣어 주세요"
+    BoardState.Silent -> "계속 이러면 보드에 최신 hotspot_alarm 펌웨어를 넣어 주세요"
     BoardState.Outdated -> "최신 hotspot_alarm 펌웨어를 넣어야 주변 기기를 모두 들을 수 있습니다"
     is BoardState.Failed -> "$reason. 다시 연결하는 중입니다"
     is BoardState.Searching -> "들리지 않아도 기기가 없다는 뜻은 아닙니다"

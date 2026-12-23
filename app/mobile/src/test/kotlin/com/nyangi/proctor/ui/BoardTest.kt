@@ -137,10 +137,27 @@ class BoardTest {
     }
 
     @Test fun tellsWhatKeepsTheBoardFromMeasuring() {
-        assertNull(near.copy(band = BoardBand.BLE).problem())
-        assertEquals(MeterProblem.OUTDATED, BoardState.Outdated.problem())
-        assertEquals(MeterProblem.NOTHING_HEARD, BoardState.Searching().problem())
-        assertEquals(MeterProblem.FOCUS_LOST, BoardState.Searching().problem(following = true))
+        val hotspots = BoardTarget(-35)
+        val ble = BoardTarget(-45, BoardBand.BLE)
+        assertNull(near.copy(band = BoardBand.BLE).problem(ble))
+        assertEquals(MeterProblem.OUTDATED, BoardState.Outdated.problem(hotspots))
+        assertEquals(MeterProblem.NOTHING_HEARD, BoardState.Searching().problem(hotspots))
+        assertEquals(MeterProblem.FOCUS_LOST, BoardState.Searching().problem(hotspots.copy(focus = ID)))
+        // 대역을 바꾸면 보드가 다시 켜지느라 잠깐 빠진다. 꽂아 달라고 하지 않고, 옛 대역의 값으로 재지도 않는다.
+        assertEquals(MeterProblem.SWITCHING, near.problem(ble))
+        assertEquals(MeterProblem.SWITCHING, BoardState.Searching().problem(ble))
+        assertEquals(MeterProblem.SWITCHING, BoardState.Unplugged.problem(ble, switching = true))
+        assertEquals(MeterProblem.SWITCHING, BoardState.Silent.problem(ble, switching = true))
+        assertEquals(MeterProblem.PERMISSION, BoardState.NeedsPermission.problem(ble, switching = true))
+        assertEquals(MeterProblem.UNPLUGGED, BoardState.Unplugged.problem(ble))
+    }
+
+    @Test fun saysItIsSwitchingInsteadOfUnplugged() {
+        val panel = object : BoardPanel by Fake(BoardState.Unplugged, BoardBand.BLE) { override val switching = true }
+        compose.setContent { NyangiTheme { Surface { BoardScreen(panel, {}) } } }
+        compose.onRoot().captureRoboImage("build/screens/board-switching.png")
+        compose.onNodeWithText("대역을 바꾸는 중").assertExists()
+        compose.onNodeWithText("보드를 꽂아 주세요").assertDoesNotExist()
     }
 
     /** 감독 화면을 보는 동안에도 알리고, 누르면 감시 화면이 열린다. 보드가 없으면 감독 화면은 그대로다. */

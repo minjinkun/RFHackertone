@@ -20,6 +20,7 @@ import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SavedRoom
+import com.nyangi.proctor.core.Search
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.SurveyState
@@ -38,6 +39,7 @@ import com.nyangi.proctor.data.ModelStatus
 import com.nyangi.proctor.data.MonitorSource
 import com.nyangi.proctor.data.Problem
 import com.nyangi.proctor.data.ReviewAction
+import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.RoomShare
 import com.nyangi.proctor.data.SCHEMA_VERSION
@@ -57,6 +59,7 @@ import com.nyangi.proctor.data.locate
 import com.nyangi.proctor.data.toJson
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
+import com.nyangi.proctor.place.searchBand
 import com.nyangi.proctor.place.withPins
 import com.nyangi.proctor.route.Step
 import com.nyangi.proctor.route.WalkPath
@@ -315,11 +318,13 @@ class AppViewModel(
     private var measuring: Job? = null
     private var walkPath: WalkPath? = null
 
-    override fun startSurvey(stops: List<GridPoint>) {
+    override fun startSurvey(stops: List<GridPoint>) = startSurvey(stops, search = null)
+
+    private fun startSurvey(stops: List<GridPoint>, search: Search?) {
         endSurvey()
         val layout = _setup.value.layout ?: return
         if (meter == null || stops.size < SurveyState.MIN_STOPS) return
-        _survey.value = SurveyState(stops)
+        _survey.value = SurveyState(stops, listening = meter.listening.value, search = search)
         scanning = viewModelScope.launch {
             launch { meter.problem.collect { p -> _survey.update { it?.copy(problem = p) } } }
             meter.listening.collect { now -> _survey.update { it?.copy(listening = now) } }
@@ -359,13 +364,24 @@ class AppViewModel(
         }
     }
 
+    override fun searchFor(event: RfEvent) {
+        val meter = meter ?: return
+        val now = _survey.value
+        if (!event.searchBand.canHear || now?.busy == true) return
+        val stops = _setup.value.layout?.walkStops() ?: return
+        // 누를 때 한 번만 맞춘다. 그 뒤에 감독관이 손으로 바꾼 대역은 다시 건드리지 않는다.
+        event.searchBand.board?.let(meter::listenTo)
+        startSurvey(stops, Search(event.eventId, event.searchBand))
+        prepareWalk(now?.walk?.backOpen ?: true)
+    }
+
     override fun prepareWalk(backOpen: Boolean) {
         val layout = _setup.value.layout ?: return
         val stops = layout.walkStops(backOpen) ?: return
         if (stepping?.available != true) return _survey.update { it?.copy(error = "이 휴대폰에는 걸음을 셀 센서가 없습니다. 번호마다 멈춰서 재 주세요.") }
         val path = WalkPath(layout, stops)
         if (path.points.size < 2) return _survey.update { it?.copy(error = "이 구조도에서는 걸을 길을 만들 수 없습니다. 통로를 확인해 주세요.") }
-        startSurvey(stops)
+        startSurvey(stops, _survey.value?.search)
         walkPath = path
         _survey.update { it?.copy(walk = WalkState(path.points, path.meters, backOpen)) }
     }
