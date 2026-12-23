@@ -15,6 +15,7 @@ import com.nyangi.proctor.capture.CaptureSession
 import com.nyangi.proctor.data.PhoneSignalMeter
 import com.nyangi.proctor.data.knownRooms
 import com.nyangi.proctor.detect.PhotoDeskRecognizer
+import com.nyangi.proctor.live.LiveScanner
 import com.nyangi.proctor.ui.NyangiApp
 
 class MainActivity : ComponentActivity() {
@@ -45,7 +46,9 @@ class MainActivity : ComponentActivity() {
                 // 시험 내내 켜 두는 화면이라 감독 중에는 저절로 꺼지지 않게 한다.
                 if (watching) window.addFlags(KEEP_ON) else window.clearFlags(KEEP_ON)
             }
-            NyangiApp(setup, monitor, model, survey) { modifier -> model.camera.Preview(modifier) }
+            NyangiApp(setup, monitor, model, survey, newScan = { LiveScanner(this) }) { modifier ->
+                model.camera.Preview(modifier)
+            }
         }
     }
 

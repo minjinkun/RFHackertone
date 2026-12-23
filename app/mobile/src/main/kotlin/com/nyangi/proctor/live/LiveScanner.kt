@@ -11,7 +11,11 @@ import android.util.Log
 import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -106,6 +110,18 @@ class LiveScanner(context: Context) : DeskScan {
     @Composable
     override fun View(modifier: Modifier) = WithCamera(modifier) {
         val activity = LocalActivity.current ?: return@WithCamera
+        var available by remember(activity) { mutableStateOf(false) }
+        LaunchedEffect(activity) {
+            ArCoreApk.getInstance().checkAvailabilityAsync(app) { status ->
+                if (status.isSupported) {
+                    available = true
+                } else {
+                    val reason = if (status.isUnknown) ScanBlock.NEEDS_INSTALL else ScanBlock.UNSUPPORTED
+                    _state.update { it.copy(blocked = reason) }
+                }
+            }
+        }
+        if (!available) return@WithCamera
         val owner = LocalLifecycleOwner.current
         val scene = remember(activity) { Scene(activity) }
         DisposableEffect(owner, scene) {
@@ -132,7 +148,9 @@ class LiveScanner(context: Context) : DeskScan {
 
         @Volatile
         private var session: Session? = null
+        @Volatile
         private var running = false
+        private var rotation = -1
         private var asked = false
 
         /** 모델을 돌리고 책상을 모으는 스레드. */
@@ -149,22 +167,26 @@ class LiveScanner(context: Context) : DeskScan {
 
         init {
             worker.execute {
-                detector = DeskDetector(app)
-                _state.update { it.copy(ready = true) }
+                try {
+                    detector = DeskDetector(app)
+                    _state.update { it.copy(ready = true) }
+                } catch (e: Exception) {
+                    Log.e(TAG, "책상 인식 모델을 열지 못했다", e)
+                    _state.update { it.copy(ready = false, blocked = ScanBlock.MODEL_UNAVAILABLE) }
+                }
             }
         }
 
         fun resume() {
-            if (running) return
+            if (running || _state.value.blocked == ScanBlock.MODEL_UNAVAILABLE) return
             try {
                 val session = session ?: open() ?: return
                 session.resume()
+                _state.update { if (it.blocked == ScanBlock.MODEL_UNAVAILABLE) it else it.copy(blocked = null) }
                 running = true
                 view.onResume()
             } catch (e: CameraNotAvailableException) {
                 Log.e(TAG, "카메라를 열지 못했다", e)
-                session?.close()
-                session = null
                 _state.update { it.copy(blocked = ScanBlock.CAMERA_BUSY) }
             }
         }
@@ -174,6 +196,7 @@ class LiveScanner(context: Context) : DeskScan {
             running = false
             view.onPause()
             session?.pause()
+            _state.update { it.copy(lost = ScanLost.STARTING) }
         }
 
         fun close() {
@@ -198,7 +221,6 @@ class LiveScanner(context: Context) : DeskScan {
                     tape?.let { file -> it.startRecording(RecordingConfig(it).setMp4DatasetUri(Uri.fromFile(file)).setAutoStopOnPause(true)) }
                     session = it
                     fresh = true
-                    _state.update { s -> s.copy(blocked = null) }
                 }
             } catch (e: UnavailableException) {
                 Log.e(TAG, "ARCore를 쓸 수 없다", e)
@@ -268,17 +290,21 @@ class LiveScanner(context: Context) : DeskScan {
         override fun onDrawFrame(gl: GL10?) {
             glClearColor(0f, 0f, 0f, 1f)
             glClear(GL_COLOR_BUFFER_BIT)
+            if (!running || _state.value.blocked != null) return
             val session = session ?: return
-            if (fresh) {
+            @Suppress("DEPRECATION")
+            val displayRotation = activity.windowManager.defaultDisplay.rotation
+            if (fresh || rotation != displayRotation) {
                 fresh = false
                 session.setCameraTextureName(picture.texture)
-                @Suppress("DEPRECATION")
-                session.setDisplayGeometry(activity.windowManager.defaultDisplay.rotation, width, height)
+                rotation = displayRotation
+                session.setDisplayGeometry(rotation, width, height)
             }
             val frame = try {
                 session.update()
             } catch (e: CameraNotAvailableException) {
                 Log.w(TAG, "카메라 장면을 받지 못했다", e)
+                _state.update { it.copy(blocked = ScanBlock.CAMERA_BUSY, lost = ScanLost.STARTING) }
                 return
             }
             // 켜자마자는 아직 장면이 없다.
