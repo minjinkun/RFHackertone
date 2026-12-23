@@ -20,14 +20,35 @@ data class MappedDesk(
     val sure: Boolean,
     /** 자리의 오차(m). */
     val su: Double, val sv: Double,
+    /** 얼마나 자주 제자리에 보였는지. 0~1. */
+    val trust: Double = 1.0,
+    /** 모델이 가장 자신 있게 책상이라고 한 점수. 0~1. */
+    val score: Double = 1.0,
+    /** 방금 본 상자에 맞춰 화면에 그릴 자리가 u, v에서 벗어난 만큼(m). */
+    val nudgeU: Double = 0.0, val nudgeV: Double = 0.0,
 )
 
 /** 책상 상판이 놓인 바닥. 방 좌표를 휴대폰이 재는 좌표로 되돌릴 때 쓴다. */
 data class RoomFrame(val turn: Double, val height: Double, val depth: Double)
 
+/**
+ * 휴대폰이 재는 자리가 걸어 다니는 동안 조금씩 밀린 만큼. 책상을 적어 둔 좌표는 그대로 두고, 휴대폰의 좌표만 여기에 맞춘다.
+ */
+class Drift(val turn: Double = 0.0, val a: Double = 0.0, val b: Double = 0.0, val h: Double = 0.0) {
+    /** 휴대폰이 잰 카메라를 책상 좌표로 옮긴다. */
+    fun fix(look: Look): Look = look.turned(turn).run { Look(this.a + this@Drift.a, this.b + this@Drift.b, this.h + this@Drift.h, yaw, pitch, tanX, tanY) }
+
+    /** 책상 좌표의 바닥 위 자리를 휴대폰이 재는 좌표로 되돌린다. */
+    fun undo(pa: Double, pb: Double): DoubleArray {
+        val x = pa - a
+        val y = pb - b
+        return doubleArrayOf(x * cos(turn) + y * sin(turn), -x * sin(turn) + y * cos(turn))
+    }
+}
+
 /** 카메라를 처음 든 높이에서 책상 상판까지. 가슴 높이로 든 값이고, 여러 각도에서 본 뒤에는 스스로 고친다. */
 private const val START_HEIGHT = -0.75
-private const val START_DEPTH = 0.40
+private const val START_DEPTH = 0.45
 
 /** 이보다 좁거나 넓으면 책상으로 보지 않는다(m). */
 private const val NARROWEST = 0.4
@@ -52,6 +73,27 @@ private const val TOGETHER = 3
 private const val SURE = 2.5
 private const val MOST = 12.0
 private const val MISS = 0.4
+
+/** 상판 높이를 이만큼(m) 정확히 알기 전에는 밀림을 재지 않는다. 높이가 틀려서 어긋난 것을 밀린 것으로 잘못 안다. */
+private const val HEIGHT_KNOWN = 0.012
+
+/** 보여야 할 책상이 [MANY]개가 넘는데 이 비율도 못 찾으면 휴대폰의 자리가 튄 것이다. 이만큼 이어지면 자리를 다시 찾는다. */
+private const val MANY = 6
+private const val LOST_SHARE = 0.25
+private const val PATIENCE = 5
+
+/** 장면 사이는 0.2초쯤이다. 그사이에 이만큼(m) 걸을 수는 없다. */
+private const val JUMP = 1.5
+
+/** 그릴 자리가 한 장면 사이에 움직일 수 있는 정도(m²)와, 상자를 믿는 정도. 작을수록 상자를 그대로 따라간다. */
+private const val FOLLOW_STEP = 0.0004
+private const val FOLLOW_NOISE = 0.3
+
+/** 이만큼(m) 옮겨 다니며 봐야 책상까지의 거리를 상자만으로 알 수 있다. */
+private const val FAR_ENOUGH = 1.5
+
+/** 밀림은 믿을 수 있는 책상이 이만큼은 함께 보일 때만 잰다. */
+private const val ENOUGH_DESKS = 5
 
 private const val GLOBALS = 3
 private const val EPS = 1e-4
@@ -82,6 +124,20 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
         var chosen = false
         var su = 1.0
         var sv = 1.0
+        var score = 0.0
+        val nudge = Nudge()
+    }
+
+    /**
+     * 화면에 그릴 자리가 지도의 자리에서 벗어난 만큼. 지도는 천천히 정확해지고, 이것은 방금 본 상자를 바로 따라간다.
+     * 휴대폰의 자리가 몇 cm 밀려도 칸이 눈앞의 책상에서 떨어지지 않게 한다.
+     */
+    private class Nudge {
+        var u = 0.0
+        var v = 0.0
+        var uu = 0.0
+        var uv = 0.0
+        var vv = 0.0
     }
 
     private val desks = ArrayList<Desk>()
@@ -108,6 +164,12 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
     var misfit = 1.0
         private set
 
+    /** 휴대폰의 자리가 지금까지 밀린 만큼. */
+    var drift = Drift()
+        private set
+    private var before: Look? = null
+    private var heightError = 1.0
+
     /** 마지막 장면의 상자가 어느 책상인지. 상자와 같은 순서이고 새 책상이거나 버린 상자면 null이다. */
     var matched: List<Int?> = emptyList()
         private set
@@ -119,47 +181,265 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
     }
 
     fun mapped(): List<MappedDesk> = desks.filter { it.chosen }.map {
-        MappedDesk(it.id, it.u, it.v, it.width, it.evidence >= SURE && it.seen.size >= 3, it.su, it.sv)
+        MappedDesk(it.id, it.u, it.v, it.width, it.evidence >= SURE && it.seen.size >= 3, it.su, it.sv, it.evidence / MOST, it.score, it.nudge.u, it.nudge.v)
     }
 
-    /** 장면 하나에서 찾은 상자를 더한다. */
-    fun add(world: Look, boxes: List<SeenBox>) {
-        if (startYaw.isNaN()) startYaw = world.yaw
+    /** 장면 하나에서 찾은 상자를 더한다. raw는 휴대폰이 잰 그대로의 카메라다. */
+    fun add(raw: Look, boxes: List<SeenBox>) {
+        if (startYaw.isNaN()) startYaw = raw.yaw
         val angle = axis.angle ?: return
         turnTo(quarterNear(angle, startYaw) + if (across) PI / 2 else 0.0)
-        val look = world.turned(frame.turn)
         count++
 
-        val shown = desks.map { look.show(it.u, it.v, it.width, frame.depth, frame.height) }
-        val pairs = desks.indices.flatMap { d ->
-            val at = shown[d] ?: return@flatMap emptyList()
-            boxes.indices.mapNotNull { b -> unlike(look, desks[d], at, boxes[b])?.let { Triple(it, d, b) } }
-        }.sortedBy { it.first }
-        val boxOf = arrayOfNulls<Int>(desks.size)
-        val deskOf = arrayOfNulls<Int>(boxes.size)
-        for ((_, d, b) in pairs) if (boxOf[d] == null && deskOf[b] == null) {
-            boxOf[d] = b
-            deskOf[b] = d
+        var world = drift.fix(raw)
+        var match = Match(world, boxes)
+        val jumped = before?.let { hypot(raw.a - it.a, raw.b - it.b) > JUMP } == true
+        if (jumped || match.isLost()) {
+            // 추적을 놓쳤다 다시 잡는 순간에는 휴대폰의 자리가 몇 미터씩 튄다. 그 장면을 더하면 없는 책상이 잔뜩 생긴다.
+            strange++
+            if (strange < PATIENCE) return
+            // 튄 자리에서 돌아오지 않으면, 마지막으로 선 자리 둘레에서 찾아 둔 책상과 맞는 자리를 다시 찾는다.
+            val found = relocate(raw, boxes)
+            if (found == null && strange < 4 * PATIENCE) return
+            if (found != null) drift = found
+            world = drift.fix(raw)
+            match = Match(world, boxes)
+            before = null
         }
-        matched = deskOf.map { it?.let { d -> desks[d].id } }
-        measureMismatch(shown, boxes, boxOf)
-        measureMisfit(shown, boxes, deskOf)
+        strange = 0
+        match.measure()
+        if (steady(raw, match)) {
+            world = drift.fix(raw)
+            match = Match(world, boxes)
+        }
+        before = raw
+        stood = world
+        fromA = min(fromA, world.a)
+        toA = max(toA, world.a)
+        fromB = min(fromB, world.b)
+        toB = max(toB, world.b)
+        val look = match.look
+        matched = match.deskOf.map { it?.let { d -> desks[d].id } }
 
+        val joined = match.joined()
         for (d in desks.indices) {
             val desk = desks[d]
-            val b = boxOf[d]
-            if (b != null) {
+            val b = match.boxOf[d]
+            val part = joined[d]
+            if (part != null) {
+                desk.remember(Seen(world, part).also { it.turn(frame.turn) })
+                desk.shownIn.set(count)
+                desk.evidence = min(MOST, desk.evidence + part.score)
+            } else if (b != null) {
                 desk.remember(Seen(world, boxes[b]).also { it.turn(frame.turn) })
                 desk.shownIn.set(count)
+                desk.score = max(desk.score, boxes[b].score)
                 desk.evidence = min(MOST, desk.evidence + min(1.0, 2 * boxes[b].score))
-            } else if (shown[d]?.let { look.shouldSee(it) } == true) {
+            } else if (match.shown[d]?.let { look.shouldSee(it) } == true) {
                 desk.evidence -= MISS
             }
         }
-        for (b in boxes.indices) if (deskOf[b] == null) startDesk(world, look, boxes[b])
+        for (b in boxes.indices) if (match.deskOf[b] == null && b !in match.shared) startDesk(world, look, boxes[b])
 
-        repeat(3) { improve() }
+        if (count < 24 || count % 4 == 0) {
+            improve()
+            improve()
+        } else {
+            for (d in match.of.indices) if (match.boxOf[d] != null || joined[d] != null) match.of[d].fitAlone()
+        }
+        splitJoined()
+        for ((d, desk) in match.of.withIndex()) follow(desk, look, match.boxOf[d]?.let(boxes::get))
         settleRivals()
+    }
+
+    /** 그릴 자리를 방금 본 상자 쪽으로 옮긴다. 안 보이면 지도의 자리로 천천히 돌아간다. */
+    private fun follow(desk: Desk, look: Look, box: SeenBox?) {
+        val n = desk.nudge
+        n.uu += FOLLOW_STEP
+        n.vv += FOLLOW_STEP
+        if (box == null) {
+            n.u *= 0.97
+            n.v *= 0.97
+            return
+        }
+        val (_, height, depth) = frame
+        val u = desk.u + n.u
+        val v = desk.v + n.v
+        if (!off(look, box, u, v, desk.width, height, depth, now)) return
+        val base = now.copyOf()
+        val slopeU = DoubleArray(3)
+        val slopeV = DoubleArray(3)
+        if (!off(look, box, u + EPS, v, desk.width, height, depth, next)) return
+        for (r in 0..2) slopeU[r] = (next[r] - base[r]) / EPS
+        if (!off(look, box, u, v + EPS, desk.width, height, depth, next)) return
+        for (r in 0..2) slopeV[r] = (next[r] - base[r]) / EPS
+        // 왼쪽, 오른쪽, 위쪽 변을 하나씩 반영한다. 한 변만 크게 어긋나면 가려진 것이라 덜 믿는다.
+        for (r in 0..2) {
+            val a = slopeU[r]
+            val b = slopeV[r]
+            val rest = base[r] + a * (n.u - (u - desk.u)) + b * (n.v - (v - desk.v))
+            val pu = n.uu * a + n.uv * b
+            val pv = n.uv * a + n.vv * b
+            val spread = a * pu + b * pv + FOLLOW_NOISE * (1 + sq(base[r] / 2.5))
+            val ku = pu / spread
+            val kv = pv / spread
+            n.u -= ku * rest
+            n.v -= kv * rest
+            n.uu -= ku * pu
+            n.uv -= ku * pv
+            n.vv -= kv * pv
+        }
+        n.u = n.u.coerceIn(-0.4, 0.4)
+        n.v = n.v.coerceIn(-0.4, 0.4)
+    }
+
+    /** 장면 하나의 상자를 지금까지 찾은 책상과 하나씩 짝지은 것. */
+    private inner class Match(val world: Look, val boxes: List<SeenBox>) {
+        val look = world.turned(frame.turn)
+
+        /** 짝지을 때의 책상들. 그 뒤에 늘거나 줄어도 순서가 바뀌지 않는다. */
+        val of = desks.toList()
+        val shown = desks.map { look.show(it.u, it.v, it.width, frame.depth, frame.height) }
+        val boxOf = arrayOfNulls<Int>(desks.size)
+        val deskOf = arrayOfNulls<Int>(boxes.size)
+
+        init {
+            val pairs = desks.indices.flatMap { d ->
+                val at = shown[d] ?: return@flatMap emptyList()
+                boxes.indices.mapNotNull { b -> unlike(look, desks[d], at, boxes[b])?.let { Triple(it, d, b) } }
+            }.sortedBy { it.first }
+            for ((_, d, b) in pairs) if (boxOf[d] == null && deskOf[b] == null) {
+                boxOf[d] = b
+                deskOf[b] = d
+            }
+        }
+
+        /** 여러 책상에 나눠 쓴 상자. */
+        val shared = HashSet<Int>()
+
+        /**
+         * 멀리서는 나란히 붙은 책상이 상자 하나로 잡힌다. 이미 아는 이웃 책상들과 꼭 맞는 상자면 왼쪽 책상에는 왼쪽 변만,
+         * 오른쪽 책상에는 오른쪽 변만 쓴다. 돌려주는 것은 책상 번호마다의 상자다.
+         */
+        fun joined(): Map<Int, SeenBox> {
+            val parts = HashMap<Int, SeenBox>()
+            for (b in boxes.indices) {
+                if (deskOf[b] != null) continue
+                val box = boxes[b]
+                val inside = desks.indices.filter { d ->
+                    val at = shown[d] ?: return@filter false
+                    if (!desks[d].chosen || desks[d].evidence < SURE || desks[d].width > 0.72 * (box.right - box.left) * at.nearest) return@filter false
+                    val wide = at.right - at.left
+                    min(at.right, box.right) - max(at.left, box.left) > 0.7 * wide && abs(at.top - box.top) < 3 * topError(wide)
+                }.sortedBy { desks[it].u }
+                if (inside.size !in 2..4 || inside.zipWithNext().any { (p, q) -> abs(desks[p].v - desks[q].v) > SAME_ROW }) continue
+                val first = checkNotNull(shown[inside.first()])
+                val last = checkNotNull(shown[inside.last()])
+                val left = min(first.left, last.left)
+                val right = max(first.right, last.right)
+                val slack = 0.3 * (right - left) / inside.size + 0.004
+                if (!box.cutLeft && abs(left - box.left) > slack || !box.cutRight && abs(right - box.right) > slack) continue
+                shared += b
+                // 방을 뒤에서 보면 u가 작은 책상이 화면 오른쪽에 있다.
+                val flipped = first.left + first.right > last.left + last.right
+                for ((k, d) in inside.withIndex()) {
+                    // 이미 제 상자를 찾은 책상에는 더 쓰지 않는다.
+                    if (boxOf[d] != null || d in parts) continue
+                    val onLeft = if (flipped) k == inside.lastIndex else k == 0
+                    val onRight = if (flipped) k == 0 else k == inside.lastIndex
+                    val at = checkNotNull(shown[d])
+                    parts[d] = SeenBox(if (onLeft) box.left else at.left, if (onRight) box.right else at.right, box.top, !onLeft || box.cutLeft, !onRight || box.cutRight, 0.5 * box.score)
+                }
+            }
+            return parts
+        }
+
+        /** 지금 보여야 할 믿을 만한 책상 가운데 짝을 찾은 비율이 아주 낮은지. */
+        fun isLost(): Boolean {
+            val expected = desks.indices.filter { d -> desks[d].isFirm && shown[d]?.let { look.shouldSee(it) } == true }
+            return expected.size >= MANY && expected.count { boxOf[it] != null } < LOST_SHARE * expected.size
+        }
+
+        /** 짝을 찾은 믿을 만한 책상 수. */
+        fun score() = desks.indices.count { desks[it].isFirm && boxOf[it] != null }
+
+        fun measure() {
+            measureMismatch(look, boxes, boxOf)
+            measureMisfit(shown, boxes, deskOf)
+        }
+    }
+
+    private var strange = 0
+    private var stood: Look? = null
+
+    /** 자리를 다시 맞출 때 기준으로 삼아도 될 만큼 여러 번 본 책상. */
+    private val Desk.isFirm get() = chosen && evidence >= 2 * SURE && seen.size >= 5
+
+    /** 마지막으로 선 자리의 둘레 1.5m와 좌우 8도 안에서 찾아 둔 책상과 가장 잘 맞는 자리. 웬만큼 맞는 곳이 없으면 null이다. */
+    private fun relocate(raw: Look, boxes: List<SeenBox>): Drift? {
+        val from = stood ?: return null
+        var best: Drift? = null
+        var most = max(MANY - 1, boxes.count { !it.cutLeft && !it.cutRight } / 3)
+        for (t in -4..4) for (i in -6..6) for (j in -6..6) {
+            val turn = drift.turn + t * PI / 90
+            val here = raw.turned(turn)
+            val tried = Drift(turn, from.a + i * 0.25 - here.a, from.b + j * 0.25 - here.b, from.h - here.h)
+            val score = Match(tried.fix(raw), boxes).score()
+            if (score > most) {
+                most = score
+                best = tried
+            }
+        }
+        return best
+    }
+
+    /**
+     * 믿을 수 있는 책상들과 상자가 한쪽으로 고르게 어긋났으면 휴대폰의 자리가 밀린 것이다. 밀림을 고쳤으면 true를 돌려준다.
+     *
+     * 휴대폰이 짧은 사이에 움직인 거리는 정확하므로, 앞 장면에서 움직인 만큼에 비례해 조금씩만 고친다.
+     */
+    private fun steady(raw: Look, match: Match): Boolean {
+        val last = before ?: return false
+        val pairs = desks.indices.mapNotNull { d ->
+            val b = match.boxOf[d] ?: return@mapNotNull null
+            desks[d].takeIf { it.isFirm }?.let { it to match.boxes[b] }
+        }
+        if (heightError > HEIGHT_KNOWN || pairs.size < ENOUGH_DESKS) return false
+        val moved = hypot(raw.a - last.a, raw.b - last.b)
+        val turned = abs(Math.IEEEremainder(raw.yaw - last.yaw, 2 * PI))
+        val spread = doubleArrayOf(DRIFT_STEP + DRIFT_SHARE * moved, DRIFT_STEP + DRIFT_SHARE * moved, 0.5 * (DRIFT_STEP + DRIFT_SHARE * moved), 0.0004 + 0.01 * turned)
+        val by = DoubleArray(4)
+        fun shifted(k: Int, more: Double): Look {
+            fun at(i: Int) = by[i] + if (i == k) more else 0.0
+            return match.world.run { Look(a + at(0), b + at(1), h + at(2), yaw + at(3), pitch, tanX, tanY) }.turned(frame.turn)
+        }
+        repeat(4) {
+            val m = Array(4) { i -> DoubleArray(4) { j -> if (i == j) 1 / sq(spread[i]) else 0.0 } }
+            val pull = DoubleArray(4) { by[it] / sq(spread[it]) }
+            val here = shifted(-1, 0.0)
+            val tilted = List(4) { shifted(it, EPS) }
+            val slope = Array(3) { DoubleArray(4) }
+            for ((desk, box) in pairs) {
+                if (!off(here, box, desk.u, desk.v, desk.width, frame.height, frame.depth, now)) continue
+                for (k in 0..3) {
+                    val ok = off(tilted[k], box, desk.u, desk.v, desk.width, frame.height, frame.depth, next)
+                    for (r in 0..2) slope[r][k] = if (ok) (next[r] - now[r]) / EPS else 0.0
+                }
+                for (r in 0..2) {
+                    val trust = 1 / (1 + sq(now[r] / 2.5))
+                    for (i in 0..3) {
+                        pull[i] += trust * slope[r][i] * now[r]
+                        for (j in 0..3) m[i][j] += trust * slope[r][i] * slope[r][j]
+                    }
+                }
+            }
+            val step = solve(m, pull) ?: return false
+            for (i in 0..3) by[i] -= step[i]
+        }
+        val turn = drift.turn - by[3]
+        val here = raw.turned(turn)
+        drift = Drift(turn, match.world.a + by[0] - here.a, match.world.b + by[1] - here.b, match.world.h + by[2] - here.h)
+        return true
     }
 
     private fun turnTo(turn: Double) {
@@ -202,11 +482,12 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
     private fun Look.shouldSee(at: ShownBox) =
         at.left > -0.93 * tanX && at.right < 0.93 * tanX && at.top < 0.93 * tanY && at.top > -0.8 * tanY && at.right - at.left > 0.07 * tanX
 
-    private fun measureMismatch(shown: List<ShownBox?>, boxes: List<SeenBox>, boxOf: Array<Int?>) {
+    private fun measureMismatch(look: Look, boxes: List<SeenBox>, boxOf: Array<Int?>) {
         val off = desks.indices.mapNotNull { d ->
-            val at = shown[d] ?: return@mapNotNull null
+            val desk = desks[d]
             val box = boxes[boxOf[d] ?: return@mapNotNull null]
-            if (box.cutLeft || box.cutRight || !desks[d].chosen || desks[d].evidence < SURE) return@mapNotNull null
+            if (box.cutLeft || box.cutRight || !desk.chosen || desk.evidence < SURE) return@mapNotNull null
+            val at = look.show(desk.u + desk.nudge.u, desk.v + desk.nudge.v, desk.width, frame.depth, frame.height) ?: return@mapNotNull null
             hypot((box.left + box.right - at.left - at.right) / 2, box.top - at.top)
         }.sorted()
         if (off.isNotEmpty()) mismatch = off[off.size / 2]
@@ -268,6 +549,32 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
             }
         }
         seen.removeAt(worst)
+    }
+
+    /** 붙은 책상 여럿을 하나로 알고 있었으면 나눈다. 보았던 상자는 양 끝 변만 남겨 물려준다. */
+    private fun splitJoined() {
+        val known = desks.filter { it.chosen && it.evidence >= SURE }
+        val spots = known.map { it.u to it.width }
+        for (desk in known) {
+            val parts = partsOf(desk.u, desk.width, spots) ?: continue
+            desks -= desk
+            for ((k, part) in parts.withIndex()) desks += Desk(nextId++, part.first, desk.v, part.second).also { new ->
+                new.evidence = desk.evidence
+                new.score = desk.score
+                new.chosen = true
+                new.shownIn.or(desk.shownIn)
+                for (s in desk.seen) {
+                    // 책상의 왼쪽이 화면의 왼쪽인지는 어디서 봤는지에 달렸다.
+                    val fromFront = cos(s.look.yaw) > 0
+                    val onLeft = if (fromFront) k == 0 else k == parts.lastIndex
+                    val onRight = if (fromFront) k == parts.lastIndex else k == 0
+                    val each = (s.box.right - s.box.left) / parts.size
+                    val at = if (fromFront) k else parts.lastIndex - k
+                    val left = s.box.left + at * each
+                    new.seen += Seen(s.world, SeenBox(left, left + each, s.box.top, !onLeft || s.box.cutLeft, !onRight || s.box.cutRight, s.box.score)).also { it.turn(frame.turn) }
+                }
+            }
+        }
     }
 
     /** 겹치는 책상 가운데 가장 믿을 만한 것만 고르고, 믿을 수 없게 된 것은 지운다. */
@@ -359,19 +666,19 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
         move(DoubleArray(3) { i -> -(0..2).sumOf { inverse[i][it] * block.pull[it] } })
     }
 
+    private var fromA = Double.MAX_VALUE
+    private var toA = -Double.MAX_VALUE
+    private var fromB = Double.MAX_VALUE
+    private var toB = -Double.MAX_VALUE
+
+    /** 지금까지 옮겨 다닌 폭(m). */
+    private fun reach() = if (fromA > toA) 0.0 else hypot(toA - fromA, toB - fromB)
+
     /** 모든 책상과 높이, 앞뒤 길이, 방향을 한 번 함께 고친다. */
     private fun improve() {
         if (desks.isEmpty()) return
         val shared = Array(GLOBALS) { DoubleArray(GLOBALS) }
         val sharedPull = DoubleArray(GLOBALS)
-        fun expect(i: Int, value: Double, wanted: Double, spread: Double) {
-            shared[i][i] += 1 / sq(spread)
-            sharedPull[i] += (value - wanted) / sq(spread)
-        }
-        expect(0, frame.height, expectedHeight, heightSpread)
-        expect(1, frame.depth, START_DEPTH, 0.08)
-        expect(2, frame.turn, expectedTurn, 0.006)
-
         val blocks = desks.map { d ->
             // 아직 믿지 않는 책상은 모두의 값을 바꾸지 못한다.
             if (d.chosen && d.evidence >= SURE) d.block(shared, sharedPull) else d.block(null, null)
@@ -385,7 +692,23 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
                 for (j in 0 until GLOBALS) shared[i][j] -= (0..2).sumOf { through[it] * block.cross[it][j] }
             }
         }
-        val global = inverse3(shared)?.let { inverse -> DoubleArray(3) { i -> -(0..2).sumOf { inverse[i][it] * sharedPull[it] } } } ?: DoubleArray(3)
+        // 한자리에서 본 장면은 아무리 많아도 거리의 크기를 알려 주지 않는다. 상자의 버릇만 쌓여 엉뚱한 높이를 확신하게 된다.
+        val moved = min(1.0, sq(reach() / FAR_ENOUGH))
+        for (i in 0 until GLOBALS) {
+            sharedPull[i] *= moved
+            for (j in 0 until GLOBALS) shared[i][j] *= moved
+        }
+        fun expect(i: Int, value: Double, wanted: Double, spread: Double) {
+            shared[i][i] += 1 / sq(spread)
+            sharedPull[i] += (value - wanted) / sq(spread)
+        }
+        expect(0, frame.height, expectedHeight, heightSpread)
+        expect(1, frame.depth, START_DEPTH, 0.12)
+        expect(2, frame.turn, expectedTurn, 0.006)
+
+        val free = inverse3(shared)
+        if (free != null) heightError = sqrt(abs(free[0][0]))
+        val global = free?.let { inverse -> DoubleArray(3) { i -> -(0..2).sumOf { inverse[i][it] * sharedPull[it] } } } ?: DoubleArray(3)
         global[0] = global[0].coerceIn(-0.05, 0.05)
         global[1] = global[1].coerceIn(-0.05, 0.05)
         global[2] = global[2].coerceIn(-0.01, 0.01)
@@ -403,6 +726,47 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
 }
 
 private fun sq(x: Double) = x * x
+
+/**
+ * 멀리 있는 줄에서는 나란히 붙은 책상이 하나로 묶여 잡힌다. [known]은 다른 책상들의 (가운데, 폭)이다. 같은 자리의 다른 줄에
+ * 좁은 책상이 나란히 있으면 그 책상들의 (가운데, 폭)을 돌려주고, 원래 넓은 책상이면 null을 돌려준다.
+ */
+internal fun partsOf(u: Double, width: Double, known: List<Pair<Double, Double>>): List<Pair<Double, Double>>? {
+    val left = u - width / 2
+    val right = u + width / 2
+    val narrow = known.filter { (at, wide) -> wide < 0.72 * width && at > left && at < right }.sortedBy { it.first }
+    if (narrow.size < 3) return null
+    val each = narrow.map { it.second }.sorted().let { it[it.size / 2] }
+    // 앞뒤로 늘어선 같은 칸의 책상끼리 모은다.
+    val lines = ArrayList<MutableList<Pair<Double, Double>>>()
+    for (one in narrow) if (lines.isEmpty() || one.first - lines.last().last().first > 0.45 * each) lines += mutableListOf(one) else lines.last() += one
+    val parts = lines.filter { it.size >= 2 }.map { line -> line[line.size / 2].first to line.map { it.second }.sorted()[line.size / 2] }
+    if (parts.size < 2) return null
+    val fits = abs(parts.first().run { first - second / 2 } - left) < 0.4 * each && abs(parts.last().run { first + second / 2 } - right) < 0.4 * each
+    return parts.takeIf { fits }
+}
+
+/** 한 장면 사이에 저절로 밀리는 정도(m)와, 움직인 거리에 비례해 밀리는 비율. */
+private const val DRIFT_STEP = 0.004
+private const val DRIFT_SHARE = 0.05
+
+/** 연립방정식 m x = y를 푼다. 풀 수 없으면 null이다. */
+private fun solve(m: Array<DoubleArray>, y: DoubleArray): DoubleArray? {
+    val n = y.size
+    val a = Array(n) { m[it] + y[it] }
+    for (i in 0 until n) {
+        val best = (i until n).maxBy { abs(a[it][i]) }
+        if (abs(a[best][i]) < 1e-12) return null
+        val row = a[best]
+        a[best] = a[i]
+        a[i] = row
+        for (r in 0 until n) if (r != i) {
+            val f = a[r][i] / a[i][i]
+            for (c in i..n) a[r][c] -= f * a[i][c]
+        }
+    }
+    return DoubleArray(n) { a[it][n] / a[it][it] }
+}
 
 private fun inverse3(m: Array<DoubleArray>): Array<DoubleArray>? {
     fun minor(i: Int, j: Int): Double {

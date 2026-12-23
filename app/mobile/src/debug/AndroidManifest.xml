@@ -1,13 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <application>
+    <application
+        android:label="${appName}"
+        tools:replace="android:label">
         <!-- 책상 인식만 따로 시험하는 화면. 디버그판에만 들어가고 앱 목록에 따로 보인다. -->
         <activity
             android:name=".debug.DeskTrialActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
-            android:label="책상 인식 시험"
+            android:label="${photoName}"
             android:screenOrientation="sensorLandscape"
             android:taskAffinity="com.nyangi.proctor.trial">
             <intent-filter>
@@ -21,7 +24,7 @@
             android:name=".debug.LiveTrialActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
             android:exported="true"
-            android:label="실시간 인식 시험"
+            android:label="${liveName}"
             android:screenOrientation="sensorLandscape"
             android:taskAffinity="com.nyangi.proctor.live">
             <intent-filter>
@@ -29,5 +32,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 번호를 붙인 시험판에서만 켠다. 앱의 실시간 스캔 화면이 본 장면도 앱 폴더에 남긴다. -->
+        <provider
+            android:name=".live.KeepLooks"
+            android:authorities="${applicationId}.looks"
+            android:enabled="${keepLooks}"
+            android:exported="false" />
     </application>
 </manifest>

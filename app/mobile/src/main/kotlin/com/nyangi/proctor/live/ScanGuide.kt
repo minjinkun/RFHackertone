@@ -61,12 +61,14 @@ class ScanGuide {
     private fun placesToCheck(grid: RoomGrid): List<Unseen> {
         val inside = grid.cells.filter { it.desk == null }.map { Unseen(it.u, it.v, it.width, true) }
         // 끝 줄과 끝 칸 바깥에 책상이 더 있는지. 책상을 찾은 줄 옆만 본다.
-        val beside = grid.rows.indices.flatMap { r ->
-            val line = grid.cells.filter { it.row == r && it.desk != null }
-            if (line.isEmpty()) return@flatMap emptyList()
-            listOf(Unseen(grid.cols.first() - grid.colGap, grid.rows[r], grid.widths.first(), false), Unseen(grid.cols.last() + grid.colGap, grid.rows[r], grid.widths.last(), false))
+        val last = grid.cols.lastIndex
+        val beside = (0 until grid.rows).filter { r -> grid.cells.any { it.row == r && it.desk != null } }.flatMap { r ->
+            listOf(
+                Unseen(grid.cols.first() - grid.colGap, grid.rowAt(r, 0), grid.widths.first(), false),
+                Unseen(grid.cols.last() + grid.colGap, grid.rowAt(r, last), grid.widths.last(), false),
+            )
         }
-        val behind = grid.cols.indices.map { c -> Unseen(grid.cols[c], grid.rows.last() + grid.rowGap, grid.widths[c], false) }
+        val behind = grid.cols.indices.map { c -> Unseen(grid.cols[c], grid.rowAt(grid.rows, c), grid.widths[c], false) }
         return inside + beside + behind
     }
 

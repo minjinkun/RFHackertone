@@ -22,8 +22,19 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
-    // 발표용. 디버그판보다 화면이 부드럽다. 스토어에 올리지 않으므로 디버그 키로 서명한다.
-    buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
+    buildTypes {
+        // 발표용. 디버그판보다 화면이 부드럽다. 스토어에 올리지 않으므로 디버그 키로 서명한다.
+        release { signingConfig = signingConfigs.getByName("debug") }
+        // 시험판을 자주 새로 깔 때 어느 것인지 알아보게 번호를 붙인다. -Ptrial=3이면 앱 이름이 앱v3, 실v3(실시간), 사v3(사진)이다.
+        // 번호를 붙인 시험판은 실시간 스캔이 본 장면을 앱 폴더에 남긴다. 얼굴이 나올 수 있으니 시험이 끝나면 지운다.
+        debug {
+            val trial = providers.gradleProperty("trial").orNull
+            manifestPlaceholders["appName"] = trial?.let { "앱v$it" } ?: "@string/app_name"
+            manifestPlaceholders["liveName"] = trial?.let { "실v$it" } ?: "실시간 인식 시험"
+            manifestPlaceholders["photoName"] = trial?.let { "사v$it" } ?: "책상 인식 시험"
+            manifestPlaceholders["keepLooks"] = (trial != null).toString()
+        }
+    }
 
     buildFeatures { compose = true }
     androidResources { noCompress += "onnx" }
