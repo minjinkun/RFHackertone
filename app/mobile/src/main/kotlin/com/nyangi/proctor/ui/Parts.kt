@@ -20,6 +20,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -36,9 +37,13 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.text
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -90,9 +95,14 @@ fun Tag(text: String) = Text(
     maxLines = 1,
 )
 
+/** 두 줄이 넘을 수 있는 글. 읽어 주는 기능에는 원래 글자를 그대로 넘긴다. */
+@Composable
+fun Sentence(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, style: TextStyle = LocalTextStyle.current) =
+    Text(text.wholeWords(), modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }, color = color, style = style)
+
 @Composable
 fun Hint(text: String, modifier: Modifier = Modifier, color: Color = Print) =
-    Text(text, modifier, color = color, style = MaterialTheme.typography.bodyMedium)
+    Sentence(text, modifier, color, MaterialTheme.typography.bodyMedium)
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier) = Text(
@@ -163,8 +173,8 @@ fun Band(title: String, detail: String?, modifier: Modifier = Modifier) {
     ) {
         Icon(Icons.Notice, null, tint = Paper)
         Column {
-            Text(title, color = Paper, style = MaterialTheme.typography.titleMedium)
-            if (detail != null) Text(detail, color = Paper, style = MaterialTheme.typography.bodyMedium)
+            Sentence(title, color = Paper, style = MaterialTheme.typography.titleMedium)
+            if (detail != null) Hint(detail, color = Paper)
         }
     }
 }

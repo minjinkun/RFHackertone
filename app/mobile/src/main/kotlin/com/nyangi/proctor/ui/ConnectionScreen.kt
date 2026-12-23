@@ -70,7 +70,7 @@ private fun Status(monitor: MonitorState) {
     listOf(
         "서버" to monitor.serverWord().first.removePrefix("서버 "),
         "마지막 수신" to (monitor.lastReceivedAt?.let { "${clockTime(it)} (${ago(monitor.now, it)})" } ?: none),
-        "모델" to model.status.word.removePrefix("모델 "),
+        "모델" to if (monitor.lastReceivedAt == null) none else model.status.word.removePrefix("모델 "),
         "모델 버전" to (model.version ?: none),
         "마지막 계산" to (model.lastInferenceAt?.let { clockTime(it) } ?: none),
         "시험 시작" to (monitor.snapshot.session.startedAt?.let { clockTime(it) } ?: none),

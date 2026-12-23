@@ -40,7 +40,10 @@ fun SensorScreen(monitor: MonitorState, modifier: Modifier = Modifier) {
         TopBar("센서") { monitor.sourceTag()?.let { Tag(it) } }
         ConnectionBand(monitor)
         if (sensors.isEmpty()) {
-            Hint("서버에 등록된 센서가 없습니다. 센서를 켜면 여기에 나옵니다.", Modifier.padding(EdgePadding))
+            Hint(
+                if (monitor.lastReceivedAt == null) "서버에서 아직 받은 것이 없습니다." else "서버에 등록된 센서가 없습니다. 센서를 켜면 여기에 나옵니다.",
+                Modifier.padding(EdgePadding),
+            )
         }
         LazyColumn {
             itemsIndexed(sensors, key = { _, s -> s.sensorId }) { i, s -> SensorBlock(i, s, monitor) }
