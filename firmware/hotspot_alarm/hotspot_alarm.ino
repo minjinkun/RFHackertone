@@ -6,7 +6,7 @@
 //   T-35       경보 기준(dBm)
 //   C6         HackRF가 지목한 Wi-Fi 채널(1~13)에 집중한다. "C0"은 1~13 전체 스윕으로 복귀
 //   F3fa2...   이 기기만 듣는다. 핫스팟이면 그 채널에 머물러 훨씬 자주 잰다. "F"만 보내면 모두 듣는다
-//   X, Y       지금 들리는 기기(교내 Wi-Fi 등)를 빼기, 뺀 것 되돌리기
+//   X, Y       10초 안에 들린 기기(교내 Wi-Fi 등)를 등록해 빼기, 등록한 것 모두 지우기. 여러 번 보내면 더해지고, 꺼져도 대역마다 기억한다
 //   Sms1234    특정 핫스팟 이름 필터. "S"만 보내면 이름 없이 모든 미등록 2.4GHz 신호를 듣는다
 //   P50        기기 하나만 들을 때 묻는 간격(ms). 0이면 묻지 않고 듣기만 한다
 //
@@ -60,7 +60,8 @@ struct Near {
   char name[33], id[13];
 };
 Near nearby[NEAR], view[NEAR];
-uint8_t skipped[NEAR][6];
+const int SKIPS = 512;
+uint8_t skipped[SKIPS][6];
 int skips = 0;
 
 uint32_t lastAt(const Near &d) { return d.n ? d.at[(d.n - 1) % SAMPLES] : 0; }
@@ -168,8 +169,8 @@ String quoted(const char *s) {
 
 // 받는 쪽이 설정이 맞는지 확인하도록 항상 함께 보낸다.
 String settings() {
-  return "\"fw\":4,\"band\":\"" + String(ble ? "ble" : "wifi") + "\",\"ssid\":" + quoted(target.c_str()) + ",\"focus\":\"" + focus +
-         "\",\"cue\":" + String(cueChannel) + ",\"limit\":" + String((int)lroundf(alarmDbm));
+  return "\"fw\":5,\"band\":\"" + String(ble ? "ble" : "wifi") + "\",\"ssid\":" + quoted(target.c_str()) + ",\"focus\":\"" + focus +
+         "\",\"skipped\":" + String(skips) + ",\"cue\":" + String(cueChannel) + ",\"limit\":" + String((int)lroundf(alarmDbm));
 }
 
 void setAlarm(bool on) {
@@ -342,18 +343,29 @@ void report() {
   statusAt = now;
   if (best < 0) return say("{\"state\":\"searching\"," + settings() + "}");
   say("{\"state\":\"ok\",\"rssi\":" + String(bestRssi) + ",\"ago\":" + (now - lastAt(view[best])) + ",\"t\":" + now + ",\"ch\":" + view[best].ch +
-      ",\"alarm\":" + (alarming ? "true" : "false") + ",\"devices\":" + devices + ",\"skipped\":" + skips + ",\"id\":\"" + view[best].id + "\",\"name\":" +
+      ",\"alarm\":" + (alarming ? "true" : "false") + ",\"devices\":" + devices + ",\"id\":\"" + view[best].id + "\",\"name\":" +
       quoted(view[best].name) + "," + settings() + "}");
+}
+
+// HackRF의 제안으로 대역을 바꾸면 보드가 다시 켜진다. 그때마다 등록한 것이 사라지지 않게 남긴다.
+void saveSkips() {
+  Preferences saved;
+  saved.begin("alarm");
+  const char *key = ble ? "skipBle" : "skipWifi";
+  if (skips) saved.putBytes(key, skipped, skips * 6);
+  else saved.remove(key);
+  saved.end();
 }
 
 // 감독관 휴대폰이나 학교 공유기처럼 원래 있던 기기를 뺀다. 주소를 바꾸는 기기는 얼마 뒤 다시 들린다.
 void skipNearby() {
   portENTER_CRITICAL(&lock_);
   for (Near &d : nearby) {
-    if (d.n && millis() - lastAt(d) < 10000 && skips < NEAR) memcpy(skipped[skips++], d.mac, 6);
+    if (d.n && millis() - lastAt(d) < 10000 && skips < SKIPS) memcpy(skipped[skips++], d.mac, 6);
     memset(&d, 0, sizeof d);
   }
   portEXIT_CRITICAL(&lock_);
+  saveSkips();
 }
 
 void setBand(bool wantBle) {
@@ -369,7 +381,10 @@ void command(String s) {
   s.trim();
   if (s == "B0" || s == "B1") setBand(s == "B1");
   if (s == "X") skipNearby();
-  if (s == "Y") skips = 0;
+  if (s == "Y") {
+    skips = 0;
+    saveSkips();
+  }
   if (s.startsWith("T") && s.substring(1).toFloat() < 0) alarmDbm = s.substring(1).toFloat();
   if (s.startsWith("P")) askMs = s.substring(1).toInt();
   if (s.startsWith("C")) {
@@ -408,6 +423,7 @@ void setup() {
   Preferences saved;
   saved.begin("alarm");
   ble = saved.getBool("ble", false);
+  skips = saved.getBytes(ble ? "skipBle" : "skipWifi", skipped, sizeof skipped) / 6;
   if (saved.getBytes("salt", salt, sizeof salt) != sizeof salt) {
     esp_fill_random(salt, sizeof salt);
     saved.putBytes("salt", salt, sizeof salt);

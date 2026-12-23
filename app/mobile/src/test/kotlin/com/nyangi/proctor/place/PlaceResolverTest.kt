@@ -1,5 +1,7 @@
 package com.nyangi.proctor.place
 
+import com.nyangi.proctor.core.SearchBand
+import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.LocateMethod
@@ -77,6 +79,22 @@ class PlaceResolverTest {
         assertEquals("B3 부근", hint("B3, B4 (2.4GHz ch6)", large).label)
         assertEquals(listOf(6, null, 11), listOf("2.4GHz ch6 (83%)", "2.4GHz 광대역 FHSS", "ch 11").map { event.copy(locationHint = it).channel })
         assertEquals(listOf(false, true), listOf("2.4GHz ch6 (83%)", "2.4GHz 광대역 FHSS").map { event.copy(locationHint = it).isHopping })
+    }
+
+    @Test
+    fun `경고의 대역으로 보드가 들을 대역을 정한다`() {
+        fun band(name: String, hint: String? = null) = event.copy(bandName = name, locationHint = hint).searchBand
+        assertEquals(SearchBand.HOTSPOT, band("wifi-2g"))
+        assertEquals(SearchBand.HOTSPOT, band("wifi-2g", "2.4GHz ch6 (83%)"))
+        assertEquals(SearchBand.BLUETOOTH, band("ble"))
+        // 예전 재생기는 대역을 채널이나 FHSS로만 알려 준다.
+        assertEquals(SearchBand.HOTSPOT, band("2.4GHz", "2.4GHz ch6 (100%)"))
+        assertEquals(SearchBand.BLUETOOTH, band("2.4GHz", "2.4GHz 광대역 FHSS"))
+        assertEquals(SearchBand.UNKNOWN, band("2.4GHz"))
+        assertEquals(SearchBand.LTE, band("lte"))
+        assertEquals(SearchBand.WIFI_5G, band("wifi-5g", "ch 36"))
+        assertEquals(listOf(BoardBand.HOTSPOT, BoardBand.BLE, null, null, null), SearchBand.entries.map { it.board })
+        assertEquals(listOf(SearchBand.WIFI_5G, SearchBand.LTE), SearchBand.entries.filterNot { it.canHear })
     }
 
     @Test

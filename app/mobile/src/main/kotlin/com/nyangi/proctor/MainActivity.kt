@@ -20,28 +20,27 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.nyangi.proctor.capture.CaptureSession
 import com.nyangi.proctor.data.BoardWatch
-import com.nyangi.proctor.data.StepSensor
+import com.nyangi.proctor.data.CheckMemory
 import com.nyangi.proctor.data.knownRooms
 import com.nyangi.proctor.detect.PhotoDeskRecognizer
 import com.nyangi.proctor.live.LiveScanner
 import com.nyangi.proctor.ui.NyangiApp
-import java.io.File
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val model: AppViewModel by viewModels {
         viewModelFactory {
             initializer {
-                val board = BoardWatch(applicationContext)
+                val saved = getSharedPreferences("proctor", MODE_PRIVATE)
+                val checks = CheckMemory(saved)
+                val board = BoardWatch(applicationContext, checks::baseline)
                 AppViewModel(
-                    saved = getSharedPreferences("proctor", MODE_PRIVATE),
+                    saved = saved,
                     camera = CaptureSession(applicationContext),
                     recognizer = PhotoDeskRecognizer(applicationContext),
                     meter = board,
                     board = board,
-                    stepping = StepSensor(applicationContext),
-                    // PC에 꽂으면 꺼내 볼 수 있는 앱 폴더다. 저장하지 못해도 재는 일은 이어 간다.
-                    keepWalk = { name, json -> runCatching { File(applicationContext.getExternalFilesDir("walks"), "$name.json").writeText(json) } },
+                    checks = checks,
                     known = knownRooms,
                     // 저장소에는 없는 파일이다. 없으면 서버 주소를 묻는다.
                     builtInServer = runCatching { applicationContext.assets.open("server.txt").use { it.readBytes().decodeToString().trim() } }.getOrNull()?.ifEmpty { null },
