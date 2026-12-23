@@ -88,19 +88,10 @@ class LiveScanner(context: Context) : DeskScan {
     internal var tape: File? = null
     internal var playback: File? = null
 
-    /** 모델 스레드에서만 쓴다. */
-    private var room = RoomMap()
-    private var guide = ScanGuide()
-    private var looks = 0
-
-    @Volatile
-    private var tiles: List<DeskTile> = emptyList()
-
-    @Volatile
-    private var restart = false
+    private var scene: Scene? = null
 
     override fun restart() {
-        restart = true
+        scene?.restart = true
     }
 
     @Composable
@@ -109,6 +100,7 @@ class LiveScanner(context: Context) : DeskScan {
         val owner = LocalLifecycleOwner.current
         val scene = remember(activity) { Scene(activity) }
         DisposableEffect(owner, scene) {
+            this@LiveScanner.scene = scene
             val watch = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) scene.resume() else if (event == Lifecycle.Event.ON_PAUSE) scene.pause()
             }
@@ -117,11 +109,13 @@ class LiveScanner(context: Context) : DeskScan {
                 owner.lifecycle.removeObserver(watch)
                 scene.pause()
                 scene.close()
+                if (this@LiveScanner.scene === scene) this@LiveScanner.scene = null
             }
         }
         AndroidView({ scene.view }, modifier)
     }
 
+    /** 화면 하나가 떠 있는 동안의 인식. 새로 열면 휴대폰이 재는 좌표도 새로 시작하므로 찾은 책상을 이어서 쓸 수 없다. */
     private inner class Scene(private val activity: Activity) : GLSurfaceView.Renderer {
         val view = GLSurfaceView(activity).apply {
             preserveEGLContextOnPause = true
@@ -147,11 +141,30 @@ class LiveScanner(context: Context) : DeskScan {
         @Volatile
         private var floor: Float? = null
 
+        @Volatile
+        private var closed = false
+
+        @Volatile
+        var restart = false
+
+        @Volatile
+        private var tiles: List<DeskTile> = emptyList()
+
         init {
             worker.execute {
-                detector = DeskDetector(app)
-                _state.update { it.copy(ready = true) }
+                try {
+                    detector = DeskDetector(app)
+                    tell { it.copy(ready = true) }
+                } catch (e: Exception) {
+                    Log.e(TAG, "모델을 읽지 못했다", e)
+                    tell { it.copy(blocked = ScanBlock.NO_MODEL) }
+                }
             }
+        }
+
+        /** 이미 닫은 화면의 일이 다음에 연 화면의 상태를 바꾸지 않게 한다. */
+        private fun tell(change: (DeskScanState) -> DeskScanState) {
+            if (!closed) _state.update(change)
         }
 
         fun resume() {
@@ -165,7 +178,7 @@ class LiveScanner(context: Context) : DeskScan {
                 Log.e(TAG, "카메라를 열지 못했다", e)
                 session?.close()
                 session = null
-                _state.update { it.copy(blocked = ScanBlock.CAMERA_BUSY) }
+                tell { it.copy(blocked = ScanBlock.CAMERA_BUSY) }
             }
         }
 
@@ -177,6 +190,7 @@ class LiveScanner(context: Context) : DeskScan {
         }
 
         fun close() {
+            closed = true
             val old = session
             session = null
             // 보고 있던 장면까지 끝난 다음에 모델을 닫는다. 세션을 닫는 데는 몇 초가 걸릴 수 있다.
@@ -198,7 +212,7 @@ class LiveScanner(context: Context) : DeskScan {
                     tape?.let { file -> it.startRecording(RecordingConfig(it).setMp4DatasetUri(Uri.fromFile(file)).setAutoStopOnPause(true)) }
                     session = it
                     fresh = true
-                    _state.update { s -> s.copy(blocked = null) }
+                    tell { s -> if (s.blocked == ScanBlock.NO_MODEL) s else s.copy(blocked = null) }
                 }
             } catch (e: UnavailableException) {
                 Log.e(TAG, "ARCore를 쓸 수 없다", e)
@@ -206,7 +220,7 @@ class LiveScanner(context: Context) : DeskScan {
                     is com.google.ar.core.exceptions.UnavailableDeviceNotCompatibleException -> ScanBlock.UNSUPPORTED
                     else -> ScanBlock.NEEDS_INSTALL
                 }
-                _state.update { it.copy(blocked = blocked) }
+                tell { it.copy(blocked = blocked) }
                 return null
             }
         }
@@ -305,7 +319,7 @@ class LiveScanner(context: Context) : DeskScan {
                 frame.camera.trackingFailureReason == TrackingFailureReason.INSUFFICIENT_FEATURES -> ScanLost.TOO_PLAIN
                 else -> ScanLost.STARTING
             }
-            if (_state.value.lost != lost) _state.update { it.copy(lost = lost) }
+            if (_state.value.lost != lost) tell { it.copy(lost = lost) }
         }
 
         private fun paint(frame: Frame) {
@@ -393,6 +407,9 @@ class LiveScanner(context: Context) : DeskScan {
         // 여기부터는 모델 스레드다.
 
         private val gray = ByteArray(SIZE * SIZE)
+        private var room = RoomMap()
+        private var guide = ScanGuide()
+        private var looks = 0
 
         private fun look(picture: Picture) {
             if (restart) {
@@ -419,7 +436,7 @@ class LiveScanner(context: Context) : DeskScan {
             val layout = plan.grid?.toLayout()
             tiles = tilesOf(plan, guidance, layout)
             val sure = plan.desks.count { it.sure }
-            _state.update {
+            tell {
                 it.copy(aim = guidance.aim, layout = layout, inView = inView(plan, picture.look), checking = plan.desks.size - sure)
             }
             val done = SystemClock.elapsedRealtimeNanos()

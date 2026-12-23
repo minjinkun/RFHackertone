@@ -1,0 +1,155 @@
+package com.nyangi.proctor.live
+
+import com.nyangi.proctor.core.ScanAim
+import java.util.Random
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sin
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 가상의 강의실을 비추며 본 상자로 계산이 맞는지 본다. 실제 정확도는 강의실 기록으로 따로 잰다. */
+class LiveMapTest {
+    private class Placed(val row: Int, val col: Int, val u: Double, val v: Double, val width: Double)
+
+    /** B107처럼 1인 책상이 10줄 6칸이고 가운데에 통로가 있다. 왼쪽 앞과 왼쪽 뒤는 비어 있다. */
+    private val long = (0 until 10).flatMap { r ->
+        (0 until 6).filterNot { c -> r == 0 && c < 2 || r == 9 && c == 0 }.map { c -> Placed(r, c, -2.6 + c * 0.8 + if (c > 2) 1.0 else 0.0, 2.6 + r * 1.05, 0.7) }
+    }
+
+    /** B105처럼 2인과 4인 책상이 섞였고 칸마다 통로가 있다. */
+    private val wide = (0 until 4).flatMap { r ->
+        (0 until 4).mapNotNull { c ->
+            val seats = if (r == 0) listOf(0, 4, 2, 0)[c] else listOf(2, 4, 4, 2)[c]
+            if (seats == 0) null else Placed(r, c, listOf(-4.2, -1.5, 1.8, 4.6)[c], 2.8 + r * 1.4, seats * 0.6)
+        }
+    }
+
+    private class Walk(val turn: Double, val looks: List<Pair<Look, List<SeenBox>>>)
+
+    /** 왼쪽 끝에서 오른쪽 끝까지 돌리고, [forward]면 이어서 뒤쪽으로 걸어 들어간다. 상자는 조금씩 틀리고 가끔 빠지거나 옆 책상과 묶인다. */
+    private fun walk(room: List<Placed>, seed: Long, forward: Boolean, count: Int = 90): Walk {
+        val random = Random(seed)
+        val turn = random.nextDouble() * 2 - 1
+        val height = -0.7 - random.nextDouble() * 0.12
+        val desks = room.map { Placed(it.row, it.col, it.u + random.nextGaussian() * 0.04, it.v + random.nextGaussian() * 0.05, it.width) }
+        return Walk(turn, List(count) { i ->
+            val t = i / (count - 1.0)
+            val yaw = if (!forward) -0.96 + 1.92 * t else if (t < 0.5) -0.96 + 3.84 * t else 0.5 * sin(t * 30)
+            val u = 0.35 * sin(yaw) + 0.1 * sin(i * 0.3)
+            val v = 0.35 * cos(yaw) + if (forward && t > 0.5) (t - 0.5) * 12 else 0.0
+            val whole = i % 3 == 0
+            val aside = if (whole) 0.0 else if (i % 3 == 1) -0.31 else 0.31
+            val here = Look(u, v, 0.02 * sin(i * 0.5), yaw + aside, if (whole) -0.21 + 0.07 * sin(i * 0.2) else -0.2, if (whole) 0.73 else 0.41, if (whole) 0.412 else 0.255)
+            val boxes = desks.mapNotNull { box(here, it, height, random) }.toMutableList()
+            if (random.nextDouble() < 0.3 && boxes.size > 3) {
+                val one = boxes[random.nextInt(boxes.size)]
+                boxes += SeenBox(one.left, one.right + (one.right - one.left) * 1.2, one.top, one.cutLeft, false, 0.35)
+            }
+            here.turned(-turn) to boxes
+        })
+    }
+
+    private fun box(look: Look, desk: Placed, height: Double, random: Random): SeenBox? {
+        val at = look.show(desk.u, desk.v, desk.width, 0.45, height) ?: return null
+        val wide = at.right - at.left
+        if (abs(at.top) > look.tanY || min(at.right, look.tanX) - max(at.left, -look.tanX) < 0.5 * wide) return null
+        if (random.nextDouble() > min(0.9, wide / look.tanX / 0.12)) return null
+        fun off(share: Double) = random.nextGaussian() * (0.0015 + share * wide)
+        return SeenBox(
+            max(-look.tanX, at.left + off(0.02)), min(look.tanX, at.right + off(0.02)), at.top + off(0.015),
+            at.left < -look.tanX, at.right > look.tanX, 0.3 + 0.6 * random.nextDouble(),
+        )
+    }
+
+    private fun roomSeen(walk: Walk) = RoomMap().apply {
+        axis.force(walk.turn - floor(walk.turn / (PI / 2)) * PI / 2)
+        for ((look, boxes) in walk.looks) add(look, boxes)
+    }
+
+    private fun check(room: List<Placed>, grid: RoomGrid?) {
+        val found = checkNotNull(grid).cells.filter { it.desk != null }.map { Triple(it.row, it.col, grid.seatsOf(it)) }.toSet()
+        assertEquals(room.map { Triple(it.row, it.col, max(1, Math.round(it.width / 0.6).toInt())) }.toSet(), found)
+    }
+
+    @Test
+    fun `걸어 들어가며 비추면 줄과 칸을 알려 주지 않아도 똑같은 구조도가 나온다`() {
+        for (seed in 0L..3L) {
+            val seen = roomSeen(walk(long, seed, forward = true))
+            check(long, seen.plan().grid)
+            assertEquals(setOf(2), seen.plan().grid?.aisles)
+            val other = roomSeen(walk(wide, seed, forward = true))
+            check(wide, other.plan().grid)
+            assertEquals(setOf(0, 1, 2), other.plan().grid?.aisles)
+        }
+    }
+
+    @Test
+    fun `제자리에서 돌리기만 해도 긴 교실이 나온다`() = check(long, roomSeen(walk(long, 1, forward = false)).plan().grid)
+
+    @Test
+    fun `아직 안 본 오른쪽으로 돌리라고 하다가 다 보면 끝이라고 한다`() {
+        val walk = walk(long, 1, forward = false)
+        val room = RoomMap().apply { axis.force(walk.turn - floor(walk.turn / (PI / 2)) * PI / 2) }
+        val guide = ScanGuide()
+        val aims = walk.looks.map { (look, boxes) ->
+            room.add(look, boxes)
+            guide.saw(look)
+            guide.check(room.plan(), look).aim
+        }
+        assertEquals(ScanAim.FIND_DESKS, aims.first())
+        assertTrue(ScanAim.RIGHT in aims.take(45))
+        assertTrue(ScanAim.DONE !in aims.take(45))
+        assertEquals(ScanAim.DONE, aims.last())
+    }
+
+    @Test
+    fun `책상을 하나도 못 찾으면 구조도도 없다`() {
+        val room = RoomMap().apply { axis.force(0.3) }
+        val look = Look(0.0, 0.0, 0.0, 0.0, -0.2, 0.7, 0.4)
+        repeat(5) { room.add(look, emptyList()) }
+        assertNull(room.plan().grid)
+        assertEquals(ScanAim.FIND_DESKS, ScanGuide().check(room.plan(), look).aim)
+    }
+
+    @Test
+    fun `장면에 보인 자리를 바닥에 놓으면 원래 자리로 돌아온다`() {
+        val look = Look(0.4, -0.2, 0.1, 0.7, -0.25, 0.7, 0.4)
+        val ahead = look.ahead(2.0, 3.0, -0.7)
+        val back = checkNotNull(look.onFloor(look.x(2.0, 3.0, ahead), look.y(2.0, 3.0, -0.7, ahead), -0.7))
+        assertEquals(2.0, back[0], 1e-9)
+        assertEquals(3.0, back[1], 1e-9)
+        assertEquals(ahead, back[2], 1e-9)
+    }
+
+    @Test
+    fun `비스듬히 놓인 방의 방향을 바닥의 선으로 찾는다`() {
+        val size = 320
+        for (turn in listOf(0.1, 0.4, 0.75, 1.2)) {
+            val look = Look(0.0, 0.0, 0.0, 0.2, -0.35, 0.73, 0.41)
+            // 방과 나란한 60cm 타일을 위에서 내려다본 장면. 카메라처럼 한 점에 여러 곳의 밝기를 섞는다.
+            fun light(i: Double, j: Double): Double {
+                val (a, b) = look.onFloor((i / size * 2 - 1) * look.tanX, (1 - j / size * 2) * look.tanY, -1.4) ?: return 90.0
+                val u = a * cos(turn) - b * sin(turn)
+                val v = a * sin(turn) + b * cos(turn)
+                // 방과 나란한 벽에서 바닥이 끝난다.
+                if (abs(u) > 4.8 || abs(v) > 7.2) return 90.0
+                return if (Math.floorMod((floor(u / 0.6) + floor(v / 0.6)).toInt(), 2) == 0) 200.0 else 60.0
+            }
+            val gray = ByteArray(size * size) { at ->
+                (0 until 16).sumOf { k -> light(at % size + (k % 4 + 0.5) / 4, at / size + (k / 4 + 0.5) / 4) }.div(16).toInt().toByte()
+            }
+            val axis = RoomAxis().apply { see(look, gray, size, size) }
+            assertEquals(turn, checkNotNull(axis.angle), 0.02)
+        }
+    }
+
+    private operator fun DoubleArray.component1() = get(0)
+    private operator fun DoubleArray.component2() = get(1)
+}

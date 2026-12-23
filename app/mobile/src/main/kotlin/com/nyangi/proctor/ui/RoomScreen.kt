@@ -51,7 +51,7 @@ import com.nyangi.proctor.core.seats
 
 private val COUNTS = 1..20
 
-/** 구조도가 아직 없을 때. 사진으로 만들거나 줄과 칸만 정해서 시작한다. */
+/** 구조도가 아직 없을 때. 카메라로 비춰 만들거나 줄과 칸만 정해서 시작한다. */
 @Composable
 fun RoomStartScreen(setup: SetupState, onRooms: () -> Unit, onCamera: () -> Unit, onCreate: (Int, Int) -> Unit, modifier: Modifier = Modifier) {
     var rows by rememberSaveable { mutableIntStateOf(3) }
@@ -63,14 +63,14 @@ fun RoomStartScreen(setup: SetupState, onRooms: () -> Unit, onCamera: () -> Unit
         setup.error?.let { Band(it, null) }
         if (setup.room != null) Sentence("이 강의실은 아직 구조도가 없습니다", Modifier.padding(horizontal = EdgePadding), style = MaterialTheme.typography.titleMedium)
         Sentence(
-            if (setup.room == null) "시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다." else "사진을 찍으면 책상을 찾습니다. 고친 뒤 이 이름으로 저장합니다.",
+            if (setup.room == null) "시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다." else "카메라로 교실을 비추면 책상을 찾습니다. 고친 뒤 이 이름으로 저장합니다.",
             Modifier.padding(horizontal = EdgePadding),
         )
         Counts(rows, cols, { r, c -> rows = r; cols = c }, Modifier.padding(top = 12.dp))
         SeatMap(gridLayout(rows, cols), emptyList(), Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
         Column(Modifier.padding(horizontal = EdgePadding, vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
-            SideButton("사진 없이 이대로 만들기", { onCreate(rows, cols) }, Modifier.fillMaxWidth())
-            MainButton("교실 사진으로 만들기", onCamera, Modifier.fillMaxWidth())
+            SideButton("카메라 없이 이대로 만들기", { onCreate(rows, cols) }, Modifier.fillMaxWidth())
+            MainButton("카메라로 책상 찾기", onCamera, Modifier.fillMaxWidth())
         }
     }
 }
@@ -173,7 +173,7 @@ private fun RoomHeader(layout: ClassroomLayout, setup: SetupState, onRooms: () -
             Hint(savedState(layout, setup))
         }
         if (setup.unsaved) SideButton("저장", onSave)
-        IconButton(onCamera, Modifier.size(48.dp)) { Icon(Icons.Camera, "교실 사진 찍기") }
+        IconButton(onCamera, Modifier.size(48.dp)) { Icon(Icons.Camera, "카메라로 책상 다시 찾기") }
     }
 }
 

@@ -51,7 +51,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 private val SHOTS = listOf("왼쪽", "가운데", "오른쪽")
-private val Veil = Color.Black.copy(alpha = 0.65f)
+
+/** 카메라 장면 위에 글자를 얹을 때 까는 어두운 바탕. */
+val Veil = Color.Black.copy(alpha = 0.65f)
 
 /** 교탁에서 휴대폰을 가로로 들고 세 장을 찍는다. */
 @Composable

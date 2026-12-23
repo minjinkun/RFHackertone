@@ -116,7 +116,7 @@ class SavedRoomTest {
         tap("다음")
         compose.onNodeWithText("이 강의실은 아직 구조도가 없습니다").assertExists()
         shoot("room-no-data")
-        tap("사진 없이 이대로 만들기")
+        tap("카메라 없이 이대로 만들기")
         shoot("room-new-edit")
         tap("저장하고 감독으로")
         assertEquals(gridLayout(3, 4), setup.rooms.named(RoomName("예시대학교", "공학관", "202호"))!!.layout)
@@ -195,7 +195,7 @@ class SavedRoomTest {
         assertNull(setup.layout)
         assertEquals("302호", setup.room!!.room)
         shoot("room-start-named")
-        tap("사진 없이 이대로 만들기", "저장")
+        tap("카메라 없이 이대로 만들기", "저장")
         assertEquals(gridLayout(3, 4), setup.rooms.named(setup.room)!!.layout)
     }
 
@@ -306,7 +306,7 @@ class SavedRoomTest {
     @Test
     fun `저장한 강의실이 하나도 없어도 이름부터 정한다`() {
         open(SetupState())
-        compose.onNodeWithText("사진 없이 이대로 만들기").assertDoesNotExist()
+        compose.onNodeWithText("카메라 없이 이대로 만들기").assertDoesNotExist()
         shoot("rooms-empty")
         tap("강의실 이름 정하기")
         for ((label, text) in listOf("학교" to "예시대학교", "건물" to "본관", "호실" to "202호")) compose.onNodeWithText(label).performTextInput(text)

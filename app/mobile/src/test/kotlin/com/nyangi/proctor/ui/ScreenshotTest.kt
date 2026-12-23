@@ -383,13 +383,13 @@ class ScreenshotTest {
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")
-    fun camera() = shoot("room-camera", null, SetupState(photos, room = named), "교실 사진으로 만들기")
+    fun camera() = shoot("room-camera", null, SetupState(photos, room = named), "카메라로 책상 찾기")
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")
-    fun camera_full() = shoot("room-camera-full", null, SetupState(photos + photos.first(), room = named), "교실 사진으로 만들기")
+    fun camera_full() = shoot("room-camera-full", null, SetupState(photos + photos.first(), room = named), "카메라로 책상 찾기")
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")
-    fun camera_working() = shoot("room-camera-working", null, SetupState(photos, working = true, room = named), "교실 사진으로 만들기")
+    fun camera_working() = shoot("room-camera-working", null, SetupState(photos, working = true, room = named), "카메라로 책상 찾기")
 }
