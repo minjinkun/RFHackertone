@@ -62,7 +62,8 @@ fun RoomListScreen(
     setup: SetupState,
     now: Long,
     onChoose: (RoomName) -> Unit,
-    onNew: () -> Unit,
+    /** 목록에 없는 강의실. 골라 둔 학교와 건물을 넘긴다. */
+    onNew: (String?, String?) -> Unit,
     onSaveAs: () -> Unit,
     onDelete: (RoomName) -> Unit,
     onBack: (() -> Unit)?,
@@ -75,7 +76,7 @@ fun RoomListScreen(
     var building by rememberSaveable { mutableStateOf<String?>(null) }
 
     Column(modifier.fillMaxSize()) {
-        TopBar("교실 고르기", onBack) {
+        TopBar("강의실 고르기", onBack) {
             if (rooms.isNotEmpty()) TextButton({ deleting = !deleting }, Modifier.heightIn(min = 48.dp)) {
                 Text(if (deleting) "완료" else "지우기", style = MaterialTheme.typography.labelLarge)
             }
@@ -99,18 +100,19 @@ fun RoomListScreen(
         LazyColumn(Modifier.weight(1f)) {
             setup.sharing.listed?.let { item { Hint(it, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 8.dp)) } }
             if (rooms.isEmpty()) item {
-                Hint("저장한 교실이 없습니다. 구조도를 만들고 저장하면 다음 시험에서 여기서 고릅니다.", Modifier.padding(EdgePadding))
+                Hint("저장한 강의실이 없습니다. 학교, 건물, 호실을 정하고 구조도를 한 번 만들면 다음 시험에서는 여기서 고릅니다.", Modifier.padding(EdgePadding))
             }
-            if (rooms.isNotEmpty()) item { SectionTitle(if (rooms.size > RECENT) "최근에 쓴 교실" else "저장한 교실", top = 8.dp) }
-            items(rooms.take(RECENT)) { Item(it, it.name.short, it.name.school.takeIf { schools.size > 1 }) }
-            if (rooms.size > RECENT) {
+            // 몇 곳 안 되면 아래의 호실과 똑같은 목록이 되므로 뺀다.
+            val recent = rooms.size > RECENT
+            if (recent) item { SectionTitle("최근에 쓴 강의실", top = 8.dp) }
+            if (recent) items(rooms.take(RECENT)) { Item(it, it.name.short, it.name.school.takeIf { schools.size > 1 }) }
+            if (rooms.isNotEmpty()) {
                 item {
-                    val many = rooms.map { it.name.building }.distinctNames().size > 1
-                    SectionTitle(if (schools.size > 1) "학교와 건물로 찾기" else if (many) "건물로 찾기" else "모든 교실")
-                    Column(Modifier.padding(horizontal = EdgePadding), Arrangement.spacedBy(8.dp)) {
-                        if (schools.size > 1) Picks(schools, schools.pick(school)) { school = it; building = null }
-                        if (buildings.size > 1 || schools.size > 1) Picks(buildings, buildings.pick(building)) { building = it }
-                    }
+                    SectionTitle("학교", top = if (recent) 28.dp else 8.dp)
+                    Column(Modifier.padding(horizontal = EdgePadding)) { Picks(schools, schools.pick(school)) { school = it; building = null } }
+                    SectionTitle("건물", top = 16.dp)
+                    Column(Modifier.padding(horizontal = EdgePadding)) { Picks(buildings, buildings.pick(building)) { building = it } }
+                    SectionTitle("호실", top = 16.dp)
                 }
                 items(found) { Item(it, it.name.room, null) }
             }
@@ -118,7 +120,7 @@ fun RoomListScreen(
         if (!deleting) Row(Modifier.padding(start = EdgePadding, end = EdgePadding, top = 10.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
             // 같은 건물에는 배치가 같은 강의실이 많아서, 지금 구조도를 그대로 다른 이름으로도 저장할 수 있게 한다.
             if (setup.layout != null) SideButton("다른 이름으로 저장", onSaveAs, Modifier.weight(1f))
-            MainButton("새 교실 만들기", onNew, Modifier.weight(1f))
+            MainButton(if (rooms.isEmpty()) "강의실 이름 정하기" else "목록에 없는 강의실", { onNew(schools.pick(school), buildings.pick(building)) }, Modifier.weight(1f))
         }
     }
 
@@ -143,7 +145,7 @@ private fun RoomRow(saved: SavedRoom, title: String, detail: String, current: Bo
                 Text("지우기", style = MaterialTheme.typography.labelLarge)
             }
         } else if (current) {
-            Tag("지금 교실")
+            Tag("지금 강의실")
         }
     }
 
@@ -168,8 +170,17 @@ private fun Picks(names: List<String>, selected: String?, onSelect: (String) -> 
  * 학교와 건물은 직전 교실의 것으로 채워 두므로 보통은 강의실만 쓴다.
  */
 @Composable
-fun RoomNameScreen(setup: SetupState, saving: Boolean, now: Long, onDone: (RoomName) -> Unit, onBack: () -> Unit, modifier: Modifier = Modifier) {
-    val last = setup.room ?: setup.rooms.firstOrNull()?.name
+fun RoomNameScreen(
+    setup: SetupState,
+    saving: Boolean,
+    now: Long,
+    onDone: (RoomName) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    /** 목록에서 골라 둔 학교와 건물. */
+    inside: RoomName? = null,
+) {
+    val last = inside ?: setup.room ?: setup.rooms.firstOrNull()?.name
     var school by rememberSaveable { mutableStateOf(last?.school.orEmpty()) }
     var building by rememberSaveable { mutableStateOf(last?.building.orEmpty()) }
     var room by rememberSaveable { mutableStateOf("") }
@@ -183,9 +194,9 @@ fun RoomNameScreen(setup: SetupState, saving: Boolean, now: Long, onDone: (RoomN
     fun buildingsOf(school: String) = setup.rooms.filter { sameName(it.name.school, school) }.map { it.name.building }.distinctNames()
 
     Column(modifier.fillMaxSize().imePadding()) {
-        TopBar(if (saving) "교실 이름 정하기" else "새 교실", onBack)
+        TopBar(if (saving) "강의실 이름 정하기" else "목록에 없는 강의실", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = EdgePadding), Arrangement.spacedBy(10.dp)) {
-            Hint(if (saving) "다음 시험에서 이 이름으로 불러옵니다. ${setup.sharing.whereSaved}" else "이름을 정하면 책상 배치를 만듭니다.")
+            Hint(if (saving) "다음 시험에서 이 이름으로 불러옵니다. ${setup.sharing.whereSaved}" else "책상 배치 데이터가 없으면 다음 화면에서 책상을 찾습니다.")
             NameField("학교", school, { school = it }, if (last == null) Modifier.focusRequester(focus) else Modifier)
             Others(schools, school) {
                 school = it
@@ -194,7 +205,7 @@ fun RoomNameScreen(setup: SetupState, saving: Boolean, now: Long, onDone: (RoomN
             }
             NameField("건물", building, { building = it })
             Others(buildingsOf(school), building) { building = it }
-            NameField("강의실", room, { room = it }, if (last != null) Modifier.focusRequester(focus) else Modifier, onGo = done)
+            NameField("호실", room, { room = it }, if (last != null) Modifier.focusRequester(focus) else Modifier, onGo = done)
         }
         // 키보드가 올라와도 가려지지 않게 버튼 바로 위에 둔다.
         if (known != null) Known(known, setup.layout.takeIf { saving }, now)
