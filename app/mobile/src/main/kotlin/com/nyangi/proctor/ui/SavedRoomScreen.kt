@@ -100,7 +100,7 @@ fun RoomListScreen(
         LazyColumn(Modifier.weight(1f)) {
             setup.sharing.listed?.let { item { Hint(it, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 8.dp)) } }
             if (rooms.isEmpty()) item {
-                Hint("저장한 교실이 없습니다. 구조도를 만들고 저장하면 다음 시험에서 여기서 고릅니다.", Modifier.padding(EdgePadding))
+                Hint("저장한 강의실이 없습니다. 학교, 건물, 호실을 정하고 구조도를 한 번 만들면 다음 시험에서는 여기서 고릅니다.", Modifier.padding(EdgePadding))
             }
             // 몇 곳 안 되면 아래의 호실과 똑같은 목록이 되므로 뺀다.
             val recent = rooms.size > RECENT
@@ -120,7 +120,7 @@ fun RoomListScreen(
         if (!deleting) Row(Modifier.padding(start = EdgePadding, end = EdgePadding, top = 10.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
             // 같은 건물에는 배치가 같은 강의실이 많아서, 지금 구조도를 그대로 다른 이름으로도 저장할 수 있게 한다.
             if (setup.layout != null) SideButton("다른 이름으로 저장", onSaveAs, Modifier.weight(1f))
-            MainButton("목록에 없는 강의실", { onNew(schools.pick(school), buildings.pick(building)) }, Modifier.weight(1f))
+            MainButton(if (rooms.isEmpty()) "강의실 이름 정하기" else "목록에 없는 강의실", { onNew(schools.pick(school), buildings.pick(building)) }, Modifier.weight(1f))
         }
     }
 
@@ -145,7 +145,7 @@ private fun RoomRow(saved: SavedRoom, title: String, detail: String, current: Bo
                 Text("지우기", style = MaterialTheme.typography.labelLarge)
             }
         } else if (current) {
-            Tag("지금 교실")
+            Tag("지금 강의실")
         }
     }
 
@@ -194,7 +194,7 @@ fun RoomNameScreen(
     fun buildingsOf(school: String) = setup.rooms.filter { sameName(it.name.school, school) }.map { it.name.building }.distinctNames()
 
     Column(modifier.fillMaxSize().imePadding()) {
-        TopBar(if (saving) "교실 이름 정하기" else "목록에 없는 강의실", onBack)
+        TopBar(if (saving) "강의실 이름 정하기" else "목록에 없는 강의실", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = EdgePadding), Arrangement.spacedBy(10.dp)) {
             Hint(if (saving) "다음 시험에서 이 이름으로 불러옵니다. ${setup.sharing.whereSaved}" else "책상 배치 데이터가 없으면 다음 화면에서 책상을 찾습니다.")
             NameField("학교", school, { school = it }, if (last == null) Modifier.focusRequester(focus) else Modifier)
@@ -205,7 +205,7 @@ fun RoomNameScreen(
             }
             NameField("건물", building, { building = it })
             Others(buildingsOf(school), building) { building = it }
-            NameField("강의실", room, { room = it }, if (last != null) Modifier.focusRequester(focus) else Modifier, onGo = done)
+            NameField("호실", room, { room = it }, if (last != null) Modifier.focusRequester(focus) else Modifier, onGo = done)
         }
         // 키보드가 올라와도 가려지지 않게 버튼 바로 위에 둔다.
         if (known != null) Known(known, setup.layout.takeIf { saving }, now)
