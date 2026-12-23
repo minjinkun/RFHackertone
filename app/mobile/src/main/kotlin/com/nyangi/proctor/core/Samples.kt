@@ -210,6 +210,7 @@ object Samples {
         override fun chooseRoom(name: RoomName) = Unit
         override fun saveRoom(name: RoomName) = Unit
         override fun deleteRoom(name: RoomName) = Unit
+        override fun refreshRooms() = Unit
         override fun review(eventId: String, action: ReviewAction) = Unit
         override fun useExample() = Unit
         override fun useServer(address: String) = Unit
