@@ -76,23 +76,6 @@ private val powers = (-85..-20 step 2).map(Int::toDouble)
 private val decays = listOf(1.6, 2.0, 2.4, 2.8, 3.2, 3.6)
 
 internal fun logLikelihood(x: Double, y: Double, stops: List<StopReading>): Double {
-    val logs = modelLogs(x, y, stops)
-    val best = logs.max()
-    return best + ln(logs.sumOf { exp(it - best) } / logs.size)
-}
-
-/** 기기가 (x, y)에 있다면, 수평으로 [distance]m 떨어진 곳에서 들릴 세기(dBm). 여러 지점에서 잰 값에 맞는 송신 세기와 감쇠로 계산한다. */
-internal fun expectedRssi(x: Double, y: Double, stops: List<StopReading>, distance: Double): Double {
-    val logs = modelLogs(x, y, stops)
-    val best = logs.max()
-    val weights = logs.map { exp(it - best) }
-    val far = 10 * log10(hypot(distance, HEIGHT_GAP_M))
-    val values = decays.flatMap { n -> powers.map { it - n * far } }
-    return weights.indices.sumOf { weights[it] * values[it] } / weights.sum()
-}
-
-/** 감쇠와 송신 세기의 조합마다 구한 로그 가능도. [decays]를 바깥, [powers]를 안쪽으로 돈다. */
-private fun modelLogs(x: Double, y: Double, stops: List<StopReading>): List<Double> {
     val distances = stops.map { hypot(hypot(it.x - x, it.y - y), HEIGHT_GAP_M) }
     val logs = ArrayList<Double>(powers.size * decays.size)
     for (n in decays) {
@@ -115,7 +98,8 @@ private fun modelLogs(x: Double, y: Double, stops: List<StopReading>): List<Doub
             logs += sum
         }
     }
-    return logs
+    val best = logs.max()
+    return best + ln(logs.sumOf { exp(it - best) } / logs.size)
 }
 
 internal fun outsideSpots(desks: List<DeskSpot>, stops: List<StopReading>): List<Pair<Double, Double>> {
