@@ -11,6 +11,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.nullable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
 import kotlinx.serialization.encoding.Decoder
@@ -42,6 +43,7 @@ data class Snapshot(
     val schemaVersion: String,
     val generatedAt: Time,
     val system: SystemInfo,
+    @Serializable(SessionSerializer::class)
     val session: SessionInfo,
     val model: ModelInfo,
     val summary: Summary,
@@ -61,7 +63,12 @@ data class SessionInfo(
     val mode: SessionMode,
     val status: SessionStatus,
     val startedAt: Time?,
-)
+) {
+    companion object {
+        /** 서버에 아직 등록된 시험이 없다. */
+        val NONE = SessionInfo("", "", SessionMode.LIVE, SessionStatus.PREPARING, startedAt = null)
+    }
+}
 
 @Serializable
 data class ModelInfo(val status: ModelStatus, val version: String?, val lastInferenceAt: Time?)
@@ -217,6 +224,14 @@ inline fun <T> contractErrors(block: () -> T): T = try {
 }
 
 typealias Time = @Serializable(InstantSerializer::class) Instant
+
+/** 등록된 시험이 없으면 서버가 session을 null로 보낸다. */
+object SessionSerializer : KSerializer<SessionInfo> {
+    private val inner = SessionInfo.serializer().nullable
+    override val descriptor = inner.descriptor
+    override fun serialize(encoder: Encoder, value: SessionInfo) = inner.serialize(encoder, value.takeIf { it != SessionInfo.NONE })
+    override fun deserialize(decoder: Decoder) = inner.deserialize(decoder) ?: SessionInfo.NONE
+}
 
 /** "Z"와 "+00:00"을 모두 받는다. */
 object InstantSerializer : KSerializer<Instant> {

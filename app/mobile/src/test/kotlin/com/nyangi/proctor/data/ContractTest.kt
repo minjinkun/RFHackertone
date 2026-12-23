@@ -38,6 +38,13 @@ class ContractTest {
         assertEquals(TrackingState.LOST, lost.tracking)
     }
 
+    /** 시험을 등록하기 전의 진짜 서버가 보낸 것이다. */
+    @Test
+    fun `시험이 없는 서버의 snapshot을 읽는다`() {
+        val text = """{"schema_version":"1.0","generated_at":"2026-12-23T07:02:29.902Z","system":{"status":"OFFLINE","overall_state":"NORMAL","last_update_at":"2026-12-23T07:02:29.902Z"},"session":null,"model":{"status":"OFFLINE","version":null,"last_inference_at":null},"summary":{"online_sensor_count":0,"total_sensor_count":0,"active_event_count":0},"sensors":[],"score_history":[],"active_events":[],"recent_events":[]}"""
+        assertEquals(SessionInfo.NONE, parseContract<Snapshot>(text).session)
+    }
+
     @Test
     fun `모르는 버전과 규격에 없는 필드는 오류다`() {
         val text = example("snapshot.live.json")

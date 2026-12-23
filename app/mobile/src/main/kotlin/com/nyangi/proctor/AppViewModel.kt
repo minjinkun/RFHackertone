@@ -33,8 +33,6 @@ import com.nyangi.proctor.data.RoomShare
 import com.nyangi.proctor.data.SCHEMA_VERSION
 import com.nyangi.proctor.data.ServerSource
 import com.nyangi.proctor.data.SessionInfo
-import com.nyangi.proctor.data.SessionMode
-import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.data.Snapshot
 import com.nyangi.proctor.data.Summary
 import com.nyangi.proctor.data.SystemInfo
@@ -344,7 +342,7 @@ private fun nothingYet(now: Long) = Snapshot(
     schemaVersion = SCHEMA_VERSION,
     generatedAt = Instant.ofEpochMilli(now),
     system = SystemInfo(SystemStatus.OFFLINE, RfState.NORMAL, Instant.ofEpochMilli(now)),
-    session = SessionInfo("", "", SessionMode.LIVE, SessionStatus.PREPARING, startedAt = null),
+    session = SessionInfo.NONE,
     model = ModelInfo(ModelStatus.OFFLINE, version = null, lastInferenceAt = null),
     summary = Summary(0, 0, 0),
     sensors = emptyList(),
