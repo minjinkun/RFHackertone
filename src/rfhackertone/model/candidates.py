@@ -20,6 +20,7 @@ CANDIDATE_NAMES = (
     "one_class_svm",
     "lof",
 )
+AVAILABLE_CANDIDATES = (*CANDIDATE_NAMES, "lstm")
 FIXED_LIMITS = {"mean_rssi_dbm": -50.0, "occupancy_ratio": 0.70, "burst_count": 15}
 
 
@@ -158,6 +159,14 @@ class CalibratedNoveltyDetector:
 
 
 def build_candidate(name: str, *, random_state: int = 42) -> CandidateDetector:
+    if name == "lstm":
+        try:
+            from .lstm import LSTMDetector
+        except ModuleNotFoundError as exc:
+            if exc.name != "torch":
+                raise
+            raise ValueError("LSTM requires PyTorch. Install rfhackertone[lstm].") from exc
+        return LSTMDetector(random_state)
     if name == "fixed":
         return FixedRule()
     if name == "zscore":
