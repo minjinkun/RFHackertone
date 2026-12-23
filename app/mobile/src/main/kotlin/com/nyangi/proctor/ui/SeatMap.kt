@@ -52,6 +52,7 @@ import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.seats
+import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
@@ -89,7 +90,11 @@ data class Walk(
 fun MonitorState.spots(events: List<RfEvent> = snapshot.activeEvents) = events.byUrgency().asReversed().mapNotNull { e ->
     val place = places[e.eventId] ?: return@mapNotNull null
     val current = isCurrent(place)
-    val note = if (current) null else placeTime(place)?.let { "${ago(now, it)} 위치" } ?: "지난 위치"
+    val note = when {
+        current -> null
+        place.pinned -> place.measuredAt?.let { "${if (e.status == EventStatus.ACTIVE) ago(now, it) else clockTime(it)}에 잰 자리" } ?: "직접 잰 자리"
+        else -> placeTime(place)?.let { "${ago(now, it)} 위치" } ?: "지난 위치"
+    }
     Spot(e.eventId, e.state, place, current, e.reviewStatus != ReviewStatus.UNREVIEWED, note)
 }
 
@@ -155,7 +160,8 @@ fun SeatMap(
             // 범위의 선과 십자가 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
             for (desk in desks) drawNames(g, desk, text, name(desk), spots.mapNotNull { it.place.center?.let(g::point) }, spot(desk))
         }
-        for (spot in spots) drawNote(g, spot, seatNames, layout, text, label, zoom, pan)
+        val urgent = spots.filter { it.isNow }.flatMap { it.place.seatIds }.toSet()
+        for (spot in spots) drawNote(g, spot, urgent, seatNames, layout, text, label, zoom, pan)
     }
 }
 
@@ -440,10 +446,11 @@ private fun DrawScope.drawEstimate(g: MapGeometry, spot: Spot) {
     }
 }
 
-/** 지난 위치라는 말. 확대해도 글자 크기가 그대로다. 좌석 이름을 가리지 않게 책상 바로 아래에 붙인다. */
+/** 지난 위치라는 말. 확대해도 글자 크기가 그대로다. 좌석 이름을 가리지 않게 책상 바로 아래에 붙이고, 지금 확인할 좌석([urgent])을 덮게 되면 쓰지 않는다. */
 private fun DrawScope.drawNote(
     g: MapGeometry,
     spot: Spot,
+    urgent: Set<String>,
     names: Map<Pair<Pair<Int, Int>, Int>, String>,
     layout: ClassroomLayout,
     text: TextMeasurer,
@@ -452,15 +459,15 @@ private fun DrawScope.drawNote(
     pan: Offset,
 ) {
     val note = spot.note ?: return
+    fun seats(ids: Collection<String>) = layout.desks.filter { it.found }
+        .flatMap { d -> List(d.seats) { d to it } }
+        .filter { (d, i) -> names[(d.row to d.col) to i] in ids }
+        .map { (d, i) -> g.seat(d, i) }
     val center = spot.place.center
     val below = if (center != null) {
         Offset(g.point(center).x, g.desk(center.y.roundToInt().coerceIn(0, layout.rows - 1), 0).bottom)
     } else {
-        layout.desks.filter { it.found }
-            .flatMap { d -> List(d.seats) { d to it } }
-            .filter { (d, i) -> names[(d.row to d.col) to i] in spot.place.seatIds }
-            .map { (d, i) -> g.seat(d, i) }
-            .ifEmpty { return }
+        seats(spot.place.seatIds).ifEmpty { return }
             .let { seats -> Offset(seats.map { it.center.x }.average().toFloat(), seats.maxOf { it.bottom }) }
     }
     val at = below * zoom + pan
@@ -472,6 +479,7 @@ private fun DrawScope.drawNote(
         // 줄 사이가 좁으면 앞줄의 이름에 닿기 전에 멈춘다.
         minOf(at.y + 3.dp.toPx(), at.y + g.nextName * zoom - box.height).coerceIn(0f, (size.height - box.height).coerceAtLeast(0f)),
     )
+    if (seats(urgent).any { Rect(it.topLeft * zoom + pan, it.size * zoom).overlaps(Rect(corner, box)) }) return
     drawRoundRect(Bright, corner, box, CornerRadius(4.dp.toPx()))
     drawText(t, topLeft = corner + pad)
 }

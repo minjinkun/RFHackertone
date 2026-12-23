@@ -84,7 +84,10 @@ fun NyangiApp(
     // 앱을 켜면 강의실부터 고른다. 지금 교실은 한 번 눌러 그대로 이어 간다. 고른 것이 없으면 교실 탭이 곧 그 화면이다.
     var page by rememberSaveable { mutableStateOf(if (setup.rooms.isNotEmpty() && (setup.layout != null || setup.room != null)) ROOMS else null) }
     var newIn by remember { mutableStateOf<RoomName?>(null) }
-    val close = { page = null }
+    // 재는 화면에서 연 이벤트는 뒤로 가면 재는 화면으로 돌아간다.
+    var under by rememberSaveable { mutableStateOf<String?>(null) }
+    val close = { page = null; under = null }
+    val closeEvent = { page = under; under = null }
     val flashed = rememberSaveable { mutableStateOf<String?>(null) }
     // 사진이 있으면 줄 수를 바꿀 때 책상을 다시 찾아 구조도를 통째로 바꾼다. 손으로 고친 뒤에는 고친 것을 지킨다.
     val edited = rememberSaveable { mutableStateOf(false) }
@@ -104,7 +107,7 @@ fun NyangiApp(
         actions.saveRoom(name)
         edited.value = true
     }
-    val back = { page = if (page == NEW_ROOM) ROOMS else null; afterSave = null }
+    val back = { page = if (page == NEW_ROOM) ROOMS else under; under = null; afterSave = null }
     val rooms: @Composable ((() -> Unit)?, Modifier) -> Unit = { onBack, modifier ->
         // 다른 감독관이 그사이 저장한 교실도 보이게 목록을 열 때마다 받아 온다.
         LaunchedEffect(Unit) { actions.refreshRooms() }
@@ -117,6 +120,8 @@ fun NyangiApp(
             onDelete = actions::deleteRoom,
             onBack = onBack,
             modifier = modifier,
+            monitor = monitor,
+            onMonitor = { tab = Tab.MONITOR; close() },
         )
     }
     BackHandler(page == null && tab != Tab.MONITOR && setup.layout != null) { tab = Tab.MONITOR }
@@ -128,14 +133,13 @@ fun NyangiApp(
         val inside = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         val whole = inside.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom))
         val layout = setup.layout
-        val waiting = monitor?.snapshot?.activeEvents.orEmpty().count { it.reviewStatus == ReviewStatus.UNREVIEWED }
         when (val open = page) {
             null -> Column {
                 Tabs(tab, setup, monitor, actions, survey, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
                     onScan = newScan?.let { { if (setup.unsaved) leave { page = LIVE_SCAN } else page = LIVE_SCAN } },
                 )
                 HorizontalDivider(color = Rule)
-                TabBar(tab, waiting) { tab = it }
+                TabBar(tab, monitor?.toCheck.orEmpty().size, monitor?.missed.orEmpty().size) { tab = it }
             }
             LIVE_SCAN -> ScanScreen(
                 setup.room?.short,
@@ -171,7 +175,12 @@ fun NyangiApp(
             )
             // 앱이 꺼졌다 켜지면 재던 값은 남지 않으므로 감독 화면으로 돌아간다.
             SURVEY -> if (survey == null || layout == null) LaunchedEffect(Unit) { delay(1_000); close() } else {
-                SurveyScreen(layout, survey, waiting, actions::measureStop, actions::recheckSurvey, { actions.endSurvey(); close() }, close, whole)
+                SurveyScreen(
+                    layout, survey, monitor, actions::measureStop,
+                    // 붙인 결과를 바로 보고, 잘못 붙였으면 그 자리에서 뗀다.
+                    onPin = { eventId, device -> actions.pinDevice(eventId, device.key); under = SURVEY; page = eventId },
+                    actions::recheckSurvey, { actions.endSurvey(); close() }, close, whole,
+                )
             }
             ROOMS -> rooms(back, whole)
             NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); close() }, back, whole, newIn)
@@ -184,8 +193,8 @@ fun NyangiApp(
             }, back, whole)
             else -> {
                 val event = monitor?.snapshot?.run { activeEvents + recentEvents }?.firstOrNull { it.eventId == open }
-                if (event == null) LaunchedEffect(open) { close() } else {
-                    EventScreen(layout, monitor, event, { actions.review(event.eventId, it) }, close, whole)
+                if (event == null) LaunchedEffect(open) { closeEvent() } else {
+                    EventScreen(layout, monitor, event, { actions.review(event.eventId, it) }, { actions.unpin(event.eventId) }, closeEvent, whole)
                 }
             }
         }
@@ -259,7 +268,7 @@ private fun Tabs(
         monitor == null -> ConnectionScreen(null, actions::useServer, actions::useExample, onBack = null, modifier, setup) { onOpen(ROOMS) }
         tab == Tab.SENSORS -> SensorScreen(monitor, modifier)
         tab == Tab.RECORDS -> RecordScreen(monitor, onOpen, modifier)
-        else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, survey, { stops ->
+        else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, { onTab(Tab.RECORDS) }, survey, { stops ->
             if (stops != null) actions.startSurvey(stops)
             onOpen(SURVEY)
         }, flashed, modifier)
@@ -267,16 +276,23 @@ private fun Tabs(
 }
 
 @Composable
-private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = NavigationBar(containerColor = Night, tonalElevation = 0.dp) {
+private fun TabBar(selected: Tab, waiting: Int, missed: Int, onSelect: (Tab) -> Unit) = NavigationBar(containerColor = Night, tonalElevation = 0.dp) {
     for (t in Tab.entries) {
         NavigationBarItem(
             selected = t == selected,
             onClick = { onSelect(t) },
             // 다른 탭을 보는 동안 생긴 이벤트를 놓치지 않게 한다.
             icon = {
-                if (t == Tab.MONITOR && t != selected && waiting > 0) {
+                // 지금 확인할 것은 감독에 분홍으로, 놓친 것은 기록에 회색으로 붙인다.
+                val (count, word) = when (t) {
+                    Tab.MONITOR -> waiting to checkWord(waiting)
+                    Tab.RECORDS -> missed to missedWord(missed)
+                    else -> 0 to ""
+                }
+                if (t != selected && count > 0) {
                     BadgedBox({
-                        Badge(Modifier.semantics { contentDescription = "확인 전 이벤트 ${waiting}건" }, Now, NowInk) { Text("$waiting", style = MaterialTheme.typography.labelMedium) }
+                        val now = t == Tab.MONITOR
+                        Badge(Modifier.semantics { contentDescription = word }, if (now) Now else Frame, if (now) NowInk else Bright) { Text("$count", style = MaterialTheme.typography.labelMedium) }
                     }) { Icon(t.icon, null) }
                 } else {
                     Icon(t.icon, null)

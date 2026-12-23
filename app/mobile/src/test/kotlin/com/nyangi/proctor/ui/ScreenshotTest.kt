@@ -307,6 +307,85 @@ class ScreenshotTest {
     @Test fun records_detail() = shoot("records-detail", Samples.quiet, Samples.small, "기록", "교실 앞쪽")
     @Test fun choose_source() = shoot("connection-start", null)
 
+    /** 자리를 붙인 이벤트가 맨 앞에 있는 때. */
+    private val pinnedLead = Samples.pinned.run {
+        val event = snapshot.activeEvents.last()
+        copy(snapshot = snapshot.copy(activeEvents = listOf(event.copy(state = RfState.ALERT, reviewStatus = ReviewStatus.UNREVIEWED)), recentEvents = emptyList()))
+    }
+    @Test fun pinned_monitor() = shoot("monitor-48-pinned", Samples.pinned, Samples.large)
+    @Test
+    fun pinned_lead() {
+        shoot("monitor-48-pinned-lead", pinnedLead, Samples.large)
+        compose.onNodeWithText("1분 50초 전에 직접 잰 자리", substring = true).assertExists()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1500dp-420dpi")
+    fun pinned_detail() {
+        shoot("event-pinned-whole", pinnedLead, Samples.large, "B3 부근 확인 필요")
+        compose.onNodeWithText("1분 50초 전에 직접 잰 자리").assertExists()
+        compose.onNodeWithText("약 80%", substring = true).assertExists()
+        compose.onNodeWithText("확인된 것은 아닙니다", substring = true).assertExists()
+        compose.onNodeWithText("이 휴대폰에서만", substring = true).assertExists()
+        for (word in listOf("95%", "위치 추적", "위치 품질", "추정 위치입니다", "지나온 길")) compose.onNodeWithText(word, substring = true).assertDoesNotExist()
+    }
+
+    /** 끝난 이벤트의 자리는 몇 분 전이 아니라 시각으로 쓴다. */
+    @Test
+    fun pinned_ended() {
+        val missed = Samples.missed.run {
+            val event = snapshot.recentEvents.first()
+            copy(snapshot = snapshot.copy(recentEvents = listOf(event)), places = mapOf(event.eventId to Samples.pinned.places.values.first { it.pinned }))
+        }
+        shoot("event-pinned-ended", missed, Samples.large, "놓친 이벤트 1건")
+        compose.onNodeWithText("${clockTime(Samples.now - 110_000)}에 직접 잰 자리").assertExists()
+        compose.onNode(hasContentDescription("${clockTime(Samples.now - 110_000)}에 잰 자리", substring = true)).assertExists()
+    }
+
+    @Test
+    fun missed_monitor() {
+        shoot("monitor-48-missed", Samples.missed, Samples.large)
+        compose.onNodeWithContentDescription("놓친 이벤트 3건", useUnmergedTree = true).assertExists()
+        compose.onNodeWithText("놓친 이벤트 3건").performClick()
+        compose.onNodeWithText("확인하기 전에 끝났습니다", substring = true).assertExists()
+        compose.onRoot().captureRoboImage("build/screens/records-missed.png")
+        // 기록을 보고 있으면 같은 수를 탭에 또 붙이지 않는다.
+        compose.onNodeWithContentDescription("놓친 이벤트 3건", useUnmergedTree = true).assertDoesNotExist()
+    }
+
+    /** 지금 확인할 것이 있으면 놓친 것은 그 아래에 둔다. */
+    @Test
+    fun missed_below_alert() {
+        shoot("monitor-48-alert-missed", Samples.alert, Samples.large)
+        val lead = compose.onNodeWithText("확인함").fetchSemanticsNode().boundsInRoot
+        val missed = compose.onNodeWithText("놓친 이벤트 1건").fetchSemanticsNode().boundsInRoot
+        assertTrue(missed.top > lead.bottom)
+    }
+
+    @Test
+    fun all_checked() {
+        shoot("monitor-48-allChecked", Samples.allChecked, Samples.large)
+        compose.onNodeWithText("놓친 이벤트", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("기록").performClick()
+        compose.onNodeWithText("끝난 이벤트 3건, 모두 표시함").assertExists()
+    }
+
+    /** 감독 탭의 수와 기록 탭의 수는 겹치지 않는다. */
+    @Test
+    fun counts_mean_one_thing() {
+        shoot("badges", Samples.busy, Samples.large, "센서")
+        val waiting = Samples.busy.snapshot.activeEvents.count { it.reviewStatus == ReviewStatus.UNREVIEWED }
+        compose.onNodeWithContentDescription("확인할 이벤트 ${waiting}건", useUnmergedTree = true).assertExists()
+        compose.onNodeWithContentDescription("놓친 이벤트 1건", useUnmergedTree = true).assertExists()
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_missed() = shoot("tiny-missed", Samples.missed, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_pinned() = shoot("tiny-pinned", pinnedLead, Samples.large, "B3 부근 확인 필요")
+    @Test fun big_missed() = big("big-missed", Samples.missed, Samples.large)
+    @Test fun big_pinned() = big("big-pinned", pinnedLead, Samples.small, "B3 부근 확인 필요")
+
     @Test fun measure_large() = shoot("measure-48", Samples.quiet, Samples.large, "측정 경로")
     @Test fun measure_unknown() = shoot("measure-48-unknown", unknown, Samples.large, "측정 경로")
     @Test @Config(qualifiers = "w360dp-h780dp-480dpi")

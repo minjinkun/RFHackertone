@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -220,6 +221,22 @@ fun LineRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> U
 fun Modifier.ruled() = drawBehind {
     val y = size.height - 0.5.dp.toPx()
     drawLine(Rule, Offset(EdgePadding.toPx(), y), Offset(size.width - EdgePadding.toPx(), y), 1.dp.toPx())
+}
+
+/** 다른 것을 보는 동안에도 볼 이벤트가 있음을 알리는 줄. [now]면 지금 확인할 것이라 분홍이다. 제목 옆에 "예시"가 없는 화면에서는 [tag]로 알린다. */
+@Composable
+fun Notice(title: String, now: Boolean, onClick: () -> Unit, detail: String? = null, tag: String? = null) = Row(
+    Modifier.fillMaxWidth().clickable(onClickLabel = "보러 가기", onClick = onClick).background(Cell).heightIn(min = 48.dp)
+        .padding(start = EdgePadding, end = 12.dp, top = 8.dp, bottom = 8.dp),
+    horizontalArrangement = Arrangement.spacedBy(10.dp),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Sentence(title, color = if (now) Now else Bright, style = MaterialTheme.typography.titleMedium)
+        if (detail != null) Hint(detail)
+    }
+    if (tag != null) Tag(tag)
+    Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
 }
 
 /** 이름과 값이 양쪽에 있는 줄. */

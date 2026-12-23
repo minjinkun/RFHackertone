@@ -6,8 +6,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
@@ -42,6 +44,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
+import com.nyangi.proctor.core.Connection
+import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
@@ -68,6 +72,9 @@ fun RoomListScreen(
     onDelete: (RoomName) -> Unit,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** 이 목록이 감독 화면을 덮고 있는 동안에도 볼 이벤트가 있으면 알린다. 누르면 강의실은 그대로 두고 감독으로 간다. */
+    monitor: MonitorState? = null,
+    onMonitor: () -> Unit = {},
 ) {
     val rooms = setup.rooms
     var deleting by rememberSaveable { mutableStateOf(false) }
@@ -81,6 +88,14 @@ fun RoomListScreen(
                 Text(if (deleting) "완료" else "지우기", style = MaterialTheme.typography.labelLarge)
             }
         }
+        val waiting = monitor?.toCheck.orEmpty().size
+        val missed = monitor?.missed.orEmpty().size
+        if (waiting > 0) {
+            Notice(checkWord(waiting), now = monitor?.connection != Connection.LOST, onMonitor, tag = monitor?.sourceTag())
+        } else if (missed > 0) {
+            Notice(missedWord(missed), now = false, onMonitor, tag = monitor?.sourceTag())
+        }
+        if (waiting + missed > 0) Spacer(Modifier.height(12.dp))
         val schools = rooms.map { it.name.school }.distinctNames()
         val inSchool = rooms.filter { sameName(it.name.school, schools.pick(school)) }
         val buildings = inSchool.map { it.name.building }.distinctNames()

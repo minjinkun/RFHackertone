@@ -167,11 +167,21 @@ fun List<RfEvent>.byUrgency() = sortedWith(
     compareBy<RfEvent> { it.reviewStatus != ReviewStatus.UNREVIEWED }.thenByDescending { it.state }.thenByDescending { it.startedAt },
 )
 
-/** 같은 곳에서 온 확인 전 이벤트. 기기 하나가 센서와 대역마다 이벤트를 따로 만들 수 있다. */
+/** 진행 중이고 아직 확인하지 않은 이벤트. 끝난 것은 [MonitorState.missed]다. 두 수를 섞어 세지 않는다. */
+val MonitorState.toCheck get() = snapshot.activeEvents.filter { it.reviewStatus == ReviewStatus.UNREVIEWED }
+
+/** 어느 화면에서나 같은 뜻으로 쓰는 개수. */
+fun checkWord(count: Int) = "확인할 이벤트 ${count}건"
+fun missedWord(count: Int) = "놓친 이벤트 ${count}건"
+
+/**
+ * 같은 곳에서 온 확인 전 이벤트. 기기 하나가 센서와 대역마다 이벤트를 따로 만들 수 있다.
+ * 감독관이 붙인 자리는 신호로 확인된 것이 아니므로, 이름이 같아도 묶어서 한꺼번에 확인하게 하지 않는다.
+ */
 fun MonitorState.together(event: RfEvent): List<RfEvent> {
     val where = event.placeWord(places[event.eventId])
-    if (where == UNKNOWN_PLACE) return listOf(event)
-    return snapshot.activeEvents.filter { it.reviewStatus == ReviewStatus.UNREVIEWED && it.placeWord(places[it.eventId]) == where }
+    if (where == UNKNOWN_PLACE || places[event.eventId]?.pinned == true) return listOf(event)
+    return toCheck.filter { it.placeWord(places[it.eventId]) == where && places[it.eventId]?.pinned != true }
 }
 
 /** 이 위치를 마지막으로 확인한 시각. 서버가 끊겼으면 마지막 수신보다 나중일 수 없다. */
@@ -180,8 +190,8 @@ fun MonitorState.placeTime(place: Place): Long? {
     return listOfNotNull(place.measuredAt, received).minOrNull()
 }
 
-/** 지금 위치로 그려도 되는지. */
-fun MonitorState.isCurrent(place: Place) = connection != Connection.LOST && !place.stale
+/** 지금 위치로 그려도 되는지. 직접 재어 붙인 자리는 잰 뒤로 따라가지 않으므로 지금 위치가 아니다. */
+fun MonitorState.isCurrent(place: Place) = connection != Connection.LOST && !place.stale && !place.pinned
 
 /** 화면에서 교실을 부르는 이름. 학교는 고를 때만 보인다. */
 val RoomName.short get() = "$building $room"
