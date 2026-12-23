@@ -136,7 +136,7 @@ private fun Bands(band: BoardBand, onBand: (BoardBand) -> Unit) {
             RadioDot(on)
             Column(Modifier.weight(1f)) {
                 Text(if (one == BoardBand.BLE) "블루투스 (BLE)" else "2.4GHz 핫스팟", style = MaterialTheme.typography.titleMedium)
-                Hint(if (one == BoardBand.BLE) "들리는 기기를 모두 잽니다. 신호를 내지 않는 이어폰은 잡히지 않습니다" else "들리는 핫스팟과 공유기를 모두 잽니다")
+                Hint(if (one == BoardBand.BLE) "들리는 기기를 모두 잽니다. 신호를 내지 않는 이어폰은 잡히지 않습니다" else "들리는 핫스팟과 공유기를 모두 잽니다. 학교 와이파이는 뺍니다")
             }
         }
     }
@@ -145,7 +145,7 @@ private fun Bands(band: BoardBand, onBand: (BoardBand) -> Unit) {
 @Composable
 private fun Skips(band: BoardBand, onSkip: (Boolean) -> Unit) {
     SectionTitle("원래 있던 기기 빼기")
-    Hint(if (band == BoardBand.BLE) "이 휴대폰도 블루투스 신호를 냅니다. 재기 전에, 찾을 기기를 꺼 둔 채 누르세요. 주소가 바뀌는 기기는 15분쯤 뒤 다시 잡힐 수 있습니다" else "학교 공유기도 함께 잡힙니다. 재기 전에, 찾을 핫스팟을 꺼 둔 채 누르세요. 빠진 기기는 위치도 구하지 않습니다", Modifier.padding(horizontal = EdgePadding))
+    Hint(if (band == BoardBand.BLE) "이 휴대폰도 블루투스 신호를 냅니다. 재기 전에, 찾을 기기를 꺼 둔 채 누르세요. 주소가 바뀌는 기기는 15분쯤 뒤 다시 잡힐 수 있습니다" else "학교 와이파이 말고도 뺄 기기가 있을 때 씁니다. 재기 전에, 찾을 핫스팟을 꺼 둔 채 누르세요. 빠진 기기는 위치도 구하지 않습니다", Modifier.padding(horizontal = EdgePadding))
     Row(Modifier.padding(horizontal = EdgePadding, vertical = 10.dp), Arrangement.spacedBy(10.dp)) {
         MainButton("지금 들리는 기기 빼기", { onSkip(true) }, Modifier.weight(2f))
         SideButton("되돌리기", { onSkip(false) }, Modifier.weight(1f))
@@ -226,6 +226,6 @@ private fun BoardState.help() = when (this) {
     BoardState.NeedsPermission -> "허용해야 보드의 값을 읽을 수 있습니다"
     BoardState.Silent -> "대역을 바꾸면 몇 초 걸립니다. 계속 이러면 보드에 최신 hotspot_alarm 펌웨어를 넣어 주세요"
     is BoardState.Failed -> "$reason. 다시 연결하는 중입니다"
-    is BoardState.Searching -> if (band == BoardBand.BLE) "들리지 않아도 이어폰이 없다는 뜻은 아닙니다" else "5GHz 핫스팟은 들리지 않습니다"
+    is BoardState.Searching -> if (band == BoardBand.BLE) "들리지 않아도 이어폰이 없다는 뜻은 아닙니다" else "학교 와이파이는 뺐습니다. 5GHz 핫스팟은 들리지 않습니다"
     is BoardState.Hearing -> "가장 센 기기: ${name ?: "이름 없음"}" + devices?.let { ", 들리는 기기 ${it}대" }.orEmpty()
 }

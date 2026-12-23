@@ -58,7 +58,6 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
-import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -400,7 +399,7 @@ class LiveScanner(context: Context) : DeskScan {
                 val right = spot(s.tile, (i + 1f) / seats, 0.5f) ?: continue
                 val size = min(hypot(near[0] - back[0], near[1] - back[1]) * 0.8f, hypot(right[0] - left[0], right[1] - left[1]) / (name.length * 0.62f))
                 if (size < 14 * density) continue
-                names.draw(name, center[0], center[1], min(size, 30 * density), width, height, s.shown)
+                names.draw(name, center[0], center[1], min(size, 30 * density), width, height, s.shown * s.tile.kind.ink)
             }
         }
 
@@ -462,7 +461,7 @@ class LiveScanner(context: Context) : DeskScan {
             val here = plan.fix(picture.look)
             guide.saw(here)
             val guidance = guide.check(plan, here)
-            val layout = plan.grid?.toLayout()
+            val layout = plan.grid?.toLayout(guidance.blank)
             tiles = tilesOf(plan, guidance, layout)
             val sure = plan.desks.count { it.sure }
             tell {
@@ -509,8 +508,11 @@ class LiveScanner(context: Context) : DeskScan {
             val loose = plan.loose.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.FOUND) }
             // 확실한데도 구조도에 들지 못한 것은 창가 선반이나 교탁이라 그리지 않는다.
             val checking = plan.desks.filter { !it.sure && it !in plan.loose }.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.CHECKING) }
-            val unseen = guidance.unseen.filter { it.inside }.map { tile(-((it.u * 2).roundToInt() * 1000 + (it.v * 2).roundToInt()) - 1_000_000, it.u, it.v, it.width, TileKind.UNSEEN) }
-            return found + loose + checking + unseen
+            // 못 찾은 자리에도 책상이 있다고 보고 흐리게 깐다. 확인하는 중인 책상이 그 자리에 있으면 겹치지 않게 그쪽만 그린다.
+            val guessed = cells.filter { it.desk == null && it.row to it.col !in guidance.blank }
+                .filter { c -> plan.desks.none { hypot(it.u - c.u, it.v - c.v) < 0.5 } }
+                .map { tile(-1 - it.row * 100 - it.col, it.u, it.v, it.width, TileKind.GUESSED, names[it.row to it.col].orEmpty()) }
+            return found + loose + checking + guessed
         }
     }
 }

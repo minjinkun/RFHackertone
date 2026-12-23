@@ -8,8 +8,10 @@ data class Desk(
     val row: Int,
     val col: Int,
     val seats: Int = 1,
-    /** false면 자동 인식이 못 찾은 칸이다. 점선으로 그리고 좌석으로 세지 않는다. */
+    /** false면 책상이 없는 칸이다. 좌석으로 세지 않는다. */
     val found: Boolean = true,
+    /** 직접 보지 못했지만 있다고 보고 채운 책상. 좌석으로 세고 흐린 점선으로 그린다. */
+    val guessed: Boolean = false,
 )
 
 @Serializable
@@ -42,6 +44,9 @@ fun ClassroomLayout.seats(): List<Seat> {
     val start = width.runningFold(0, Int::plus)
     return real.flatMap { d -> List(d.seats) { i -> Seat("${'A' + d.row}${start[d.col] + i + 1}", d, i) } }
 }
+
+/** 짐작해서 채운 책상도 확인한 것으로 본다. 감독관이 구조도를 보고 저장하면 부른다. */
+fun ClassroomLayout.confirmed() = copy(desks = desks.map { it.copy(guessed = false) })
 
 /** 줄·칸 수를 바꾼다. 남는 칸의 책상과 통로, 책상 사이 거리는 그대로 둔다. */
 fun ClassroomLayout.resized(rows: Int, cols: Int): ClassroomLayout {

@@ -22,6 +22,7 @@ import argparse
 import json
 import os
 import secrets
+import shutil
 import sys
 import time
 from collections import Counter
@@ -33,26 +34,80 @@ import httpx
 import numpy as np
 
 THIS_DIR = Path(__file__).resolve().parent
+REPO_ROOT = THIS_DIR.parents[1]
 COLLECTOR_DIR = THIS_DIR / "collector"
+DEFAULT_CONFIG_PATH = THIS_DIR / "hackrf_live_config.json"
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 if str(COLLECTOR_DIR) not in sys.path:
     sys.path.insert(0, str(COLLECTOR_DIR))
 
+import measure_hackrf  # noqa: E402
 from hackrf_cue_model import CueResult, SpectralCueDetector, load_zip_file  # noqa: E402
-from measure_hackrf import BAND_BY_NAME, SWEEP, SweepStream  # noqa: E402
+from measure_hackrf import BAND_BY_NAME, SweepStream  # noqa: E402
 from replay_to_backend import (  # noqa: E402
     MESSAGES_PATH,
     MODEL_VERSION,
     PREDICTIONS_PATH,
     SESSION_PATH,
+    SNAPSHOT_PATH,
     _build_evidence,
     _display_score,
-    _ensure_session,
     _request,
     _stable_id,
     _utc_iso,
 )
+
+
+def find_hackrf_sweep(explicit: Path | None = None) -> Path:
+    """Locate hackrf_sweep(.exe) across CLI arg, env, repo, PATH, and Windows RF_Measure."""
+    candidates: list[Path] = []
+    if explicit is not None:
+        candidates.append(explicit)
+    if env_path := os.getenv("RF_HACKRF_SWEEP"):
+        candidates.append(Path(env_path))
+    candidates.append(COLLECTOR_DIR / "bin" / "hackrf_sweep.exe")
+    candidates.append(COLLECTOR_DIR / "bin" / "hackrf_sweep")
+    for name in ("hackrf_sweep.exe", "hackrf_sweep"):
+        found = shutil.which(name)
+        if found:
+            candidates.append(Path(found))
+    candidates.append(Path.home() / "Downloads" / "RF_Measure" / "bin" / "hackrf_sweep.exe")
+    candidates.append(Path("C:/Users/dongj/Downloads/RF_Measure/bin/hackrf_sweep.exe"))
+    for path in candidates:
+        if path.is_file():
+            return path
+    searched = ", ".join(str(p) for p in candidates)
+    raise FileNotFoundError(
+        "hackrf_sweep 실행 파일을 찾지 못했습니다. "
+        f"--sweep-bin 또는 RF_HACKRF_SWEEP를 지정하세요. (탐색 경로: {searched})"
+    )
+
+
+def default_server_url_from_repo() -> str | None:
+    """Read team built-in server address if app/mobile/src/main/assets/server.txt exists."""
+    server_txt = REPO_ROOT / "app" / "mobile" / "src" / "main" / "assets" / "server.txt"
+    if not server_txt.is_file():
+        return None
+    raw = server_txt.read_text(encoding="utf-8").strip()
+    if not raw:
+        return None
+    return raw if raw.startswith(("http://", "https://")) else f"http://{raw}"
+
+
+def load_saved_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save_config(values: dict[str, Any], path: Path = DEFAULT_CONFIG_PATH) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(values, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
 
 def _location_hint_for(cue: CueResult, band_name: str) -> str:
@@ -73,6 +128,7 @@ class BackendCuePublisher:
         sensor_id: str = "hackrf-pro-01",
         band_name: str = "2.4GHz",
         mode: str = "LIVE",
+        allow_derive: bool = True,
     ) -> None:
         self.client = client
         self.session_id = session_id
@@ -80,19 +136,64 @@ class BackendCuePublisher:
         self.sensor_id = sensor_id
         self.band_name = band_name
         self.mode = mode
+        self.allow_derive = allow_derive
+        self.event_source: str = "model"
         self.active_session: dict[str, Any] | None = None
         self.active_event: dict[str, Any] | None = None
         self.totals: Counter[str] = Counter()
 
     def ensure_started(self, started_at: str) -> None:
-        if self.active_session is None:
-            self.active_session = _ensure_session(
-                self.client,
-                self.session_id,
-                self.display_name,
-                started_at,
-                self.mode,
+        if self.active_session is not None:
+            return
+        snap_resp = _request(self.client, "GET", SNAPSHOT_PATH)
+        source = snap_resp.headers.get("X-RF-Event-Source") or "model"
+        if source != "model" and not self.allow_derive:
+            raise ValueError(f"B backend must run with RF_EVENT_SOURCE=model (got {source!r})")
+        self.event_source = source
+        if source != "model":
+            print(
+                f"[주의] 메인 서버가 RF_EVENT_SOURCE={source} 모드입니다. "
+                "예측 점수만 전송해 서버가 이벤트를 파생합니다. "
+                "(채널/FHSS 상세 힌트까지 보내려면 서버에 RF_EVENT_SOURCE=model 설정 권장)",
+                flush=True,
             )
+
+        current = snap_resp.json().get("session")
+        if current and current["session_id"] == self.session_id:
+            if current["status"] == "FINISHED" or current["mode"] != self.mode:
+                raise ValueError(f"Session {self.session_id} is already FINISHED or mode mismatch")
+            if current["status"] == "RUNNING":
+                self.active_session = current
+                return
+        elif current and current["status"] != "FINISHED":
+            # Reuse an already running session on a shared main server if session_id was not forced.
+            self.session_id = current["session_id"]
+            self.active_session = current
+            return
+
+        session = {
+            "session_id": self.session_id,
+            "display_name": self.display_name,
+            "mode": self.mode,
+            "status": "RUNNING",
+            "started_at": started_at,
+        }
+        _request(
+            self.client,
+            "PUT",
+            SESSION_PATH,
+            {
+                "session": session,
+                "sensors": [
+                    {
+                        "sensor_id": self.sensor_id,
+                        "display_name": "HackRF Pro",
+                        "location": "2.4GHz 스펙트럼 감시",
+                    }
+                ],
+            },
+        )
+        self.active_session = session
 
     def publish_window(
         self,
@@ -114,10 +215,15 @@ class BackendCuePublisher:
         else:
             rf_state = "NORMAL"
 
+        pred_band = (
+            "BLE"
+            if self.event_source != "model" and cue.signal_class == "WIDEBAND_FHSS_CANDIDATE"
+            else self.band_name
+        )
         pred_batch = [
             {
                 "sensor_id": self.sensor_id,
-                "band_name": self.band_name,
+                "band_name": pred_band,
                 "timestamp": now,
                 "anomaly_score": disp_score,
                 "state": rf_state,
@@ -127,6 +233,9 @@ class BackendCuePublisher:
         counts = _request(self.client, "POST", PREDICTIONS_PATH, pred_batch).json()
         self.totals["predictions"] += 1
         self.totals.update(counts)
+
+        if self.event_source != "model":
+            return rf_state
 
         if rf_state == "ALERT":
             started_at = self.active_event["started_at"] if self.active_event else now
@@ -231,8 +340,9 @@ class BackendCuePublisher:
 
 
 def run_live_stream(args: argparse.Namespace) -> dict[str, Any]:
-    if not SWEEP.is_file():
-        raise FileNotFoundError(f"hackrf_sweep.exe 없음: {SWEEP}")
+    sweep_path = find_hackrf_sweep(getattr(args, "sweep_bin", None))
+    measure_hackrf.SWEEP = sweep_path
+    print(f"[HackRF 도구 확인] {sweep_path}", flush=True)
     preset = BAND_BY_NAME["2.4g"]
     det = SpectralCueDetector(use_v2_features=True)
     baseline_rows: list[dict[str, Any]] = []
@@ -250,7 +360,7 @@ def run_live_stream(args: argparse.Namespace) -> dict[str, Any]:
         )
 
     sid = args.session_id or f"hackrf-live-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}-{secrets.token_hex(3)}"
-    token = os.getenv("RF_INGEST_TOKEN")
+    token = getattr(args, "token", None) or os.getenv("RF_INGEST_TOKEN")
     headers = {"Authorization": f"Bearer {token}"} if token else {}
 
     with httpx.Client(base_url=args.url, headers=headers, trust_env=False, timeout=5.0) as client:
@@ -261,6 +371,7 @@ def run_live_stream(args: argparse.Namespace) -> dict[str, Any]:
             sensor_id=args.sensor_id,
             band_name="2.4GHz",
             mode="LIVE",
+            allow_derive=True,
         )
         wid = 0
         summary: dict[str, Any] = {"session_id": sid, "counts": {}}
@@ -328,20 +439,45 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Live HackRF Pro anomaly detector streaming band/channel cues to B backend"
     )
-    parser.add_argument("--url", required=True, help="B backend base URL (e.g. http://192.168.0.10:8000)")
-    parser.add_argument("--zone", default="classroom", help="Classroom or sensor zone name")
-    parser.add_argument("--sensor-id", default="hackrf-pro-01", help="Sensor ID reported to B")
+    parser.add_argument("--url", help="B backend base URL (loaded from saved config if omitted)")
+    parser.add_argument("--token", help="Optional ingest Bearer token (or RF_INGEST_TOKEN env)")
+    parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="Saved JSON config path")
+    parser.add_argument("--sweep-bin", type=Path, help="Explicit path to hackrf_sweep(.exe)")
+    parser.add_argument("--zone", default=None, help="Classroom or sensor zone name")
+    parser.add_argument("--sensor-id", default=None, help="Sensor ID reported to B")
     parser.add_argument("--display-name", help="Optional session display name on dashboard")
     parser.add_argument("--session-id", help="Optional custom session_id")
-    parser.add_argument("--window", type=int, default=10, help="Window length in seconds (default 10)")
-    parser.add_argument("--baseline-windows", type=int, default=6, help="Initial normal windows for baseline (default 6)")
+    parser.add_argument("--window", type=int, default=None, help="Window length in seconds (default 10)")
+    parser.add_argument("--baseline-windows", type=int, default=None, help="Initial normal windows for baseline (default 6)")
     parser.add_argument("--baseline-zip", type=Path, help="Optional measured_v2 ZIP to load baseline immediately")
-    parser.add_argument("--lna", type=int, default=24, help="LNA gain dB (default 24)")
-    parser.add_argument("--vga", type=int, default=24, help="VGA gain dB (default 24)")
+    parser.add_argument("--lna", type=int, default=None, help="LNA gain dB (default 24)")
+    parser.add_argument("--vga", type=int, default=None, help="VGA gain dB (default 24)")
     parser.add_argument("--amp", action="store_true", help="Enable internal +14dB RF amp")
     parser.add_argument("--max-windows", type=int, default=0, help="Stop after N windows (0 = run until Ctrl+C)")
     parser.add_argument("--end-session", action="store_true", help="Mark session FINISHED when stopped")
     args = parser.parse_args(argv)
+
+    saved = load_saved_config(args.config)
+    args.url = args.url or saved.get("server_url") or default_server_url_from_repo()
+    if not args.url:
+        parser.error("--url is required (or save server_url via start_demo.py)")
+    args.token = args.token or saved.get("ingest_token") or os.getenv("RF_INGEST_TOKEN")
+    args.zone = args.zone or saved.get("zone") or "classroom"
+    args.sensor_id = args.sensor_id or saved.get("sensor_id") or "hackrf-pro-01"
+    args.window = args.window if args.window is not None else int(saved.get("window", 10))
+    args.baseline_windows = (
+        args.baseline_windows
+        if args.baseline_windows is not None
+        else int(saved.get("baseline_windows", 6))
+    )
+    args.lna = args.lna if args.lna is not None else int(saved.get("lna", 24))
+    args.vga = args.vga if args.vga is not None else int(saved.get("vga", 24))
+    if not args.amp and saved.get("amp"):
+        args.amp = True
+    if args.baseline_zip is None and saved.get("baseline_zip"):
+        candidate = Path(saved["baseline_zip"])
+        if candidate.is_file():
+            args.baseline_zip = candidate
 
     summary = run_live_stream(args)
     print(json.dumps(summary, ensure_ascii=False, indent=2))

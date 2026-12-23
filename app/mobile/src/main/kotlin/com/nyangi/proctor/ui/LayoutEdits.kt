@@ -21,11 +21,11 @@ private fun ClassroomLayout.with(desk: Desk): ClassroomLayout {
 }
 
 /** 책상이면 빼고, 빈 칸이면 책상을 놓는다. */
-fun ClassroomLayout.toggleDesk(row: Int, col: Int) = deskAt(row, col).let { with(it.copy(found = !it.found)) }
+fun ClassroomLayout.toggleDesk(row: Int, col: Int) = deskAt(row, col).let { with(it.copy(found = !it.found, guessed = false)) }
 
 /** 좌석 수를 1석부터 [MAX_SEATS]석까지 돌아가며 바꾼다. 빈 칸이면 책상부터 놓는다. */
 fun ClassroomLayout.nextSeats(row: Int, col: Int) = deskAt(row, col).let {
-    with(if (it.found) it.copy(seats = it.seats % MAX_SEATS + 1) else it.copy(found = true))
+    with(if (it.found) it.copy(seats = it.seats % MAX_SEATS + 1, guessed = false) else it.copy(found = true))
 }
 
 fun ClassroomLayout.allSeats(seats: Int) = copy(desks = desks.map { it.copy(seats = seats) })
@@ -50,13 +50,16 @@ fun ClassroomLayout.desksOf(strip: Strip) =
     if (strip.isRow) List(cols) { deskAt(strip.index, it) } else List(rows) { deskAt(it, strip.index) }
 
 /** 줄이나 칸 전체에 책상을 놓거나([found]) 모두 뺀다. */
-fun ClassroomLayout.fill(strip: Strip, found: Boolean) = desksOf(strip).fold(this) { room, desk -> room.with(desk.copy(found = found)) }
+fun ClassroomLayout.fill(strip: Strip, found: Boolean) = desksOf(strip).fold(this) { room, desk -> room.with(desk.copy(found = found, guessed = false)) }
 
 /** 책상이 없는 칸의 수. */
 fun ClassroomLayout.gaps() = rows * cols - desks.count { it.found }
 
 /** 빈 칸에 모두 책상을 놓는다. */
-fun ClassroomLayout.fillGaps() = (0 until rows).fold(this) { room, row -> room.fill(Strip(true, row), true) }
+fun ClassroomLayout.fillGaps() = List(rows * cols) { deskAt(it / cols, it % cols) }.filterNot { it.found }.fold(this) { room, desk -> room.with(desk.copy(found = true)) }
+
+/** 있다고 보고 채운 책상의 수. */
+fun ClassroomLayout.guesses() = desks.count { it.found && it.guessed }
 
 /** [strip]의 바로 앞(교탁 쪽)이나 왼쪽, [after]면 뒤나 오른쪽에 책상으로 채운 줄이나 칸을 끼운다. */
 fun ClassroomLayout.insert(strip: Strip, after: Boolean): ClassroomLayout {

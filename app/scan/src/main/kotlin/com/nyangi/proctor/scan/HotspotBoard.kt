@@ -84,6 +84,8 @@ data class BoardSighting(
     val rssiDbm: Int,
     /** 들은 때(밀리초). [SystemClock.elapsedRealtime]과 같은 시계다. */
     val atMs: Long,
+    /** BLE는 0 */
+    val channel: Int = 0,
 )
 
 /** 들을 대역과, 가장 센 기기가 이 세기 이상이면 경보를 내는 기준(dBm). */
@@ -117,10 +119,12 @@ class HotspotBoard internal constructor(
     target: BoardTarget,
     private val now: () -> Long,
     private val io: CoroutineDispatcher,
+    /** 핫스팟 대역에서 가장 센 기기와 경보를 정할 때 뺄 이름. null이면 보드가 정한 대로 쓴다. [sightings]에서는 빼지 않는다. */
+    private val ignored: ((name: String) -> Boolean)? = null,
     private val onAlarm: (on: Boolean, lateMs: Long) -> Unit = { _, _ -> },
 ) {
-    constructor(context: Context, target: BoardTarget) :
-        this(AndroidBoardUsb(context.applicationContext), target, SystemClock::elapsedRealtime, Dispatchers.IO, { on, late -> Log.i("HotspotBoard", "alarm=$on late=${late}ms") })
+    constructor(context: Context, target: BoardTarget, ignored: ((name: String) -> Boolean)? = null) :
+        this(AndroidBoardUsb(context.applicationContext), target, SystemClock::elapsedRealtime, Dispatchers.IO, ignored, { on, late -> Log.i("HotspotBoard", "alarm=$on late=${late}ms") })
 
     private val running = AtomicBoolean()
     private val _state = MutableStateFlow<BoardState>(BoardState.Unplugged)
@@ -185,6 +189,7 @@ class HotspotBoard internal constructor(
         var sent: BoardTarget? = null
         var fastest: Long? = null
         var boardAt = 0L
+        val loudest = ignored?.let(::LoudestDevice)
         while (true) {
             yield()
             val said = lines.add(buffer, port.read(buffer)).mapNotNull(::boardMessage)
@@ -208,10 +213,12 @@ class HotspotBoard internal constructor(
                 } else if (message.names != null) {
                     names = names + message.names
                 } else if (message.seen != null) {
-                    _sightings.tryEmit(message.sightings(heardAt - late))
+                    val heard = message.sightings(heardAt - late)
+                    if (target.band == BoardBand.HOTSPOT) loudest?.add(heard)
+                    _sightings.tryEmit(heard)
                 } else if (message.firmware == null || message.firmware < LISTS_ALL) {
                     if (message.state() != null) _state.value = BoardState.Silent
-                } else message.state()?.let {
+                } else message.state()?.let { if (loudest != null && target.band == BoardBand.HOTSPOT) loudest.state(heardAt - late, target.alertDbm, names) else it }?.let {
                     if (it is BoardState.Hearing && it.alarm != (_state.value as? BoardState.Hearing)?.alarm) onAlarm(it.alarm, late)
                     _state.value = if (it is BoardState.Hearing) it.copy(lateMs = late) else it
                 }
@@ -277,7 +284,7 @@ internal data class BoardMessage(
     }
 
     /** 값이 빠진 기기는 0으로 채우지 않고 뺀다. */
-    fun sightings(sentAtMs: Long) = seen.orEmpty().mapNotNull { runCatching { BoardSighting(it[0].content, band(), it[1].int, sentAtMs - it[3].long) }.getOrNull() }
+    fun sightings(sentAtMs: Long) = seen.orEmpty().mapNotNull { runCatching { BoardSighting(it[0].content, band(), it[1].int, sentAtMs - it[3].long, it[2].int) }.getOrNull() }
 
     /** 보드가 알려주지 않은 값은 맞는 것으로 본다. */
     fun agreesWith(target: BoardTarget) = band() == target.band && ssid.isNullOrEmpty() && focus.isNullOrEmpty() && (limit == null || limit == target.alertDbm)

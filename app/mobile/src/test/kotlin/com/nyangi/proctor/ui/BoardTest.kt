@@ -25,7 +25,9 @@ import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.Strength
 import com.nyangi.proctor.data.strengthOf
 import com.nyangi.proctor.data.problem
+import com.nyangi.proctor.data.isSchoolWifi
 import com.nyangi.proctor.data.readings
+import com.nyangi.proctor.data.withoutSchool
 import com.nyangi.proctor.data.suggestedBoardCue
 import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.BoardSighting
@@ -134,6 +136,14 @@ class BoardTest {
     @Test fun strengthIgnoresGapsAndRefusesMostlySilence() {
         assertEquals(Strength(-50, -58, -42), strengthOf(List(100) { if (it % 5 == 0) null else -(40 + it % 21) }))
         assertNull(strengthOf(List(100) { if (it < 60) null else -50 }))
+    }
+
+    @Test fun schoolWifiIsLeftOutByName() {
+        for (name in listOf("eduroam", "sejong", "sejong-guest", "sejong-help", "[LG_CeilingCassette A/C]005d")) assertEquals(name, true, isSchoolWifi(name))
+        for (name in listOf("ms1234", "sejong 학생 폰", "iPhone", "305", "AndroidHotspot1234")) assertEquals(name, false, isSchoolWifi(name))
+        val heard = listOf("a", "b", "c").map { BoardSighting(it, BoardBand.HOTSPOT, -50, 0) } + BoardSighting("a", BoardBand.BLE, -50, 0)
+        val left = heard.withoutSchool(mapOf("a" to "eduroam", "b" to "ms1234")::get)
+        assertEquals(listOf("b", "c", "a"), left.map { it.id })
     }
 
     @Test fun everyDeviceGetsItsOwnReading() {
