@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.scanPermissions
@@ -50,10 +51,10 @@ fun Set<ScanProblem>.guide() =
 
 const val SLOW_WIFI = "Wi-Fi 검색이 제한돼 있어 오래 걸릴 수 있습니다. 개발자 옵션에서 끌 수 있습니다"
 
-/** 재는 동안 하는 말. 최소 시간이 지나면 왜 더 기다리는지 말한다. */
+/** 점검하며 재는 동안 하는 말. 최소 시간이 지나면 왜 더 기다리는지 말한다. */
 fun waitGuide(elapsed: Long) =
-    if (elapsed < SurveyState.LEAST_SECONDS) "이 자리에 가만히 서 있어 주세요. ${SurveyState.LEAST_SECONDS}초 넘게 걸립니다"
-    else "Wi-Fi 결과를 기다립니다. 길면 ${SurveyState.MOST_SECONDS}초까지 걸립니다"
+    if (elapsed < RoomCheck.LEAST_SECONDS) "이 자리에 가만히 서 있어 주세요. ${RoomCheck.LEAST_SECONDS}초 넘게 걸립니다"
+    else "Wi-Fi 결과를 기다립니다. 길면 ${RoomCheck.MOST_SECONDS}초까지 걸립니다"
 
 /** 재기 시작한 뒤 지난 시간(초). 재지 않을 때는 0이다. */
 @Composable
@@ -71,7 +72,7 @@ fun elapsedSeconds(measuring: Boolean, startedAt: Long?, clock: () -> Long): Lon
 /** 큰 글자 아래의 선. 재는 동안에는 최소 시간까지 차오른다. 굵기가 달라져도 아래의 구조도가 밀리지 않게 높이는 같다. */
 @Composable
 fun MeasureLine(measuring: Boolean, elapsed: Long) = Box(Modifier.fillMaxWidth().height(4.dp)) {
-    if (measuring) LinearProgressIndicator({ elapsed / SurveyState.LEAST_SECONDS.toFloat() }, Modifier.fillMaxWidth(), color = Bright, trackColor = Cell, gapSize = 0.dp, drawStopIndicator = {})
+    if (measuring) LinearProgressIndicator({ elapsed / SurveyState.SECONDS.toFloat() }, Modifier.fillMaxWidth(), color = Bright, trackColor = Cell, gapSize = 0.dp, drawStopIndicator = {})
     else HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
 }
 

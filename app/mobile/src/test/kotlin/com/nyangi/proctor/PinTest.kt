@@ -19,7 +19,6 @@ import com.nyangi.proctor.place.withPins
 import com.nyangi.proctor.route.metersOf
 import com.nyangi.proctor.route.planMeasurement
 import com.nyangi.proctor.scan.DeviceReading
-import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
 import java.time.Instant
@@ -28,8 +27,8 @@ import kotlin.math.hypot
 import kotlin.math.log10
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -49,7 +48,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 
-/** 휴대폰으로 재어 찾은 자리를 이벤트에 붙이는 일. */
+/** 직접 재어 찾은 자리를 이벤트에 붙이는 일. */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
 class PinTest {
@@ -81,8 +80,8 @@ class PinTest {
 
     private var device = GridPoint(2f, 2f)
     private val meter = object : SignalMeter {
-        override fun problems() = emptySet<ScanProblem>()
-        override suspend fun run() = awaitCancellation()
+        override val problem = flowOf(null)
+        override fun askPermission() = Unit
         override suspend fun measure(zoneId: String) = ZoneMeasurement("", Instant.EPOCH, 10_000, 2, emptySet(), listOf(heard(device, stops[zoneId.toInt()])))
     }
 

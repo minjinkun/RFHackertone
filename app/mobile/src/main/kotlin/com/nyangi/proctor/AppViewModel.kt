@@ -1,6 +1,7 @@
 package com.nyangi.proctor
 
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -22,10 +23,13 @@ import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.SurveyState
+import com.nyangi.proctor.core.WalkPhase
+import com.nyangi.proctor.core.WalkState
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
+import com.nyangi.proctor.data.BoardWatch
 import com.nyangi.proctor.data.CheckMemory
 import com.nyangi.proctor.data.ExampleSource
 import com.nyangi.proctor.data.Feed
@@ -35,6 +39,7 @@ import com.nyangi.proctor.data.MonitorSource
 import com.nyangi.proctor.data.Problem
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.data.RoomListener
 import com.nyangi.proctor.data.RoomShare
 import com.nyangi.proctor.data.SCHEMA_VERSION
 import com.nyangi.proctor.data.ServerSource
@@ -45,10 +50,18 @@ import com.nyangi.proctor.data.Summary
 import com.nyangi.proctor.data.SystemInfo
 import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.exampleScale
+import com.nyangi.proctor.data.Heard
+import com.nyangi.proctor.data.StepSource
+import com.nyangi.proctor.data.WalkRecord
 import com.nyangi.proctor.data.findDevices
+import com.nyangi.proctor.data.locate
+import com.nyangi.proctor.data.toJson
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
 import com.nyangi.proctor.place.withPins
+import com.nyangi.proctor.route.Step
+import com.nyangi.proctor.route.WalkPath
+import com.nyangi.proctor.route.walkStops
 import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
@@ -60,6 +73,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -82,6 +96,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 
+/** 지나갈 곳에 이만큼(m) 다가가면 지난 것으로 본다. */
+private const val NEAR_M = .7
+
 class AppViewModel(
     private val saved: SharedPreferences,
     val camera: PhotoCamera,
@@ -90,12 +107,19 @@ class AppViewModel(
     /** 휴대폰 하나로 위치를 찾는 방식이 정해지면 여기에 넣는다. */
     private val phoneLocation: LocationSource? = null,
     private val meter: SignalMeter? = null,
+    /** 화면에 보여 줄 ESP32 감시. 보통 [meter]와 같은 것이다. */
+    val board: BoardWatch? = null,
+    private val stepping: StepSource? = null,
+    /** 걸으면서 잰 기록을 이름과 함께 남긴다. */
+    private val keepWalk: (String, String) -> Unit = { _, _ -> },
     /** 앱에 처음부터 들어 있는 강의실. */
     private val known: List<SavedRoom> = emptyList(),
     /** 앱에 넣어 둔 서버 주소. 있으면 주소를 묻지 않고 바로 연결한다. */
     private val builtInServer: String? = null,
     private val clock: () -> Long = System::currentTimeMillis,
-    /** 시험 전에 점검한 것. [meter]와 같은 비밀값을 써야 기기를 알아본다. */
+    /** 시험 전에 들리는 신호를 모두 듣는 장치. 없으면 점검을 내놓지 않는다. */
+    private val listener: RoomListener? = null,
+    /** 시험 전에 점검한 것. [meter]와 [listener]가 같은 비밀값을 써야 기기를 알아본다. */
     private val checks: CheckMemory = CheckMemory(saved, clock),
 ) : ViewModel(), AppActions {
 
@@ -284,13 +308,14 @@ class AppViewModel(
     private var surveying: Job? = null
     private var scanning: Job? = null
     private var measuring: Job? = null
+    private var walkPath: WalkPath? = null
 
     override fun startSurvey(stops: List<GridPoint>) {
         endSurvey()
         val layout = _setup.value.layout ?: return
         if (meter == null || stops.size < SurveyState.MIN_STOPS) return
         _survey.value = SurveyState(stops)
-        recheckSurvey()
+        scanning = viewModelScope.launch { meter.problem.collect { p -> _survey.update { it?.copy(problem = p) } } }
         // 지점의 번호와 좌표는 이 구조도의 것이다. 구조도가 바뀌면 이어서 잴 수 없다.
         surveying = viewModelScope.launch {
             _setup.first { it.layout != layout }
@@ -299,58 +324,112 @@ class AppViewModel(
     }
 
     override fun recheckSurvey() {
-        val meter = meter ?: return
-        if (_survey.value == null) return
-        val problems = listen(meter)
-        _survey.update { it?.copy(problems = problems) }
+        meter?.askPermission()
     }
 
-    /** 권한이 있으면 신호를 듣기 시작한다. 재기와 점검이 스캔 하나를 나눠 쓴다. */
-    private fun listen(meter: SignalMeter): Set<ScanProblem> {
-        val problems = meter.problems()
-        val last = scanning
-        if (ScanProblem.PERMISSION !in problems && last?.isActive != true) scanning = viewModelScope.launch {
+    /** 권한이 있으면 점검할 신호를 듣기 시작한다. */
+    private fun listen(listener: RoomListener): Set<ScanProblem> {
+        val problems = listener.problems()
+        val last = listening
+        if (ScanProblem.PERMISSION !in problems && last?.isActive != true) listening = viewModelScope.launch {
             last?.join()
-            meter.run()
+            listener.run()
         }
         return problems
     }
 
     override fun measureStop(stop: Int) {
         val now = _survey.value ?: return
-        if (stop !in now.stops.indices || now.measuring != null) return
-        recheckSurvey()
-        val meter = meter?.takeIf { scanning?.isActive == true } ?: return
+        val meter = meter ?: return
+        if (stop !in now.stops.indices || now.measuring != null || now.problem != null) return
         val layout = _setup.value.layout ?: return
         _survey.update { it?.copy(measuring = stop, startedAt = clock(), error = null) }
         measuring = viewModelScope.launch {
             val zone = meter.measure("$stop")
             if (zone.unmeasured.containsAll(SignalKind.entries)) {
-                val message = "신호를 재지 못했습니다. 블루투스와 Wi-Fi를 켜고 다시 재 주세요."
-                _survey.update { it?.copy(measuring = null, startedAt = null, error = message, problems = meter.problems()) }
+                val message = "핫스팟 신호가 자주 끊겨 재지 못했습니다. 보드와 핫스팟을 확인하고 다시 재 주세요."
+                _survey.update { it?.copy(measuring = null, startedAt = null, error = message) }
                 return@launch
             }
             zones[stop] = zone
             val soFar = zones.toMap()
-            val before = checks.baseline()
+            val before = if (canCheck) checks.baseline() else null
             val devices = withContext(Dispatchers.Default) { layout.findDevices(now.stops, soFar, clock(), before) }
             _survey.update { it?.copy(measured = soFar.keys, measuring = null, startedAt = null, devices = devices) }
         }
     }
 
+    override fun prepareWalk(backOpen: Boolean) {
+        val layout = _setup.value.layout ?: return
+        val stops = layout.walkStops(backOpen) ?: return
+        if (stepping?.available != true) return _survey.update { it?.copy(error = "이 휴대폰에는 걸음을 셀 센서가 없습니다. 번호마다 멈춰서 재 주세요.") }
+        val path = WalkPath(layout, stops)
+        if (path.points.size < 2) return _survey.update { it?.copy(error = "이 구조도에서는 걸을 길을 만들 수 없습니다. 통로를 확인해 주세요.") }
+        startSurvey(stops)
+        walkPath = path
+        _survey.update { it?.copy(walk = WalkState(path.points, path.meters, backOpen)) }
+    }
+
+    override fun startWalk() {
+        val now = _survey.value ?: return
+        val (meter, stepping, path) = Triple(meter ?: return, stepping ?: return, walkPath ?: return)
+        if (now.walk?.phase != WalkPhase.READY || now.problem != null) return
+        val layout = _setup.value.layout ?: return
+        val steps = mutableListOf<Step>()
+        val heard = mutableListOf<Heard>()
+        val startMs = SystemClock.elapsedRealtime()
+        val name = "walk-${clock()}"
+        _survey.update { it?.copy(walk = it.walk?.copy(phase = WalkPhase.WALKING, position = path.points.first()), measured = setOf(0), error = null) }
+
+        suspend fun work(finished: Boolean) {
+            val record = WalkRecord(startMs, steps.toList(), heard.toList())
+            val result = withContext(Dispatchers.Default) {
+                layout.locate(path, record, finished, clock(), meter::reading).also { keepWalk(name, record.toJson(layout, path, it)) }
+            }
+            val walked = result.track.meters.lastOrNull() ?: 0.0
+            _survey.update { s ->
+                s?.copy(
+                    devices = result.devices, error = result.error,
+                    measured = if (finished) s.stops.indices.toSet() else path.stopMeters.indices.filter { path.stopMeters[it] <= walked + NEAR_M }.toSet(),
+                    walk = s.walk?.copy(
+                        phase = if (finished) WalkPhase.DONE else s.walk.phase,
+                        position = path.pointAt(walked), walkedM = walked, steps = record.steps.size, spots = result.spots,
+                    ),
+                )
+            }
+        }
+        measuring = viewModelScope.launch {
+            val listening = listOf(
+                launch { stepping.steps.collect { steps += it } },
+                launch { meter.heard.collect { heard += it } },
+            )
+            val following = launch {
+                while (true) {
+                    delay(1_000)
+                    work(finished = false)
+                }
+            }
+            _survey.first { it?.walk?.phase != WalkPhase.WALKING }
+            following.cancelAndJoin()
+            // 마지막 걸음과 신호는 조금 늦게 온다.
+            delay(300)
+            listening.forEach { it.cancel() }
+            work(finished = true)
+        }
+    }
+
+    override fun finishWalk() = _survey.update { s -> if (s?.walk?.phase == WalkPhase.WALKING) s.copy(walk = s.walk.copy(phase = WalkPhase.WORKING)) else s }
+
     override fun endSurvey() {
         measuring?.cancel()
+        scanning?.cancel()
         zones.clear()
         _survey.value = null
         surveying?.cancel()
-        stopListening()
     }
 
-    private fun stopListening() {
-        if (_survey.value == null && !checkOpen) scanning?.cancel()
-    }
-
-    private var checkOpen = false
+    val canCheck = listener != null
+    private var listening: Job? = null
     private var checking: Job? = null
     private val _check = MutableStateFlow(remembered())
     val check: StateFlow<RoomCheck> = _check.asStateFlow()
@@ -358,9 +437,7 @@ class AppViewModel(
     private fun remembered() = checks.baseline()?.let { RoomCheck(it.spots, it.at, it.keys.size, unmeasured = SignalKind.entries.toSet() - it.kinds) } ?: RoomCheck()
 
     override fun openCheck() {
-        val meter = meter ?: return
-        checkOpen = true
-        val problems = listen(meter)
+        val problems = listen(listener ?: return)
         // 화면을 열어 둔 채 시간이 지나 지워진 것은 화면에서도 지운다.
         _check.update { (if (checks.baseline() == null) RoomCheck() else it).copy(problems = problems, measuring = it.measuring, startedAt = it.startedAt) }
     }
@@ -368,13 +445,13 @@ class AppViewModel(
     override fun measureCheck() {
         if (_check.value.measuring) return
         openCheck()
-        val meter = meter?.takeIf { scanning?.isActive == true } ?: return
+        val listener = listener?.takeIf { listening?.isActive == true } ?: return
         _check.update { it.copy(measuring = true, startedAt = clock(), error = null) }
         checking = viewModelScope.launch {
-            val zone = meter.measure("check")
+            val zone = listener.measure("check")
             if (zone.unmeasured.containsAll(SignalKind.entries)) {
                 val message = "신호를 재지 못했습니다. 블루투스와 Wi-Fi를 켜고 다시 재 주세요."
-                _check.update { it.copy(measuring = false, startedAt = null, error = message, problems = meter.problems()) }
+                _check.update { it.copy(measuring = false, startedAt = null, error = message, problems = listener.problems()) }
                 return@launch
             }
             val now = checks.add(zone)
@@ -389,10 +466,9 @@ class AppViewModel(
     }
 
     override fun closeCheck() {
-        checkOpen = false
         checking?.cancel()
+        listening?.cancel()
         _check.update { it.copy(measuring = false, startedAt = null, error = null) }
-        stopListening()
     }
 
     override fun clearCheck() {
