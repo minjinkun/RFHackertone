@@ -46,11 +46,12 @@ import com.nyangi.proctor.data.SessionMode
 
 @Composable
 fun MonitorScreen(
-    layout: ClassroomLayout,
+    layout: ClassroomLayout?,
     monitor: MonitorState,
     onEvent: (String) -> Unit,
     onReview: (String, ReviewAction) -> Unit,
     onConnection: () -> Unit,
+    onRoom: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val events = monitor.snapshot.activeEvents.byUrgency()
@@ -58,21 +59,34 @@ fun MonitorScreen(
     Column(modifier.fillMaxSize()) {
         Header(layout, monitor, onConnection)
         ConnectionBand(monitor)
-        SeatMap(
-            layout,
-            monitor.spots(),
-            Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-            live = monitor.connection != Connection.LOST,
-            zoomable = true,
-            onSpot = onEvent,
-        )
-        if (lead != null) LeadEvent(lead, monitor, { onEvent(lead.eventId) }, { onReview(lead.eventId, ReviewAction.ACKNOWLEDGE) })
-        if (events.isEmpty()) Quiet(monitor) else EventRows(events - setOfNotNull(lead), monitor, onEvent)
+        if (layout == null) {
+            Column(Modifier.weight(1f).padding(EdgePadding), Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                Text("책상 구조도가 없습니다", style = MaterialTheme.typography.titleLarge)
+                Hint("구조도를 만들면 어느 자리를 볼지 여기에 표시합니다. 없어도 아래에서 이벤트는 볼 수 있습니다.")
+                SideButton("구조도 만들기", onRoom)
+            }
+        } else {
+            SeatMap(
+                layout,
+                monitor.spots(),
+                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                live = monitor.connection != Connection.LOST,
+                zoomable = true,
+                onSpot = onEvent,
+            )
+        }
+        if (lead != null) {
+            val group = monitor.together(lead)
+            LeadEvent(lead, monitor, group.size, { onEvent(lead.eventId) }) {
+                group.forEach { onReview(it.eventId, ReviewAction.ACKNOWLEDGE) }
+            }
+        }
+        if (events.isEmpty()) Quiet(monitor, onConnection) else EventRows(events - setOfNotNull(lead), monitor, onEvent)
     }
 }
 
 @Composable
-private fun Header(layout: ClassroomLayout, monitor: MonitorState, onConnection: () -> Unit) {
+private fun Header(layout: ClassroomLayout?, monitor: MonitorState, onConnection: () -> Unit) {
     Column(Modifier.padding(top = 10.dp)) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = EdgePadding),
@@ -80,14 +94,14 @@ private fun Header(layout: ClassroomLayout, monitor: MonitorState, onConnection:
             Alignment.CenterVertically,
         ) {
             Text(
-                monitor.snapshot.session.displayName,
+                monitor.snapshot.session.displayName.ifBlank { "감독" },
                 Modifier.weight(1f, fill = false).semantics { heading() },
                 style = MaterialTheme.typography.titleLarge,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             monitor.sourceTag()?.let { Tag(it) }
-            Hint("${layout.seats().size}석")
+            if (layout != null) Hint("${layout.seats().size}석")
         }
         Row(
             Modifier.fillMaxWidth().clickable(onClickLabel = "연결 설정", onClick = onConnection).heightIn(min = 48.dp).padding(start = EdgePadding, end = 14.dp),
@@ -96,7 +110,8 @@ private fun Header(layout: ClassroomLayout, monitor: MonitorState, onConnection:
             val (server, serverOk) = monitor.serverWord()
             val model = monitor.snapshot.model.status
             val sum = monitor.snapshot.summary
-            val parts = listOf(
+            // 아직 받은 것이 없으면 모델과 센서는 꺼진 것이 아니라 모르는 것이다.
+            val parts = if (monitor.lastReceivedAt == null) listOf(server to serverOk) else listOf(
                 server to serverOk,
                 model.word to (model == ModelStatus.READY),
                 "센서 ${sum.onlineSensorCount}/${sum.totalSensorCount}" to (sum.onlineSensorCount == sum.totalSensorCount),
@@ -119,16 +134,20 @@ private fun Header(layout: ClassroomLayout, monitor: MonitorState, onConnection:
 
 @Composable
 fun ConnectionBand(monitor: MonitorState) {
-    val received = monitor.lastReceivedAt?.let { "마지막 수신 ${clockTime(it)} (${ago(monitor.now, it)})" } ?: "아직 받은 데이터가 없습니다"
+    val received = monitor.lastReceivedAt?.let { "마지막 수신 ${clockTime(it)} (${ago(monitor.now, it)})" }
     when (monitor.connection) {
-        Connection.LOST -> Band("서버와 끊겼습니다. 지금 상태가 아닙니다", received)
-        Connection.CONNECTING -> Band("서버에 연결하는 중입니다", received)
+        Connection.LOST -> if (received == null) {
+            Band("서버에 연결하지 못했습니다", monitor.error)
+        } else {
+            Band("서버와 끊겼습니다. 지금 상태가 아닙니다", listOfNotNull(received, monitor.error).joinToString("\n"))
+        }
+        Connection.CONNECTING -> Band("서버에 연결하는 중입니다", received ?: "아직 받은 데이터가 없습니다")
         Connection.LIVE -> monitor.error?.let { Band(it, null) }
     }
 }
 
 @Composable
-private fun LeadEvent(event: RfEvent, monitor: MonitorState, onOpen: () -> Unit, onSeen: () -> Unit) {
+private fun LeadEvent(event: RfEvent, monitor: MonitorState, together: Int, onOpen: () -> Unit, onSeen: () -> Unit) {
     val place = monitor.places[event.eventId]
     val live = monitor.connection != Connection.LOST
     val alarm = live && event.state == RfState.ALERT
@@ -151,11 +170,11 @@ private fun LeadEvent(event: RfEvent, monitor: MonitorState, onOpen: () -> Unit,
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Column(Modifier.weight(1f)) {
-                Text(
+                Sentence(
                     event.headline(place),
                     Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = text,
-                    style = MaterialTheme.typography.headlineMedium,
+                    text,
+                    MaterialTheme.typography.headlineMedium,
                 )
                 Hint(positionLine(event, place, monitor), Modifier.padding(top = 4.dp), text)
             }
@@ -166,8 +185,9 @@ private fun LeadEvent(event: RfEvent, monitor: MonitorState, onOpen: () -> Unit,
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StateLabel(event.state, text)
-            Hint("${bandWord(event.bandName)}, 센서 ${event.sensorIds.size}개", Modifier.weight(1f), text)
-            if (alarm) SideButton("확인함", onSeen, color = Paper) else SideButton("확인함", onSeen)
+            val source = if (together > 1) "같은 곳에서 신호 ${together}건" else "${bandWord(event.bandName)}, 센서 ${event.sensorIds.size}개"
+            Hint(source, Modifier.weight(1f), text)
+            SideButton(if (together > 1) "${together}건 확인함" else "확인함", onSeen, color = text)
         }
     }
 }
@@ -218,9 +238,10 @@ fun ReviewWord(status: ReviewStatus) = Row(verticalAlignment = Alignment.CenterV
 }
 
 @Composable
-private fun Quiet(monitor: MonitorState) {
+private fun Quiet(monitor: MonitorState, onConnection: () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Tint).padding(horizontal = EdgePadding, vertical = 18.dp)) {
         val (title, detail) = when {
+            monitor.lastReceivedAt == null -> "아직 받은 신호가 없습니다" to "서버에 연결되면 여기에 표시합니다"
             monitor.connection == Connection.LOST -> "끊기기 전까지 이벤트가 없었습니다" to "다시 연결되면 이어서 표시합니다"
             monitor.snapshot.session.mode == SessionMode.BASELINE -> "평소 신호를 재고 있습니다" to "시험이 시작되면 이 신호와 비교합니다"
             else -> "평소와 다른 신호가 없습니다" to
@@ -228,5 +249,6 @@ private fun Quiet(monitor: MonitorState) {
         }
         Text(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleLarge)
         Hint(detail)
+        if (monitor.lastReceivedAt == null) SideButton("서버 주소와 예시", onConnection, Modifier.fillMaxWidth().padding(top = 12.dp))
     }
 }

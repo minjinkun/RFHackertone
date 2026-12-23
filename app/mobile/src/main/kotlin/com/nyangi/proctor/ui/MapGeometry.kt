@@ -16,20 +16,22 @@ private const val MAX_ROW = 1.6f
  * 구조도를 화면의 어디에 그릴지 계산한다. 교탁이 아래라서 row가 커질수록 위로 간다.
  *
  * 통로와 긴 책상 때문에 칸 간격이 서로 다르므로, 칸 사이의 좌표는 두 칸의 가운데를 이어서 구한다.
+ * [head]는 맨 뒷줄 위에 비워 두는 높이다.
  */
-class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: Float, maxPitch: Float) {
+class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: Float, maxPitch: Float, head: Float = 0f) {
     private val widths = List(layout.cols) { c ->
         0.35f + 0.65f * (layout.desks.filter { it.col == c }.maxOfOrNull(Desk::seats) ?: 1)
     }
     private val gaps = List(layout.cols) { c -> if (c in layout.aisles && c < layout.cols - 1) AISLE else 0f }
     private val units = widths.sum() + gaps.sum()
-    private val rowsHeight = area.height - podium * 1.35f
+    // 화면을 돌리는 순간처럼 자리가 거의 없어도 크기가 음수가 되지 않게 한다.
+    private val rowsHeight = (area.height - podium * 1.35f - head).coerceAtLeast(1f)
 
     /** 1인 책상 한 칸의 폭. */
     val pitch = minOf(area.width / units, rowsHeight / (layout.rows * MIN_ROW), maxPitch)
     private val rowPitch = (rowsHeight / layout.rows).coerceIn(pitch * MIN_ROW, pitch * MAX_ROW)
     private val left = (area.width - units * pitch) / 2
-    private val top = (area.height - rowPitch * layout.rows - podium * 1.35f) / 2
+    private val top = head + (rowsHeight - rowPitch * layout.rows) / 2
 
     private val starts = List(layout.cols) { c -> left + (widths.take(c).sum() + gaps.take(c).sum()) * pitch }
     private val centers = List(layout.cols) { c -> starts[c] + widths[c] * pitch / 2 }

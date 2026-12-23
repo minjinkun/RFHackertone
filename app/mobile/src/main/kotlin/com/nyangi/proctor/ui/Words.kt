@@ -14,6 +14,7 @@ import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.SensorStatus
 import com.nyangi.proctor.data.SessionMode
 import com.nyangi.proctor.data.SystemStatus
+import com.nyangi.proctor.place.UNKNOWN_PLACE
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Instant
@@ -24,7 +25,11 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 
 const val NO_VALUE = "값 없음"
-private const val UNKNOWN_PLACE = "위치 모름"
+
+private val insideWord = Regex("(?<=[0-9A-Za-z가-힣)%])(?=[가-힣])|(?<=[가-힣])(?=[0-9A-Za-z(])")
+
+/** 휴대폰은 한글을 아무 글자 사이에서나 줄바꿈한다. 띄어쓰기에서만 바뀌게 낱말 안을 붙인다. */
+fun String.wholeWords() = replace(insideWord, "\u2060")
 
 val RfState.word
     get() = when (this) {
@@ -99,7 +104,8 @@ fun RfEvent.headline(place: Place?): String {
         state == RfState.WATCH -> "확인 권장"
         else -> "관찰 중"
     }
-    return if (where == UNKNOWN_PLACE) "$request, $where" else "$where $request"
+    // 어디인지 모르면 자리 이름처럼 읽히지 않게 요청만 쓰고, 모른다는 말은 아랫줄에 둔다.
+    return if (where == UNKNOWN_PLACE) request else "$where $request"
 }
 
 private val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -137,6 +143,13 @@ fun Evidence.word(value: JsonPrimitive?): String {
 fun List<RfEvent>.byUrgency() = sortedWith(
     compareBy<RfEvent> { it.reviewStatus != ReviewStatus.UNREVIEWED }.thenByDescending { it.state }.thenByDescending { it.startedAt },
 )
+
+/** 같은 곳에서 온 확인 전 이벤트. 기기 하나가 센서와 대역마다 이벤트를 따로 만들 수 있다. */
+fun MonitorState.together(event: RfEvent): List<RfEvent> {
+    val where = event.placeWord(places[event.eventId])
+    if (where == UNKNOWN_PLACE) return listOf(event)
+    return snapshot.activeEvents.filter { it.reviewStatus == ReviewStatus.UNREVIEWED && it.placeWord(places[it.eventId]) == where }
+}
 
 /** 이 위치를 마지막으로 확인한 시각. 서버가 끊겼으면 마지막 수신보다 나중일 수 없다. */
 fun MonitorState.placeTime(place: Place): Long? {
