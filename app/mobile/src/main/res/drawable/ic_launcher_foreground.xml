@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 구조도의 고양이 머리와 같은 모양(SeatMap.kt의 drawCat). 눈은 뚫려 있어 단색 아이콘으로도 쓴다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="1.02"
+        android:scaleY="1.02"
+        android:translateX="54"
+        android:translateY="61.1">
+        <path
+            android:fillColor="#17151A"
+            android:fillType="evenOdd"
+            android:pathData="M-19,0L-18,-15L-15.5,-34L-4,-24L4,-24L15.5,-34L18,-15L19,0C19,27 -19,27 -19,0z M-12.6,-4a4.6,4.6 0 1,0 9.2,0a4.6,4.6 0 1,0 -9.2,0z M3.4,-4a4.6,4.6 0 1,0 9.2,0a4.6,4.6 0 1,0 -9.2,0z" />
+    </group>
+</vector>
