@@ -43,6 +43,7 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
+import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.named
@@ -179,7 +180,9 @@ private fun savedState(layout: ClassroomLayout, setup: SetupState): String {
     return when {
         setup.room == null -> "$size. 저장하면 다음에 다시 씁니다"
         saved == null -> "$size. 아직 저장하지 않았습니다"
-        setup.unsaved -> "바뀜: ${layout.changesFrom(saved.layout).joinToString(", ")}"
+        setup.unsaved -> "바뀜: ${layout.changesFrom(saved.layout).joinToString(", ")}" +
+            // 다른 감독관이 쓰는 구조도도 바뀌므로 누르기 전에 알린다.
+            if (setup.sharing == RoomSharing.OFF) "" else ". 저장하면 서버의 것도 바뀝니다"
         else -> "${setup.room?.school}, $size, 저장됨"
     }
 }
