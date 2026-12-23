@@ -2,7 +2,6 @@ package com.nyangi.proctor.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.SystemClock
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -27,14 +26,12 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** 0.1초마다 하나씩 20초 */
 const val BOARD_HISTORY = 200
-private const val MEDIAN_MS = 250
 
 /** 이어폰은 핫스팟보다 약하게 보낸다. 재어서 정한 값은 아니므로 시연할 기기로 맞춘다. */
 private const val BLE_ALERT_DBM = -45
@@ -133,25 +130,17 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
 
     override suspend fun measure(zoneId: String): ZoneMeasurement {
         val startedAt = Instant.now()
-        val heard = listen(target)
+        val aimed = target
+        val heard = listen(aimed)
         val found = strengthOf(heard)
         // 보드는 Wi-Fi만 듣는다. 블루투스는 없는 것이 아니라 재지 않은 것이다.
         return ZoneMeasurement(
             zoneId, startedAt, MEASURE_TICKS * 100L, 0,
             if (found == null) SignalKind.entries.toSet() else setOf(SignalKind.BLE),
-            listOfNotNull(found?.let { reading(heard.filterNotNull()) }),
+            listOfNotNull(found?.let {
+                DeviceReading(keys.keyOf(SignalKind.WIFI_AP, aimed.ssid), SignalKind.WIFI_AP, aimed.ssid, it.median.toDouble(), heard.filterNotNull().max(), heard.count { rssi -> rssi != null }, emptyList())
+            }),
         )
-    }
-
-    override fun reading(rssiDbm: List<Int>): DeviceReading? {
-        val ssid = target.ssid
-        val median = strengthOf(rssiDbm)?.median ?: return null
-        return DeviceReading(keys.keyOf(SignalKind.WIFI_AP, ssid), SignalKind.WIFI_AP, ssid, median.toDouble(), rssiDbm.max(), rssiDbm.size, emptyList())
-    }
-
-    /** 보드 값은 0.25초의 가운데값이라 그 가운데쯤의 시각으로 본다. */
-    override val heard = board.state.mapNotNull { state ->
-        state.now?.takeIf { it.band == BoardBand.HOTSPOT && it.matches(target) }?.let { Heard(SystemClock.elapsedRealtime() - it.heardMsAgo - MEDIAN_MS / 2, it.rssiDbm) }
     }
 
     override fun aim(target: BoardTarget) {

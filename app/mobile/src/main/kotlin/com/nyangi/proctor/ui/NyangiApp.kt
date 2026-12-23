@@ -198,11 +198,9 @@ fun NyangiApp(
             SURVEY -> if (survey == null || layout == null) LaunchedEffect(Unit) { delay(1_000); close() } else {
                 Column(whole) {
                     val end = { actions.endSurvey(); close() }
-                    val walk = survey.walk
                     // 붙인 결과를 바로 보고, 잘못 붙였으면 그 자리에서 뗀다.
                     val pin = { eventId: String, device: FoundDevice -> actions.pinDevice(eventId, device.key); under = SURVEY; page = eventId }
-                    if (walk != null) WalkScreen(layout, survey, walk, monitor, actions::startWalk, actions::finishWalk, actions::prepareWalk, pin, actions::recheckSurvey, end, close, Modifier.weight(1f))
-                    else SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::recheckSurvey, end, close, Modifier.weight(1f), onWalk = { actions.prepareWalk() })
+                    SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::recheckSurvey, end, close, Modifier.weight(1f))
                     if (board != null) BoardBar(board) { page = BOARD_FROM_SURVEY }
                 }
             }
