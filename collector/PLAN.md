@@ -1,5 +1,7 @@
 # C 실행 계획 · 공개 실측 재생과 Android 수집
 
+[실내 실측 10종과 학습 라벨](../preprocessing/indoor/README.md) · [세종대 출석 비컨과 강의실 외부 신호 전처리](../preprocessing/indoor/ADMISSION.md)
+
 [A 학습·검증용 실측 데이터](../preprocessing/ground_truth/README.md)는 공개 전문가 주석으로 지속 송신을 구분한다. 시험장 허용 정책과 분리한 기준이다.
 
 **장비가 없는 시연은 [공개 실측 전력 데이터](../preprocessing/public_rf/README.md)로 진행한다.** C가 2초 창으로 만든 9개 특징을 B의 별도 학습 DB에 보관하고, B가 내보낸 파일을 A 로더로 확인한다. 측정되지 않은 구간을 채우거나 시험실 정상·이상 라벨을 임의로 부여하지 않는다.
