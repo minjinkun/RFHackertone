@@ -8,3 +8,6 @@ local.properties
 # 모델 변환본에는 라이선스 표시가 없고, 교실 사진에는 얼굴이 나올 수 있다.
 *.onnx
 photos/
+
+# 최상위 규칙 data/는 수집 데이터용이다. 코드 패키지 이름은 예외로 둔다.
+!mobile/src/**/data/
