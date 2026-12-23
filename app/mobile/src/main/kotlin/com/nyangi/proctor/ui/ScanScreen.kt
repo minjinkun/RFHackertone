@@ -90,7 +90,7 @@ private fun DeskScanState.order(): Order = when {
     lost == ScanLost.TOO_PLAIN -> Order("책상 쪽", "벽이나 바닥만 보여서 자리를 모릅니다")
     !ready || lost != null -> Order("준비 중", "책상을 비추고 조금씩 움직여 주세요")
     else -> when (aim) {
-        ScanAim.FIND_DESKS -> Order("책상 쪽", "교탁에 서서 책상을 비춰 주세요")
+        ScanAim.FIND_DESKS -> Order("책상 쪽", "가운데 통로 앞에 서서 책상을 비춰 주세요")
         ScanAim.LEFT -> Order("왼쪽", "아직 못 본 곳이 있습니다", aim)
         ScanAim.RIGHT -> Order("오른쪽", "아직 못 본 곳이 있습니다", aim)
         ScanAim.UP -> Order("위쪽", "뒷줄이 화면에 들어오게 해 주세요", aim)
@@ -213,7 +213,7 @@ private fun Panel(room: String?, scan: DeskScanState, onDone: (ClassroomLayout) 
         } else {
             ScanMap(layout, scan.inView, Modifier.weight(1f).fillMaxWidth())
             Text("${layout.seats().size}석", style = MaterialTheme.typography.headlineMedium)
-            Hint("${layout.rows}줄 ${layout.cols}칸" + if (scan.checking > 0) ", ${scan.checking}곳 확인 중" else "")
+            Hint("${layout.rows}줄 ${layout.cols}칸" + layout.guesses().let { if (it > 0) ", 점선 ${it}석은 짐작" else "" })
         }
         val done = { draft?.let(onDone) ?: Unit }
         when {
@@ -245,7 +245,7 @@ private fun Disclosure() = Text(
     style = MaterialTheme.typography.bodyMedium,
 )
 
-/** 지금까지 찾은 구조도. 카메라에 보이는 책상은 희게, 지나온 책상은 회색으로, 아직 모르는 칸은 점선으로 그린다. */
+/** 지금까지 찾은 구조도. 카메라에 보이는 책상은 희게, 지나온 책상은 회색으로, 있다고 보고 채운 책상은 점선으로 그린다. 빈 칸은 비워 둔다. */
 @Composable
 private fun ScanMap(layout: ClassroomLayout, inView: Set<Pair<Int, Int>>, modifier: Modifier = Modifier) {
     val text = rememberTextMeasurer()
@@ -256,7 +256,8 @@ private fun ScanMap(layout: ClassroomLayout, inView: Set<Pair<Int, Int>>, modifi
         for (desk in layout.desks) {
             val r = g.desk(desk.row, desk.col)
             when {
-                !desk.found -> drawRoundRect(Frame, r.topLeft, r.size, round, dots)
+                !desk.found -> Unit
+                desk.guessed -> drawRoundRect(Frame, r.topLeft, r.size, round, dots)
                 (desk.row to desk.col) in inView -> drawRoundRect(Bright, r.topLeft, r.size, round)
                 else -> drawRoundRect(Low, r.topLeft, r.size, round)
             }

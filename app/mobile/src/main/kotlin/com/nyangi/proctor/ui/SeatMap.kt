@@ -302,6 +302,7 @@ fun DrawScope.drawNames(
     name: (Int) -> String,
     marks: List<Offset> = emptyList(),
     spot: (Int) -> Spot? = { null },
+    faint: Boolean = false,
 ) {
     val size = seatFont(g, desk, name(desk.seats - 1))
     for (i in 0 until desk.seats) {
@@ -312,7 +313,7 @@ fun DrawScope.drawNames(
             text,
             name(i),
             place,
-            TextStyle(if (s == null) Dim else Bright, size, if (s == null) FontWeight.SemiBold else FontWeight.ExtraBold),
+            TextStyle(if (s != null) Bright else if (faint) Frame else Dim, size, if (s == null) FontWeight.SemiBold else FontWeight.ExtraBold),
             if (s != null && !s.current) Night else null,
         )
     }
