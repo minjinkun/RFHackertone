@@ -36,7 +36,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.DeskScan
@@ -59,6 +58,7 @@ private enum class Tab(val word: String, val icon: ImageVector) {
 
 /** 탭 위에 덮이는 화면. 이벤트 상세는 이벤트 ID를 그대로 쓴다. */
 private const val CAMERA = "camera"
+private const val LIVE_SCAN = "live-scan"
 private const val SCALE = "scale"
 private const val CONNECTION = "connection"
 private const val ROOMS = "rooms"
@@ -76,16 +76,14 @@ fun NyangiApp(
     monitor: MonitorState?,
     actions: AppActions,
     survey: SurveyState? = null,
-    /** 실시간으로 책상을 찾는 것. 없으면 사진으로 찾는다. */
-    scan: DeskScan? = null,
+    /** 실시간으로 책상을 찾는 것을 새로 만든다. 없으면 사진으로만 찾는다. */
+    newScan: (() -> DeskScan)? = null,
     cameraPreview: @Composable (Modifier) -> Unit,
 ) = NyangiTheme {
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
     // 앱을 켜면 강의실부터 고른다. 지금 교실은 한 번 눌러 그대로 이어 간다. 고른 것이 없으면 교실 탭이 곧 그 화면이다.
     var page by rememberSaveable { mutableStateOf(if (setup.rooms.isNotEmpty() && (setup.layout != null || setup.room != null)) ROOMS else null) }
     var newIn by remember { mutableStateOf<RoomName?>(null) }
-    // ARCore를 쓸 수 없는 휴대폰에서는 사진으로 찾는다.
-    var byPhotos by rememberSaveable { mutableStateOf(false) }
     val close = { page = null }
     val flashed = rememberSaveable { mutableStateOf<String?>(null) }
     // 사진이 있으면 줄 수를 바꿀 때 책상을 다시 찾아 구조도를 통째로 바꾼다. 손으로 고친 뒤에는 고친 것을 지킨다.
@@ -124,7 +122,7 @@ fun NyangiApp(
     BackHandler(page == null && tab != Tab.MONITOR && setup.layout != null) { tab = Tab.MONITOR }
     BackHandler(page != null, back)
     LightBarIcons()
-    Orientation(if (page == CAMERA) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+    Orientation(if (page == CAMERA || page == LIVE_SCAN) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
     Surface(Modifier.fillMaxSize()) {
         val inside = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -133,23 +131,26 @@ fun NyangiApp(
         val waiting = monitor?.snapshot?.activeEvents.orEmpty().count { it.reviewStatus == ReviewStatus.UNREVIEWED }
         when (val open = page) {
             null -> Column {
-                Tabs(tab, setup, monitor, actions, survey, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f))
+                Tabs(tab, setup, monitor, actions, survey, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
+                    onScan = newScan?.let { { if (setup.unsaved) leave { page = LIVE_SCAN } else page = LIVE_SCAN } },
+                )
                 HorizontalDivider(color = Rule)
                 TabBar(tab, waiting) { tab = it }
             }
-            CAMERA -> if (scan != null && !byPhotos) {
-                val now by scan.state.collectAsStateWithLifecycle()
-                ScanScreen(
-                    setup.room?.short,
-                    now,
-                    // 줄 수를 바꿀 때 다시 찾을 사진이 없으므로 손으로 고친 것처럼 지킨다.
-                    onDone = { found -> edited.value = true; actions.editLayout(found.copy(scale = layout?.scale)); tab = Tab.ROOM; close() },
-                    onRestart = scan::restart,
-                    onPhotos = { byPhotos = true },
-                    onClose = close,
-                    camera = { scan.View(it) },
-                )
-            } else CameraScreen(
+            LIVE_SCAN -> ScanScreen(
+                setup.room?.short,
+                remember { checkNotNull(newScan).invoke() },
+                onDone = { found ->
+                    // 새 스캔에 이전 사진의 줄·칸이나 미터 좌표를 적용하지 않는다.
+                    edited.value = true
+                    actions.editLayout(found)
+                    tab = Tab.ROOM
+                    close()
+                },
+                onPhotos = { page = CAMERA },
+                onClose = close,
+            )
+            CAMERA -> CameraScreen(
                 setup,
                 onTake = actions::takePhoto,
                 onRemove = actions::removePhoto,
@@ -230,12 +231,13 @@ private fun Tabs(
     onOpen: (String) -> Unit,
     onTab: (Tab) -> Unit,
     modifier: Modifier,
+    onScan: (() -> Unit)?,
 ) {
     val layout = setup.layout
     val edit = { next: ClassroomLayout -> edited.value = true; actions.editLayout(next) }
     when {
         tab == Tab.ROOM && layout == null && setup.room == null -> rooms(null, modifier)
-        tab == Tab.ROOM && layout == null -> RoomStartScreen(setup, { onOpen(ROOMS) }, { onOpen(CAMERA) }, { r, c -> edit(gridLayout(r, c)) }, modifier)
+        tab == Tab.ROOM && layout == null -> RoomStartScreen(setup, { onOpen(ROOMS) }, { onOpen(CAMERA) }, { r, c -> edit(gridLayout(r, c)) }, modifier, onScan)
         tab == Tab.ROOM && layout != null -> RoomEditScreen(
             layout,
             setup,
@@ -244,6 +246,7 @@ private fun Tabs(
             onCounts = { r, c -> if (edited.value) edit(layout.resized(r, c)) else actions.setCounts(r, c) },
             onEdit = edit,
             onCamera = { onOpen(CAMERA) },
+            onScan = onScan,
             onScale = { onOpen(SCALE) },
             onDone = {
                 // 처음 만든 구조도는 고른 이름으로 저장하고 넘어간다. 이름을 다시 묻지 않는다.

@@ -49,15 +49,27 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nyangi.proctor.core.ClassroomLayout
+import com.nyangi.proctor.core.DeskScan
 import com.nyangi.proctor.core.DeskScanState
 import com.nyangi.proctor.core.ScanAim
 import com.nyangi.proctor.core.ScanBlock
 import com.nyangi.proctor.core.ScanLost
 import com.nyangi.proctor.core.seats
+import com.nyangi.proctor.layout.problems
 import kotlinx.coroutines.delay
+
+/** 구조도로 쓸 수 있는 것. 줄이나 칸이 너무 많은 것처럼 뒤에서 쓸 수 없는 배치는 넘기지 않는다. */
+internal fun DeskScanState.draft(): ClassroomLayout? = layout?.takeIf { ready && blocked == null && it.problems().isEmpty() }
 
 /** 지금 할 일. [big]은 힐끗 봐도 읽히는 한 낱말이고 [rest]가 그 뒤를 잇는다. */
 private class Order(val big: String, val rest: String, val aim: ScanAim? = null)
@@ -66,7 +78,7 @@ private fun DeskScanState.order(): Order = when {
     blocked == ScanBlock.NEEDS_INSTALL -> Order("설치 필요", "AR용 Google Play 서비스를 설치하고 다시 열어 주세요")
     blocked == ScanBlock.UNSUPPORTED -> Order("사진으로", "이 휴대폰은 사진으로만 책상을 찾을 수 있습니다")
     blocked == ScanBlock.CAMERA_BUSY -> Order("카메라", "다른 앱이 카메라를 쓰고 있습니다. 그 앱을 닫고 다시 열어 주세요")
-    blocked == ScanBlock.NO_MODEL -> Order("직접 정하기", "이 앱에는 책상을 찾는 모델이 없습니다. 닫고 줄과 칸을 정해 주세요")
+    blocked == ScanBlock.MODEL_UNAVAILABLE -> Order("직접 만들기", "책상을 찾는 모델을 열지 못했습니다. 닫고 줄과 칸을 정해 주세요")
     lost == ScanLost.TOO_FAST -> Order("천천히", "너무 빨라서 자리를 놓쳤습니다")
     lost == ScanLost.TOO_DARK -> Order("불 켜기", "어두워서 책상이 보이지 않습니다")
     lost == ScanLost.TOO_PLAIN -> Order("책상 쪽", "벽이나 바닥만 보여서 자리를 모릅니다")
@@ -86,22 +98,21 @@ private fun DeskScanState.order(): Order = when {
 /**
  * 가로로 들고 교실을 비추면 책상을 찾아 구조도를 만드는 화면.
  *
- * 카메라 장면과 그 위의 칸은 [camera]가 함께 그린다. 여기서는 어디로 돌릴지와 지금까지 만든 구조도만 보여 준다.
+ * 카메라 장면과 그 위의 칸은 [scanner]가 함께 그린다. 여기서는 어디로 돌릴지와 지금까지 만든 구조도만 보여 준다.
  */
 @Composable
 fun ScanScreen(
     room: String?,
-    scan: DeskScanState,
+    scanner: DeskScan,
     onDone: (ClassroomLayout) -> Unit,
-    onRestart: () -> Unit,
     onPhotos: () -> Unit,
     onClose: () -> Unit,
-    camera: @Composable (Modifier) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val scan by scanner.state.collectAsStateWithLifecycle()
     Row(modifier.fillMaxSize().background(Color.Black)) {
         Box(Modifier.weight(1f).fillMaxHeight()) {
-            camera(Modifier.fillMaxSize())
+            scanner.View(Modifier.fillMaxSize())
             val order = steady(scan.order())
             Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.Start)).padding(12.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -117,7 +128,7 @@ fun ScanScreen(
                 Pointer(order.aim)
             }
         }
-        Panel(room, scan, onDone, onRestart, onPhotos)
+        Panel(room, scan, onDone, scanner::restart, onPhotos)
     }
 }
 
@@ -162,6 +173,7 @@ private fun BoxScope.Pointer(aim: ScanAim?) {
 @Composable
 private fun Panel(room: String?, scan: DeskScanState, onDone: (ClassroomLayout) -> Unit, onRestart: () -> Unit, onPhotos: () -> Unit) {
     val layout = scan.layout
+    val draft = scan.draft()
     Column(
         Modifier.fillMaxHeight().background(Night)
             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Vertical + WindowInsetsSides.End))
@@ -170,20 +182,23 @@ private fun Panel(room: String?, scan: DeskScanState, onDone: (ClassroomLayout) 
     ) {
         if (room != null) Text(room, color = Dim, style = MaterialTheme.typography.labelMedium, maxLines = 1)
         if (layout == null) {
-            Box(Modifier.weight(1f).fillMaxWidth(), Alignment.Center) { Hint("찾은 책상이 여기에 구조도로 그려집니다") }
+            Column(Modifier.weight(1f).fillMaxWidth(), Arrangement.SpaceEvenly) {
+                Hint("찾은 책상이 여기에 구조도로 그려집니다")
+                Disclosure()
+            }
         } else {
             ScanMap(layout, scan.inView, Modifier.weight(1f).fillMaxWidth())
             Text("${layout.seats().size}석", style = MaterialTheme.typography.headlineMedium)
             Hint("${layout.rows}줄 ${layout.cols}칸" + if (scan.checking > 0) ", ${scan.checking}곳 확인 중" else "")
         }
-        val done = { layout?.let(onDone) ?: Unit }
+        val done = { draft?.let(onDone) ?: Unit }
         when {
             // 사진으로도 찾을 수 없으므로 닫는 것밖에 할 일이 없다.
-            scan.blocked == ScanBlock.NO_MODEL -> Unit
-            scan.blocked != null -> MainButton("사진으로 찾기", onPhotos, Modifier.fillMaxWidth())
+            scan.blocked == ScanBlock.MODEL_UNAVAILABLE -> Unit
+            scan.blocked != null -> MainButton("사진으로 만들기", onPhotos, Modifier.fillMaxWidth())
             // 다 봤으면 이것이 다음에 할 일이다. 덜 봤어도 손으로 채울 수 있으므로 막지 않는다.
-            scan.aim == ScanAim.DONE && layout != null -> MainButton("구조도 만들기", done, Modifier.fillMaxWidth())
-            else -> SideButton("여기까지로 만들기", done, Modifier.fillMaxWidth(), enabled = layout != null)
+            scan.aim == ScanAim.DONE && draft != null -> MainButton("구조도 만들기", done, Modifier.fillMaxWidth())
+            else -> SideButton("여기까지로 만들기", done, Modifier.fillMaxWidth(), enabled = draft != null)
         }
         if (scan.blocked == null) {
             TextButton(onRestart, Modifier.fillMaxWidth().heightIn(min = 48.dp), enabled = layout != null) {
@@ -192,6 +207,19 @@ private fun Panel(room: String?, scan: DeskScanState, onDone: (ClassroomLayout) 
         }
     }
 }
+
+/** ARCore를 쓰는 앱은 그 사실과 구글의 개인정보처리방침을 알려야 한다. */
+@Composable
+private fun Disclosure() = Text(
+    buildAnnotatedString {
+        append("실시간 스캔은 Google Play AR 서비스(ARCore)를 사용합니다. ")
+        withLink(LinkAnnotation.Url("https://policies.google.com/privacy?hl=ko", TextLinkStyles(SpanStyle(textDecoration = TextDecoration.Underline)))) {
+            append("Google 개인정보처리방침")
+        }
+    },
+    color = Dim,
+    style = MaterialTheme.typography.bodyMedium,
+)
 
 /** 지금까지 찾은 구조도. 카메라에 보이는 책상은 희게, 지나온 책상은 회색으로, 아직 모르는 칸은 점선으로 그린다. */
 @Composable

@@ -1,5 +1,6 @@
 package com.nyangi.proctor.live
 
+import java.util.BitSet
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
@@ -38,8 +39,15 @@ private const val FARTHEST = 16.0
 /** 책상 하나마다 남기는 장면 수. */
 private const val KEEP = 24
 
-/** 앞뒤로 이보다 가까운(m) 두 책상은 함께 있을 수 없다. 한 책상을 두 번 잡은 것이다. */
-private const val SAME_ROW = 0.5
+/** 앞뒤로 이보다 가까운(m) 책상은 자리가 겹친다. */
+private const val SAME_ROW = 0.35
+
+/**
+ * 앞뒤로 이보다 가까우면(m) 한 책상을 두 번 잡았는지 의심한다. 앉을 자리까지 있는 두 줄은 이보다 멀다.
+ * 마주 붙여 놓은 책상도 있으므로, 한 장면에 함께 보인 적이 있으면 서로 다른 책상으로 본다.
+ */
+private const val SUSPECT = 0.85
+private const val TOGETHER = 3
 
 private const val SURE = 2.5
 private const val MOST = 12.0
@@ -67,6 +75,9 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
 
     private class Desk(val id: Int, var u: Double, var v: Double, var width: Double) {
         val seen = ArrayList<Seen>()
+
+        /** 이 책상이 보인 장면의 번호. */
+        val shownIn = BitSet()
         var evidence = 0.0
         var chosen = false
         var su = 1.0
@@ -75,6 +86,7 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
 
     private val desks = ArrayList<Desk>()
     private var nextId = 1
+    private var count = 0
     private var startYaw = Double.NaN
     private var usualWidth = 1.3
 
@@ -116,6 +128,7 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
         val angle = axis.angle ?: return
         turnTo(quarterNear(angle, startYaw) + if (across) PI / 2 else 0.0)
         val look = world.turned(frame.turn)
+        count++
 
         val shown = desks.map { look.show(it.u, it.v, it.width, frame.depth, frame.height) }
         val pairs = desks.indices.flatMap { d ->
@@ -137,6 +150,7 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
             val b = boxOf[d]
             if (b != null) {
                 desk.remember(Seen(world, boxes[b]).also { it.turn(frame.turn) })
+                desk.shownIn.set(count)
                 desk.evidence = min(MOST, desk.evidence + min(1.0, 2 * boxes[b].score))
             } else if (shown[d]?.let { look.shouldSee(it) } == true) {
                 desk.evidence -= MISS
@@ -176,9 +190,9 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
         val left = if (box.cutLeft) max(0.0, at.left - box.left) else abs(box.left - at.left)
         val right = if (box.cutRight) max(0.0, box.right - at.right) else abs(box.right - at.right)
         if (left > slack || right > slack) return null
-        // 책상을 반 줄 뒤로 옮겼을 때 장면에서 움직이는 만큼까지만 같은 책상으로 본다.
-        val back = look.show(desk.u, desk.v + SAME_ROW, desk.width, frame.depth, frame.height) ?: return null
-        val rise = abs(back.top - at.top) + 0.0025
+        // 책상을 반 줄 뒤로 옮겼을 때 장면에서 움직이는 만큼까지만 같은 책상으로 본다. 먼 책상은 상자의 오차가 그보다 크다.
+        val back = look.show(desk.u, desk.v + 0.5, desk.width, frame.depth, frame.height) ?: return null
+        val rise = max(abs(back.top - at.top), 2.5 * topError(box.right - box.left))
         val top = abs(box.top - at.top)
         if (top > rise) return null
         return sq(left / slack) + sq(right / slack) + sq(top / rise)
@@ -223,12 +237,20 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
         if (desk.width !in NARROWEST..WIDEST || hypot(desk.u - look.a, desk.v - look.b) > FARTHEST) return
         // 이미 믿는 책상과 겹치면 같은 것을 다르게 잡은 상자다. 확실한 쪽이 이기게 따로 두되 늦게 믿는다.
         desk.evidence = min(1.0, 2 * box.score) - if (desks.any { it.chosen && it.evidence >= SURE && it.overlaps(desk) }) 1.0 else 0.0
+        desk.shownIn.set(count)
         nextId++
         desks += desk
     }
 
-    private fun Desk.overlaps(other: Desk) = abs(v - other.v) < SAME_ROW &&
-        min(u + width / 2, other.u + other.width / 2) - max(u - width / 2, other.u - other.width / 2) > 0.3 * min(width, other.width)
+    private fun Desk.overlaps(other: Desk): Boolean {
+        val shared = min(u + width / 2, other.u + other.width / 2) - max(u - width / 2, other.u - other.width / 2)
+        if (shared < 0.3 * min(width, other.width)) return false
+        val apart = abs(v - other.v)
+        if (apart < SAME_ROW) return true
+        if (apart > SUSPECT) return false
+        val both = (shownIn.clone() as BitSet).apply { and(other.shownIn) }.cardinality()
+        return both < TOGETHER || both < 0.2 * min(shownIn.cardinality(), other.shownIn.cardinality())
+    }
 
     /** 장면을 남긴다. 꽉 차면 거의 같은 자리에서 본 두 장면 가운데 오래된 것을 버린다. */
     private fun Desk.remember(new: Seen) {
@@ -269,12 +291,15 @@ class DeskMap(private val axis: RoomAxis, /** 방의 두 방향 가운데 어느
         val at = look.show(u, v, width, depth, height) ?: return false
         val wide = box.right - box.left
         val side = 0.0025 + 0.03 * wide
-        val top = 0.0025 + 0.03 * min(wide, 0.15)
+        val top = topError(wide)
         into[0] = if (box.cutLeft) 0.0 else (at.left - box.left) / side
         into[1] = if (box.cutRight) 0.0 else (at.right - box.right) / side
         into[2] = (at.top - box.top) / top
         return true
     }
+
+    /** 폭이 [wide]인 상자에서 위쪽 변이 어긋나는 정도. */
+    private fun topError(wide: Double) = 0.0025 + 0.03 * min(wide, 0.15)
 
     private val now = DoubleArray(3)
     private val next = DoubleArray(3)

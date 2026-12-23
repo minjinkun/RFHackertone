@@ -57,8 +57,7 @@ class ScanScreenTest {
     }
 
     private fun shoot(name: String, state: DeskScanState) {
-        val scan = Pretend(state)
-        compose.setContent { NyangiTheme { ScanScreen("대양AI센터 B107", state, {}, {}, {}, {}, { scan.View(it) }) } }
+        compose.setContent { NyangiTheme { ScanScreen("대양AI센터 B107", Pretend(state), {}, {}, {}) } }
         compose.onRoot().captureRoboImage("build/screens/$name.png")
     }
 
@@ -83,8 +82,8 @@ class ScanScreenTest {
                 made = layout
             }
         }
-        compose.setContent { NyangiApp(SetupState(room = RoomName("세종대학교", "대양AI센터", "B107")), null, actions, scan = scan) { Box(it) } }
-        compose.onNodeWithText("카메라로 책상 찾기").performClick()
+        compose.setContent { NyangiApp(SetupState(room = RoomName("세종대학교", "대양AI센터", "B107")), null, actions, newScan = { scan }) { Box(it) } }
+        compose.onNodeWithText("실시간 책상 스캔").performClick()
         compose.onNodeWithText("처음부터 다시").performClick()
         assertEquals(1, scan.restarts)
         assertNull(made)
@@ -97,14 +96,5 @@ class ScanScreenTest {
     fun `책상을 찾기 전에는 만들 수 없다`() {
         shoot("scan-find", following)
         compose.onNodeWithText("여기까지로 만들기").assertIsNotEnabled()
-    }
-
-    @Test
-    fun `ARCore를 쓸 수 없으면 사진으로 넘어간다`() {
-        val scan = Pretend(DeskScanState(blocked = ScanBlock.UNSUPPORTED))
-        compose.setContent { NyangiApp(SetupState(room = RoomName("세종대학교", "대양AI센터", "B107")), null, Samples.NoActions, scan = scan) { Box(it) } }
-        compose.onNodeWithText("카메라로 책상 찾기").performClick()
-        compose.onNodeWithText("사진으로 찾기").performClick()
-        compose.onNodeWithText("교탁에서 왼쪽 자리가 모두 보이게 찍어 주세요").assertExists()
     }
 }
