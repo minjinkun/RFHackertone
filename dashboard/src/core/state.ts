@@ -27,7 +27,7 @@ export const emptyState: DashState = {
 }
 
 const ms = (iso: string) => Date.parse(iso)
-const seriesKey = (p: { sensor_id: string; band_name: string }) => JSON.stringify([p.sensor_id, p.band_name])
+const seriesKey = (p: { sensor_id: string; band_name: string }) => `${p.sensor_id}\0${p.band_name}`
 
 function withReview(state: DashState, event: RfEvent, at: number): RfEvent {
   const review = state.reviews[event.event_id]
@@ -45,6 +45,38 @@ function summarize(data: Snapshot): Snapshot {
   }
 }
 
+/** 단건 점수 추가 시 다른 시리즈를 다시 파싱·정렬하지 않고 해당 시리즈만 갱신한다. */
+function insertScorePoint(history: ScorePoint[], point: ScorePoint): ScorePoint[] {
+  const targetMs = ms(point.timestamp)
+  const others: ScorePoint[] = []
+  const same: ScorePoint[] = []
+  for (const item of history) {
+    if (item.sensor_id === point.sensor_id && item.band_name === point.band_name) same.push(item)
+    else others.push(item)
+  }
+  const last = same[same.length - 1]
+  if (!last || targetMs > ms(last.timestamp)) {
+    same.push(point)
+  } else {
+    let inserted = false
+    for (let i = same.length - 1; i >= 0; i--) {
+      const curMs = ms(same[i].timestamp)
+      if (curMs === targetMs) {
+        same[i] = point
+        inserted = true
+        break
+      }
+      if (curMs < targetMs) {
+        same.splice(i + 1, 0, point)
+        inserted = true
+        break
+      }
+    }
+    if (!inserted) same.unshift(point)
+  }
+  const trimmed = same.length > MAX_POINTS ? same.slice(-MAX_POINTS) : same
+  return [...others, ...trimmed]
+}
 /** 뒤에 오는 배열의 값이 같은 시각의 앞선 값을 대체한다. */
 function mergeHistory(...lists: ScorePoint[][]): ScorePoint[] {
   const series = new Map<string, Map<number, ScorePoint>>()
@@ -191,7 +223,7 @@ export function applyMessage(prev: DashState, msg: StreamMessage): DashState {
           ...data,
           sensors: data.sensors.map((s) => (s === sensor ? { ...s, bands } : s)),
           // 늦게 도착한 점수도 시계열에서는 원래 시각의 위치에 기록한다.
-          score_history: mergeHistory(data.score_history, [p]),
+          score_history: insertScorePoint(data.score_history, p),
         },
       }
     }

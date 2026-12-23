@@ -57,18 +57,135 @@ data class DeviceLocation(
  */
 fun locateDevices(zones: List<ZoneMeasurement>, positions: Map<String, PositionM>, desks: List<DeskSpot> = emptyList()): List<DeviceLocation> {
     val used = zones.filter { it.zoneId in positions }.associateBy { it.zoneId }.values.toList()
+    val zoneCoords = used.map { positions.getValue(it.zoneId) }
+    val zoneMaps = used.map { zone -> zone.devices.associateBy { it.deviceKey } }
     val devices = used.flatMap { it.devices }.groupBy { it.deviceKey }.values.filter { it.size >= MIN_HEARD }
+    val gridCache = HashMap<List<Int>, PrecomputedGrid>()
+    val scratch = DoubleArray(LIKELIHOOD_SCRATCH_SIZE)
+
     return devices.sortedByDescending { heard -> heard.maxOf { it.medianRssiDbm } }.mapNotNull { heard ->
         val device = heard.first()
-        val stops = used.mapNotNull { zone -> positions.getValue(zone.zoneId).let { zone.at(it.x, it.y, device.deviceKey, device.kind) } }
-        val area = locateArea(stops, desks) ?: return@mapNotNull null
+        val activeIndices = ArrayList<Int>(used.size)
+        val rssiValues = ArrayList<Double>(used.size)
+        val heardZoneIds = ArrayList<String>(used.size)
+        var heardCount = 0
+        for (i in used.indices) {
+            val found = zoneMaps[i][device.deviceKey]
+            if (found == null && device.kind in used[i].unmeasured) continue
+            activeIndices += i
+            if (found != null) {
+                rssiValues += found.medianRssiDbm
+                heardZoneIds += used[i].zoneId
+                heardCount++
+            } else {
+                rssiValues += Double.NaN
+            }
+        }
+        if (heardCount < MIN_HEARD) return@mapNotNull null
+
+        val grid = gridCache.getOrPut(activeIndices) {
+            buildGrid(activeIndices, zoneCoords, desks)
+        }
+        val rssi = DoubleArray(rssiValues.size) { rssiValues[it] }
+        val outsideLogs = DoubleArray(grid.outsideGeoms.size) {
+            logLikelihood(grid.outsideGeoms[it], rssi, scratch) + grid.outsidePrior
+        }
+        val area = locateAreaWithGrid(grid, outsideLogs, rssi, scratch) ?: return@mapNotNull null
+        val likelyDesks = locateDeskWithGrid(desks, grid.deskGeoms, outsideLogs, grid.deskPrior, rssi, scratch)
+            ?.desks.orEmpty().take(MAX_DESKS).map { LikelyDesk(it.desk.id, it.chance) }
         DeviceLocation(
             device.deviceKey, device.kind, heard.firstNotNullOfOrNull { it.name },
             area.position, area.uncertainty, area.circles, area.outsideChance,
-            used.filter { zone -> zone.devices.any { it.deviceKey == device.deviceKey } }.map { it.zoneId },
-            locateDesk(desks, stops)?.desks.orEmpty().take(MAX_DESKS).map { LikelyDesk(it.desk.id, it.chance) },
+            heardZoneIds,
+            likelyDesks,
         )
     }
+}
+
+private class PrecomputedGrid(
+    val inside: List<Pair<Double, Double>>,
+    val insideGeoms: List<PointGeometry>,
+    val outsideGeoms: List<PointGeometry>,
+    val deskGeoms: List<PointGeometry>,
+    val insidePrior: Double,
+    val outsidePrior: Double,
+    val deskPrior: Double,
+)
+
+private fun buildGrid(activeIndices: List<Int>, zoneCoords: List<PositionM>, desks: List<DeskSpot>): PrecomputedGrid {
+    val stopXs = DoubleArray(activeIndices.size) { zoneCoords[activeIndices[it]].x }
+    val stopYs = DoubleArray(activeIndices.size) { zoneCoords[activeIndices[it]].y }
+    val dummyStops = List(activeIndices.size) { StopReading(stopXs[it], stopYs[it], null) }
+    val xs = grid(desks.map { it.x } + stopXs.asList())
+    val ys = grid(desks.map { it.y } + stopYs.asList())
+    val inside = xs.flatMap { x -> ys.map { y -> x to y } }
+    val outside = outsideSpots(desks, dummyStops)
+    return PrecomputedGrid(
+        inside = inside,
+        insideGeoms = inside.map { (x, y) -> pointGeometry(x, y, stopXs, stopYs) },
+        outsideGeoms = outside.map { (x, y) -> pointGeometry(x, y, stopXs, stopYs) },
+        deskGeoms = desks.map { pointGeometry(it.x, it.y, stopXs, stopYs) },
+        insidePrior = ln((1 - OUTSIDE_PRIOR) / inside.size),
+        outsidePrior = ln(OUTSIDE_PRIOR / outside.size),
+        deskPrior = if (desks.isEmpty()) 0.0 else ln((1 - OUTSIDE_PRIOR) / desks.size),
+    )
+}
+
+private fun locateAreaWithGrid(
+    grid: PrecomputedGrid,
+    outsideLogs: DoubleArray,
+    rssi: DoubleArray,
+    scratch: DoubleArray,
+): Area? {
+    val inside = grid.inside
+    val inRoom = DoubleArray(inside.size) { logLikelihood(grid.insideGeoms[it], rssi, scratch) + grid.insidePrior }
+    var best = Double.NEGATIVE_INFINITY
+    for (v in inRoom) if (v > best) best = v
+    for (v in outsideLogs) if (v > best) best = v
+    val weights = DoubleArray(inside.size) { exp(inRoom[it] - best) }
+    var insideSum = 0.0
+    for (w in weights) insideSum += w
+    if (insideSum == 0.0) return null
+    var xSum = 0.0
+    var ySum = 0.0
+    for (i in inside.indices) {
+        val w = weights[i]
+        xSum += w * inside[i].first
+        ySum += w * inside[i].second
+    }
+    val x = xSum / insideSum
+    val y = ySum / insideSum
+    var xxSum = 0.0
+    var yySum = 0.0
+    var xySum = 0.0
+    for (i in inside.indices) {
+        val w = weights[i]
+        val dx = inside[i].first - x
+        val dy = inside[i].second - y
+        xxSum += w * dx * dx
+        yySum += w * dy * dy
+        xySum += w * dx * dy
+    }
+    val cell = GRID_STEP * GRID_STEP / 12
+    val xx = xxSum / insideSum + cell
+    val yy = yySum / insideSum + cell
+    val xy = xySum / insideSum
+    val half = (xx + yy) / 2
+    val swing = sqrt((xx - yy) * (xx - yy) / 4 + xy * xy)
+    val byDistance = inside.indices.map { hypot(inside[it].first - x, inside[it].second - y) to weights[it] }.sortedBy { it.first }
+    val circles = CIRCLE_CHANCES.map { chance ->
+        var sum = 0.0
+        val radius = byDistance.first { sum += it.second; sum >= chance * insideSum * (1 - 1e-9) }.first.coerceAtLeast(GRID_STEP)
+        CircleM(chance, radius)
+    }
+    var awaySum = 0.0
+    for (v in outsideLogs) awaySum += exp(v - best)
+    return Area(
+        PositionM(x, y),
+        UncertaintyM(0.95, 2 * sqrt(CHI2_95 * (half + swing)), 2 * sqrt(CHI2_95 * (half - swing).coerceAtLeast(0.0)), atan2(2 * xy, xx - yy) / 2 * 180 / PI),
+        circles,
+        awaySum / (awaySum + insideSum),
+    )
 }
 
 fun List<DeviceLocation>.toJson(): String = Json.encodeToString(this)

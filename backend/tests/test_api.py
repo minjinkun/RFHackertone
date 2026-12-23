@@ -71,7 +71,15 @@ def test_snapshot_contract_and_headers(client):
     response = client.get(SNAPSHOT_URL)
     check(SNAPSHOT, response.json(), "snapshot")
     assert response.headers["content-type"] == "application/json"
-    assert response.headers["etag"].startswith('"snapshot-')
+    etag = response.headers["etag"]
+    assert etag.startswith('"snapshot-')
+    not_modified = client.get(SNAPSHOT_URL, headers={"If-None-Match": etag})
+    assert not_modified.status_code == 304
+    assert not_modified.headers["etag"] == etag
+    predict(client)
+    updated = client.get(SNAPSHOT_URL, headers={"If-None-Match": etag})
+    assert updated.status_code == 200
+    assert updated.headers["etag"] != etag
 
 
 def test_stream_delivers_live_messages_and_resumes(client):
