@@ -71,11 +71,11 @@ private fun ClassroomLayout.placeOf(area: MeterArea): Place? {
     )
 }
 
-/** 좌표 없이 글로만 온 위치. */
+/** 좌표 없이 글로만 온 위치. 좌석으로 바꿀 수 없는 말이면 글만 보여 준다. */
 private fun ClassroomLayout.described(event: RfEvent, snapshot: Snapshot): Place {
     val sensor = event.sensorIds.singleOrNull()?.let { id -> snapshot.sensors.find { it.sensorId == id } }
-    return listOfNotNull(event.locationHint, sensor?.location).firstNotNullOfOrNull(::placeFromText)
-        ?: Place(event.locationHint ?: UNKNOWN_PLACE)
+    val text = event.locationHint ?: sensor?.location ?: return Place(UNKNOWN_PLACE)
+    return placeFromText(text) ?: Place(text)
 }
 
 /** "A4, A3, B4" 같은 좌석 이름이나 "교실 중앙 앞쪽" 같은 구역 이름을 좌석으로 바꾼다. 모르는 말이면 null. */
