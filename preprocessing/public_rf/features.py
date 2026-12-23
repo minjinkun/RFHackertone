@@ -22,11 +22,15 @@ def encode(value):
 
 
 def extract(cells, times, split, threshold):
+    return summarize(cells, times, split, cells > threshold)
+
+
+def summarize(cells, times, split, occupied):
+    """Power on the measured FFT grid, activity on the detector's frequency grid."""
     power = np.power(10.0, cells / 10.0)
     per_bin = power.sum(axis=0, dtype=np.float64)
     shares = per_bin / per_bin.sum()
     entropy = -(shares * np.log(shares)).sum() / np.log(len(shares))
-    occupied = cells > threshold
     active = occupied.any(axis=1)
     # Only observed 0 -> 1 transitions count. Include clipped runs in the duration statistic.
     starts = int(np.count_nonzero(active[1:] & ~active[:-1]))

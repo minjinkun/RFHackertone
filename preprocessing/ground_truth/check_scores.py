@@ -35,6 +35,8 @@ def check(folder, split, scores):
     }
     labels, values = [], []
     states = {key: Counter() for key in ("NORMAL", "ANOMALY")}
+    starts = Counter(NORMAL=0, ANOMALY=0, UNKNOWN=0)
+    last_alert = None
     versions = set()
     for row, pred in zip(read(context), read(scores), strict=True):
         if (
@@ -47,6 +49,15 @@ def check(folder, split, scores):
             raise ValueError(f"Wrong split, order or sample at {row['sample_id']}")
         versions.add(pred["model_version"])
         target = truth.pop(row["sample_id"], None)
+        # Track new ALERT runs on the complete single-channel replay before
+        # removing unscored history. A state carried into another label is not a new alert.
+        if pred["fused_state"] == "ALERT":
+            stamp = datetime.fromisoformat(row["timestamp"])
+            if last_alert is None or (stamp - last_alert).total_seconds() > 1.5:
+                starts[target or "UNKNOWN"] += 1
+            last_alert = stamp
+        else:
+            last_alert = None
         if target is None:
             continue
         labels.append(target == "ANOMALY")
@@ -65,6 +76,7 @@ def check(folder, split, scores):
         "window_roc_auc": roc_auc_score(labels, values),
         "window_average_precision": average_precision_score(labels, values),
         "states_by_truth": states,
+        "alert_run_starts": starts,
     }
 
 
