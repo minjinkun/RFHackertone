@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -51,6 +52,7 @@ import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.BoardPanel
 import com.nyangi.proctor.data.ReviewStatus
+import com.nyangi.proctor.data.RfEvent
 import kotlinx.coroutines.delay
 
 private enum class Tab(val word: String, val icon: ImageVector) {
@@ -83,11 +85,11 @@ fun NyangiApp(
     monitor: MonitorState?,
     actions: AppActions,
     survey: SurveyState? = null,
-    /** 점검할 장치가 없으면 null이다. */
+    /** 잴 장치가 없으면 null이다. */
     check: RoomCheck? = null,
     /** 실시간으로 책상을 찾는 것을 새로 만든다. 없으면 사진으로만 찾는다. */
     newScan: (() -> DeskScan)? = null,
-    /** USB로 꽂은 ESP32의 핫스팟 감시. [boardPlugged]는 보드를 꽂아 앱이 불릴 때마다 커진다. */
+    /** USB로 꽂은 ESP32의 신호 감시. [boardPlugged]는 보드를 꽂아 앱이 불릴 때마다 커진다. */
     board: BoardPanel? = null,
     boardPlugged: Int = 0,
     cameraPreview: @Composable (Modifier) -> Unit,
@@ -118,6 +120,15 @@ fun NyangiApp(
     fun save(name: RoomName) {
         actions.saveRoom(name)
         edited.value = true
+    }
+    // 이미 잰 것이 있으면 다른 경고를 찾으러 가기 전에 묻는다.
+    var replacing by remember { mutableStateOf<RfEvent?>(null) }
+    // 잴 곳을 고르는 동안에는 아직 재는 상태가 없다.
+    var planning by remember { mutableStateOf(false) }
+    fun go(event: RfEvent) { planning = true; actions.searchFor(event); under = null; page = SURVEY }
+    fun search(event: RfEvent) {
+        if (survey == null || survey.measured.isEmpty() && !survey.busy && survey.search?.eventId != event.eventId) return go(event)
+        if (survey.busy || survey.search?.eventId == event.eventId) { under = null; page = SURVEY } else replacing = event
     }
     val closeCheck = { actions.closeCheck(); tab = Tab.MONITOR; close() }
     val back = {
@@ -155,7 +166,7 @@ fun NyangiApp(
         val layout = setup.layout
         when (val open = page) {
             null -> Column {
-                Tabs(tab, setup, monitor, actions, survey, check, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
+                Tabs(tab, setup, monitor, actions, survey, check, flashed, edited, rooms, ::save, ::search, { page = it }, { tab = it }, inside.weight(1f),
                     onScan = newScan?.let { { if (setup.unsaved) leave { page = LIVE_SCAN } else page = LIVE_SCAN } },
                 )
                 if (board != null && (board.plugged || tab == Tab.SENSORS)) BoardBar(board) { page = BOARD }
@@ -213,18 +224,23 @@ fun NyangiApp(
                 )
             }
             // 앱이 꺼졌다 켜지면 재던 값은 남지 않으므로 감독 화면으로 돌아간다.
-            SURVEY -> if (survey == null || layout == null) LaunchedEffect(Unit) { delay(1_000); close() } else {
+            SURVEY -> if (survey == null || layout == null) Column(whole) {
+                if (planning) {
+                    TopBar("기기 위치 찾기", close)
+                    Hint("잴 곳을 고르는 중입니다", Modifier.padding(horizontal = EdgePadding, vertical = 12.dp))
+                }
+                LaunchedEffect(Unit) { delay(if (planning) 15_000 else 1_000); planning = false; close() }
+            } else {
+                LaunchedEffect(Unit) { planning = false }
                 Column(whole) {
                     val end = { actions.endSurvey(); close() }
-                    val walk = survey.walk
                     // 붙인 결과를 바로 보고, 잘못 붙였으면 그 자리에서 뗀다.
                     val pin = { eventId: String, device: FoundDevice -> actions.pinDevice(eventId, device.key); under = SURVEY; page = eventId }
-                    if (walk != null) WalkScreen(layout, survey, walk, monitor, actions::startWalk, actions::finishWalk, actions::prepareWalk, pin, actions::recheckSurvey, end, close, Modifier.weight(1f))
-                    else SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::recheckSurvey, end, close, Modifier.weight(1f), onWalk = { actions.prepareWalk() })
+                    SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::askForBoard, end, close, Modifier.weight(1f), onSearch = ::go)
                     if (board != null) BoardBar(board) { page = BOARD_FROM_SURVEY }
                 }
             }
-            CHECK -> if (check == null) LaunchedEffect(Unit) { close() } else CheckScreen(check, monitor, actions::openCheck, actions::measureCheck, actions::clearCheck, closeCheck, whole)
+            CHECK -> if (check == null) LaunchedEffect(Unit) { close() } else CheckScreen(check, monitor, actions::openCheck, actions::askForBoard, actions::measureCheck, actions::clearCheck, closeCheck, whole)
             BOARD, BOARD_FROM_SURVEY -> if (board == null) LaunchedEffect(Unit) { close() } else BoardScreen(board, back, whole)
             ROOMS -> rooms(back, whole)
             NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); close() }, back, whole, newIn)
@@ -238,9 +254,14 @@ fun NyangiApp(
             else -> {
                 val event = monitor?.snapshot?.run { activeEvents + recentEvents }?.firstOrNull { it.eventId == open }
                 if (event == null) LaunchedEffect(open) { closeEvent() } else {
-                    EventScreen(layout, monitor, event, { actions.review(event.eventId, it) }, { actions.unpin(event.eventId) }, closeEvent, whole)
+                    EventScreen(layout, monitor, event, { actions.review(event.eventId, it) }, { actions.unpin(event.eventId) }, survey, { search(event) }, closeEvent, whole)
                 }
             }
+        }
+    }
+    replacing?.let { event ->
+        Ask("재던 것을 지우고 새로 찾을까요?", "앞에서 재어 찾은 기기의 위치가 사라집니다. 이벤트에 붙인 자리는 그대로 남습니다.", { replacing = null }) {
+            MainButton("지우고 새로 찾기", { replacing = null; go(event) }, Modifier.fillMaxWidth())
         }
     }
     leaving?.let { go -> AskToLeave(setup, { leaving = null }, { leaving = null; go() }) {
@@ -282,6 +303,7 @@ private fun Tabs(
     edited: MutableState<Boolean>,
     rooms: @Composable ((() -> Unit)?, Modifier) -> Unit,
     onSave: (RoomName) -> Unit,
+    onSearch: (RfEvent) -> Unit,
     onOpen: (String) -> Unit,
     onTab: (Tab) -> Unit,
     modifier: Modifier,
@@ -326,7 +348,7 @@ private fun Tabs(
         else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, { onTab(Tab.RECORDS) }, check, { onOpen(CHECK) }, survey, { stops ->
             if (stops != null) actions.startSurvey(stops)
             onOpen(SURVEY)
-        }, flashed, modifier)
+        }, onSearch, flashed, modifier)
     }
 }
 

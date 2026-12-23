@@ -69,6 +69,7 @@ import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.SessionMode
 import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.place.UNKNOWN_PLACE
+import com.nyangi.proctor.place.searchBand
 import com.nyangi.proctor.route.MeasurePlan
 import com.nyangi.proctor.route.planMeasurement
 import kotlinx.coroutines.Dispatchers
@@ -85,13 +86,15 @@ fun MonitorScreen(
     onConnection: () -> Unit,
     onRoom: () -> Unit,
     onRecords: () -> Unit,
-    /** 점검할 장치가 없으면 null이고, 점검으로 가는 길도 없다. */
+    /** 잴 장치가 없으면 null이고, 점검으로 가는 길도 없다. */
     check: RoomCheck?,
     onCheck: () -> Unit,
     /** 재던 것이 있으면 남아 있다. */
     survey: SurveyState?,
     /** 지점을 넘기면 처음부터 재고, null이면 재던 것을 이어서 연다. */
     onSurvey: (List<GridPoint>?) -> Unit,
+    /** 이 경고의 신호를 찾으러 간다. */
+    onSearch: (RfEvent) -> Unit,
     /** 마지막으로 번쩍인 이벤트. 다른 화면에 다녀와도 같은 이벤트로 다시 번쩍이지 않게 밖에서 기억한다. */
     flashed: MutableState<String?>,
     modifier: Modifier = Modifier,
@@ -100,7 +103,7 @@ fun MonitorScreen(
     val lead = events.firstOrNull()?.takeIf { it.reviewStatus == ReviewStatus.UNREVIEWED }
     val live = monitor.connection != Connection.LOST
     var measuring by rememberSaveable { mutableStateOf(false) }
-    // ESP32가 찾는 핫스팟은 지금 뜬 이벤트와 다른 신호일 수 있어서, 이벤트의 자리 대신 교실 전체를 기준으로 고른다.
+    // 재서 찾는 기기는 지금 뜬 이벤트와 다른 신호일 수 있어서, 이벤트의 자리 대신 교실 전체를 기준으로 고른다.
     // 큰 교실은 고르는 데 오래 걸려서 화면이 멈칫하지 않게 따로 계산하고, 구조도가 바뀌면 이전 경로부터 지운다.
     val choice by produceState<Choice?>(null, layout, measuring) {
         value = null
@@ -158,6 +161,8 @@ fun MonitorScreen(
                 }
             }
             val canWalk = layout != null && layout.desks.any { it.found }
+            // 보드로 들을 수 없는 신호를 재러 가게 하지 않는다.
+            val worthWalking = canWalk && (survey != null || !unknown || lead.searchBand.canHear)
             // 재러 가기로 했으면 그 일만 남긴다. 숨기면 확인함이 다시 나온다.
             if (measuring) {
                 MeasureText(choice, Modifier.padding(horizontal = EdgePadding))
@@ -166,7 +171,7 @@ fun MonitorScreen(
                     SideButton("숨기기", { measuring = false }, Modifier.weight(1f).heightIn(min = 58.dp))
                 }
             } else Row(
-                Modifier.padding(start = EdgePadding, end = if (canWalk) 8.dp else EdgePadding),
+                Modifier.padding(start = EdgePadding, end = if (worthWalking) 8.dp else EdgePadding),
                 Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,
             ) {
@@ -176,8 +181,8 @@ fun MonitorScreen(
                 } else {
                     RecentBars(lead, monitor, Modifier.weight(1f).height(if (short) 28.dp else 40.dp))
                 }
-                if (canWalk) TextButton({ if (survey != null) onSurvey(null) else measuring = true }, Modifier.heightIn(min = 48.dp)) {
-                    Text(if (survey?.walk != null) "걸으면서 재기" else if (survey != null) "재기 ${survey.measured.size}/${survey.stops.size}" else "측정 경로", style = MaterialTheme.typography.labelLarge)
+                if (worthWalking) TextButton({ if (survey != null) onSurvey(null) else measuring = true }, Modifier.heightIn(min = 48.dp)) {
+                    Text(if (survey != null) "재기 ${survey.measured.size}/${survey.stops.size}" else "측정 경로", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -190,6 +195,8 @@ fun MonitorScreen(
                     marked = emptyList()
                 }
             }
+            // 자리를 모르는 경고는 찾으러 가는 것이 먼저다. 확인함은 다녀온 뒤에 누른다.
+            if (unknown && !measuring) SearchEntry(lead, survey, canWalk, { onSearch(lead) }, Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
             if (lead != null && !measuring) {
                 Row(Modifier.padding(horizontal = EdgePadding, vertical = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     MainButton(

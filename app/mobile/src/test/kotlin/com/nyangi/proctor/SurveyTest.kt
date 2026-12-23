@@ -1,32 +1,28 @@
 package com.nyangi.proctor
 
 import android.content.Context
-import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.DeskRecognizer
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.Listening
 import com.nyangi.proctor.core.MeterArea
 import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.PhotoCamera
 import com.nyangi.proctor.core.Samples
+import com.nyangi.proctor.core.Search
+import com.nyangi.proctor.core.SearchBand
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.CIRCLE_CHANCE
-import com.nyangi.proctor.core.WalkPhase
-import com.nyangi.proctor.data.Heard
-import com.nyangi.proctor.data.StepSource
-import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.example
 import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.place.placeOf
 import com.nyangi.proctor.place.toMeters
-import com.nyangi.proctor.route.Step
-import com.nyangi.proctor.route.WalkPath
 import com.nyangi.proctor.route.metersOf
-import com.nyangi.proctor.route.walkStops
 import com.nyangi.proctor.route.planMeasurement
+import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.DeskSpot
 import com.nyangi.proctor.scan.DeviceReading
 import com.nyangi.proctor.scan.PositionM
@@ -39,7 +35,6 @@ import kotlin.math.hypot
 import kotlin.math.log10
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -49,6 +44,8 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -88,12 +85,29 @@ class SurveyTest {
     }
 
     @Test
-    fun `두 곳에서만 들린 기기는 빼고 세게 들린 열두 개만 구한다`() {
+    fun `두 곳에서만 들린 기기는 빼고 세게 들린 마흔 개만 구한다`() {
         val zones = (0..2).associateWith { i ->
-            zone(List(30) { room.heard("$it", GridPoint(3f, 3f), stops[i], power = -40.0 - it) } + if (i < 2) listOf(room.heard("두 곳", GridPoint(3f, 3f), stops[i], -20.0)) else emptyList())
+            zone(List(50) { room.heard("$it", GridPoint(3f, 3f), stops[i], power = -40.0 - it / 2.0) } + if (i < 2) listOf(room.heard("두 곳", GridPoint(3f, 3f), stops[i], -20.0)) else emptyList())
         }
         val found = room.findDevices(stops, zones, 0)
-        assertEquals(List(12) { "$it" }, found.map { it.key })
+        assertEquals(List(40) { "$it" }.toSet(), found.map { it.key }.toSet())
+    }
+
+    @Test
+    fun `하나만 추적한 지점이나 드물게 들리는 기기는 안 들렸어도 약하다고 하지 않는다`() {
+        val at = GridPoint(2f, 2f)
+        fun place(last: ZoneMeasurement, count: Int): GridPoint {
+            val zones = (0..2).associateWith { zone(listOf(room.heard("a", at, stops[it]).copy(sampleCount = count))) } + (3 to last)
+            return room.findDevices(stops, zones, 0).single().place.center!!
+        }
+        val three = place(zone(emptyList(), SignalKind.entries.toSet()), 20)
+        // 다른 기기만 추적한 곳은 듣지 않은 것과 같다.
+        assertEquals(three, place(zone(listOf(room.heard("b", at, stops[3]))).copy(focusKey = "b"), 20))
+        // 10초에 한 번 들리는 기기는 놓쳤을 수 있고, 스무 번 들리던 기기가 안 들린 것은 약한 것이다.
+        assertEquals(three, place(zone(emptyList()), 1))
+        assertNotEquals(three, place(zone(emptyList()), 20))
+        // 그 기기를 추적한 곳에서 안 들렸으면 근거가 된다. 모두 들은 곳의 빈도와는 섞지 않는다.
+        assertEquals(three, place(zone(emptyList()).copy(focusKey = "a"), 20))
     }
 
     @Test
@@ -122,35 +136,6 @@ class SurveyTest {
         assertTrue("원으로 이름을 정했으면 달라졌을 자리가 있어야 이 시험이 뜻이 있다", kept > 0)
     }
 
-    /** 길을 따라 걷는 사람. 앱의 시계보다 미리 적어 둔 걸음을 한꺼번에 준다. */
-    private class FakeSteps(override val available: Boolean = true) : StepSource {
-        override val steps = MutableSharedFlow<Step>(replay = 500)
-    }
-
-    private val steps = FakeSteps()
-    private val main = UnconfinedTestDispatcher()
-
-    /** 화면 스레드의 시계는 가짜라서 기다리는 동안 직접 돌린다. */
-    private fun AppViewModel.walkUntil(condition: (SurveyState) -> Boolean): SurveyState {
-        val limit = System.nanoTime() + 20_000_000_000
-        while (System.nanoTime() < limit) {
-            main.scheduler.advanceTimeBy(100)
-            survey.value?.takeIf(condition)?.let { return it }
-            Thread.sleep(10)
-        }
-        error("기다려도 바뀌지 않음: ${survey.value}")
-    }
-    private val kept = mutableMapOf<String, String>()
-
-    private class FakeMeter : SignalMeter {
-        override val heard = MutableSharedFlow<Heard>(replay = 2000)
-        override fun reading(rssiDbm: List<Int>) = DeviceReading("a", SignalKind.WIFI_AP, "핫스팟", rssiDbm.sorted()[rssiDbm.size / 2].toDouble(), rssiDbm.max(), rssiDbm.size, emptyList())
-        override val problem = MutableStateFlow<MeterProblem?>(null)
-        var answer: (Int) -> ZoneMeasurement = { error("답 없음") }
-        override fun askPermission() { problem.value = null }
-        override suspend fun measure(zoneId: String) = answer(zoneId.toInt())
-    }
-
     private val meter = FakeMeter()
 
     private fun model() = AppViewModel(
@@ -163,13 +148,13 @@ class SurveyTest {
         object : DeskRecognizer {
             override suspend fun recognize(photos: List<CapturedPhoto>, rows: Int?, cols: Int?): ClassroomLayout = error("모델 없음")
         },
-        ::example, meter = meter, stepping = steps, keepWalk = { name, json -> kept[name] = json },
+        ::example, meter = meter,
     ).also { it.editLayout(room) }
 
     private fun AppViewModel.until(condition: (SurveyState) -> Boolean) = runBlocking { withTimeout(20_000) { survey.first { it != null && condition(it) }!! } }
 
     @Before
-    fun setUp() = Dispatchers.setMain(main)
+    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
 
     @After
     fun tearDown() = Dispatchers.resetMain()
@@ -177,7 +162,7 @@ class SurveyTest {
     @Test
     fun `세 곳을 재면 위치가 나오고 끝내면 지운다`() {
         val at = GridPoint(2f, 2f)
-        meter.answer = { zone(listOf(room.heard("a", at, stops[it]))) }
+        meter.answer = { zone(listOf(room.heard("a", at, stops[it.toInt()]))) }
         val model = model()
         model.startSurvey(stops)
         assertEquals(0, model.survey.value!!.next)
@@ -201,7 +186,7 @@ class SurveyTest {
         model.startSurvey(stops)
         model.measureStop(0)
         assertEquals(MeterProblem.PERMISSION to emptySet<Int>(), model.survey.value!!.run { problem to measured })
-        model.recheckSurvey()
+        model.askForBoard()
         model.measureStop(0)
         assertEquals(setOf(0), model.until { it.measured.isNotEmpty() }.measured)
     }
@@ -217,45 +202,112 @@ class SurveyTest {
         assertNull(state.measuring)
     }
 
-    @Test
-    fun `시작과 종료만 누르고 걸으면 위치가 나온다`() {
-        val model = model()
-        model.startSurvey(stops)
-        model.prepareWalk()
-        assertEquals(WalkPhase.READY, model.survey.value!!.walk!!.phase)
-        model.startWalk()
-        val path = WalkPath(room, room.walkStops()!!)
-        val (sx, sy) = room.metersOf(GridPoint(2f, 2f))
-        val from = SystemClock.elapsedRealtime()
-        for (i in 1..(path.meters / .6).toInt()) {
-            val m = i * .6
-            val (x, y) = room.metersOf(path.pointAt(m))
-            steps.steps.tryEmit(Step(from + i * 700, path.headingAt(m) + 100))
-            for (k in 0..6) meter.heard.tryEmit(Heard(from + i * 700 - 300 + k * 90, (-45 - 24 * log10(hypot(hypot(x - sx, y - sy), .5))).toInt()))
-        }
-        val walking = model.walkUntil { it.devices.isNotEmpty() }
-        assertEquals(WalkPhase.WALKING, walking.walk!!.phase)
-        assertNotNull(walking.walk!!.position)
-        model.finishWalk()
-        val done = model.walkUntil { it.walk?.phase == WalkPhase.DONE }
-        assertNull(done.error)
-        val center = done.devices.single().place.center!!
-        assertTrue("$center", abs(center.x - 2) < 1.6 && abs(center.y - 2) < 1.3)
-        assertNull(done.next)
-        assertTrue("기록을 남긴다", kept.values.single().contains("stepMs"))
-        model.prepareWalk(false)
-        assertEquals(WalkPhase.READY to false, model.survey.value!!.walk!!.run { phase to backOpen })
-        assertTrue(model.survey.value!!.devices.isEmpty())
+    /** [stops]를 앞에서부터 [count]곳 잰다. */
+    private fun AppViewModel.measure(count: Int) = repeat(count) { i ->
+        measureStop(i)
+        until { i in it.measured && it.measuring == null }
     }
 
     @Test
-    fun `보드가 없으면 걷기 시작하지 않는다`() {
-        meter.problem.value = MeterProblem.UNPLUGGED
+    fun `여러 기기의 위치를 한 번에 찾는다`() {
+        val places = mapOf("a" to GridPoint(1f, 1f), "b" to GridPoint(6f, 1f), "c" to GridPoint(3f, 4f), "d" to GridPoint(7f, 5f))
+        meter.answer = { stop -> zone(places.map { (key, at) -> room.heard(key, at, stops[stop.toInt()]) }) }
         val model = model()
         model.startSurvey(stops)
-        model.prepareWalk()
-        model.startWalk()
-        assertEquals(WalkPhase.READY, model.survey.value!!.walk!!.phase)
+        model.measure(stops.size)
+        val found = model.survey.value!!.devices.associateBy { it.key }
+        assertEquals(places.keys, found.keys)
+        for ((key, at) in places) {
+            val center = found.getValue(key).place.center!!
+            assertTrue("$key: $at → $center", abs(center.x - at.x) < 1.6 && abs(center.y - at.y) < 1.3)
+        }
+    }
+
+    @Test
+    fun `도는 중에 대역을 바꾸면 처음부터 다시 잰다`() {
+        meter.answer = { zone(listOf(room.heard("a", GridPoint(2f, 2f), stops[it.toInt()]))) }
+        val model = model()
+        model.startSurvey(stops)
+        model.measure(3)
+        meter.listenTo(BoardBand.BLE)
+        val state = model.until { it.measured.isEmpty() }
+        assertTrue(state.devices.isEmpty() && state.error != null)
+        model.measureStop(4)
+        assertEquals(setOf(4), model.until { it.measured.isNotEmpty() }.measured)
+    }
+
+    @Test
+    fun `도는 동안에는 대역을 붙들고, 다 잰 뒤에 바뀌면 결과를 남긴다`() {
+        meter.answer = { zone(listOf(room.heard("a", GridPoint(2f, 2f), stops[it.toInt()]))) }
+        val model = model()
+        assertFalse(meter.held)
+        model.startSurvey(stops)
+        model.measure(stops.size - 1)
+        assertTrue(meter.held)
+        model.measureStop(stops.lastIndex)
+        model.until { it.next == null }
+        runBlocking { withTimeout(5_000) { while (meter.held) kotlinx.coroutines.delay(10) } }
+        meter.listenTo(BoardBand.BLE)
+        assertEquals(stops.size to "a", model.survey.value!!.run { measured.size to devices.single().key })
+        model.measureStop(2)
+        assertEquals("다른 대역의 값과 섞지 않는다", setOf(2), model.until { it.measuring == null && it.measured.size == 1 }.measured)
+        model.endSurvey()
+        assertFalse(meter.held)
+    }
+
+    private fun alert(id: String, band: String, hint: String? = null) = Samples.alert.snapshot.activeEvents.single().copy(eventId = id, bandName = band, locationHint = hint)
+
+    private fun AppViewModel.search(id: String, band: String, hint: String? = null): SurveyState {
+        searchFor(alert(id, band, hint))
+        return until { it.search?.eventId == id }
+    }
+
+    @Test
+    fun `경고에 맞춰 보드의 대역을 정하고 여섯 곳을 잴 준비를 한다`() {
+        val model = model()
+        meter.follow("aaaaaaaaaaaa")
+        with(model.search("e1", "ble")) {
+            assertEquals(SurveyState.PLANNED_STOPS, stops.size)
+            assertEquals("하나만 추적하던 중이어도 모두 듣는다", Listening(BoardBand.BLE), listening)
+            assertEquals(Search("e1", SearchBand.BLUETOOTH), search)
+        }
+        // 손으로 바꾼 대역은 그대로 둔다.
+        meter.listenTo(BoardBand.HOTSPOT)
+        assertEquals(BoardBand.HOTSPOT to "e1", model.survey.value!!.run { listening.band to search?.eventId })
+        // 다른 경고를 고르면 그것에 맞춘다.
+        assertEquals(BoardBand.BLE, model.search("e2", "2.4GHz", "2.4GHz 광대역 FHSS").listening.band)
+        // 어느 쪽인지 모르면 듣던 대로 듣는다.
+        assertEquals(BoardBand.BLE to SearchBand.UNKNOWN, model.search("e3", "2.4GHz").run { listening.band to search?.band })
+        // 측정 경로로 시작한 것은 경고와 상관없다.
+        meter.follow("aaaaaaaaaaaa")
+        model.startSurvey(stops)
+        assertNull(model.survey.value!!.search)
+        assertEquals("하나만 듣던 것은 푼다", Listening(BoardBand.BLE), model.survey.value!!.listening)
+    }
+
+    @Test
+    fun `들을 수 없는 신호는 재러 가게 하지 않고, 재는 도중에는 다른 경고가 와도 바꾸지 않는다`() {
+        val model = model()
+        model.searchFor(alert("e1", "lte"))
+        model.searchFor(alert("e2", "wifi-5g"))
+        assertNull(model.survey.value)
+        assertEquals(BoardBand.HOTSPOT, meter.listening.value.band)
+
+        model.search("e3", "wifi-2g", "2.4GHz ch6 (83%)")
+        // 보드가 다시 켜질 때까지는 재기 시작하지 않는다.
+        meter.problem.value = MeterProblem.SWITCHING
+        model.until { it.problem == MeterProblem.SWITCHING }
+        model.measureStop(0)
+        assertNull(model.survey.value!!.measuring)
+        meter.problem.value = null
+        model.until { it.problem == null }
+        meter.answer = { kotlinx.coroutines.awaitCancellation() }
+        model.measureStop(0)
+        assertEquals(0, model.survey.value!!.measuring)
+        model.searchFor(alert("e4", "ble"))
+        assertEquals("e3" to BoardBand.HOTSPOT, model.survey.value!!.run { search!!.eventId to listening.band })
+        assertEquals(BoardBand.HOTSPOT, meter.listening.value.band)
+        model.endSurvey()
     }
 
     @Test

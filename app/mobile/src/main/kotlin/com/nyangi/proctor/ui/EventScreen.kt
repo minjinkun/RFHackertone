@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.CIRCLE_CHANCE
 import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.Evidence
@@ -49,6 +50,9 @@ fun EventScreen(
     event: RfEvent,
     onReview: (ReviewAction) -> Unit,
     onUnpin: () -> Unit,
+    survey: SurveyState?,
+    /** 이 경고의 신호를 찾으러 간다. */
+    onSearch: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -70,6 +74,7 @@ fun EventScreen(
             }
             HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
             Sentence(event.story(), Modifier.padding(horizontal = EdgePadding, vertical = 12.dp))
+            if (active && event.isPlaceUnknown(place)) SearchEntry(event, survey, layout != null && layout.desks.any { it.found }, onSearch, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 8.dp))
             // 구조도를 보기 전에 읽게 하고, 잘못 붙였으면 바로 뗄 수 있게 한다.
             if (place?.pinned == true) PinnedNote(positionLine(event, place, monitor)) { removing = true }
 

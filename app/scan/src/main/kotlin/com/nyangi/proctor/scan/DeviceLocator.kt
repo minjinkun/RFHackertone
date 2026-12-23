@@ -53,9 +53,14 @@ data class DeviceLocation(
  * 구역마다 잰 결과로 기기들의 위치를 추정한다. [MIN_HEARD]곳 이상에서 들린 기기만 돌려주며, 세게 들린 순서다.
  *
  * 구조도가 없어도 먼저 재어 [ZoneMeasurement]를 저장해 두고, 나중에 구역별 좌표 [positions]를 받아 계산할 수 있다.
- * 좌표가 없는 구역은 쓰지 않는다. 같은 구역을 여러 번 쟀으면 마지막 것을 쓴다. 기기가 많으면 1초 넘게 걸리므로 백그라운드에서 부른다.
+ * 좌표가 없는 구역은 쓰지 않는다. 들리지 않은 구역은 신호가 약한 곳으로 보되, [couldMiss]가 참이면 놓친 것일 수 있어 쓰지 않는다. 같은 구역을 여러 번 쟀으면 마지막 것을 쓴다. 기기가 많으면 1초 넘게 걸리므로 백그라운드에서 부른다.
  */
-fun locateDevices(zones: List<ZoneMeasurement>, positions: Map<String, PositionM>, desks: List<DeskSpot> = emptyList()): List<DeviceLocation> {
+fun locateDevices(
+    zones: List<ZoneMeasurement>,
+    positions: Map<String, PositionM>,
+    desks: List<DeskSpot> = emptyList(),
+    couldMiss: (ZoneMeasurement, deviceKey: String) -> Boolean = { _, _ -> false },
+): List<DeviceLocation> {
     val used = zones.filter { it.zoneId in positions }.associateBy { it.zoneId }.values.toList()
     val zoneCoords = used.map { positions.getValue(it.zoneId) }
     val zoneMaps = used.map { zone -> zone.devices.associateBy { it.deviceKey } }
@@ -71,7 +76,7 @@ fun locateDevices(zones: List<ZoneMeasurement>, positions: Map<String, PositionM
         var heardCount = 0
         for (i in used.indices) {
             val found = zoneMaps[i][device.deviceKey]
-            if (found == null && device.kind in used[i].unmeasured) continue
+            if (found == null && (!used[i].listenedFor(device.deviceKey, device.kind) || couldMiss(used[i], device.deviceKey))) continue
             activeIndices += i
             if (found != null) {
                 rssiValues += found.medianRssiDbm

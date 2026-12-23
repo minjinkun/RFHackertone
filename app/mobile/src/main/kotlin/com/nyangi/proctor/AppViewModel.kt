@@ -1,7 +1,6 @@
 package com.nyangi.proctor
 
 import android.content.SharedPreferences
-import android.os.SystemClock
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,11 +19,10 @@ import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SavedRoom
+import com.nyangi.proctor.core.Search
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.SurveyState
-import com.nyangi.proctor.core.WalkPhase
-import com.nyangi.proctor.core.WalkState
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
@@ -39,8 +37,8 @@ import com.nyangi.proctor.data.ModelStatus
 import com.nyangi.proctor.data.MonitorSource
 import com.nyangi.proctor.data.Problem
 import com.nyangi.proctor.data.ReviewAction
+import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
-import com.nyangi.proctor.data.RoomListener
 import com.nyangi.proctor.data.RoomShare
 import com.nyangi.proctor.data.SCHEMA_VERSION
 import com.nyangi.proctor.data.ServerSource
@@ -53,19 +51,13 @@ import com.nyangi.proctor.data.Summary
 import com.nyangi.proctor.data.SystemInfo
 import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.exampleScale
-import com.nyangi.proctor.data.Heard
-import com.nyangi.proctor.data.StepSource
-import com.nyangi.proctor.data.WalkRecord
 import com.nyangi.proctor.data.findDevices
-import com.nyangi.proctor.data.locate
-import com.nyangi.proctor.data.toJson
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
+import com.nyangi.proctor.place.searchBand
 import com.nyangi.proctor.place.withPins
-import com.nyangi.proctor.route.Step
-import com.nyangi.proctor.route.WalkPath
-import com.nyangi.proctor.route.walkStops
-import com.nyangi.proctor.scan.ScanProblem
+import com.nyangi.proctor.route.planMeasurement
+import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
 import java.io.File
@@ -76,7 +68,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
-import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -99,9 +90,6 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 
-/** 지나갈 곳에 이만큼(m) 다가가면 지난 것으로 본다. */
-private const val NEAR_M = .7
-
 class AppViewModel(
     private val saved: SharedPreferences,
     val camera: PhotoCamera,
@@ -112,17 +100,12 @@ class AppViewModel(
     private val meter: SignalMeter? = null,
     /** 화면에 보여 줄 ESP32 감시. 보통 [meter]와 같은 것이다. */
     val board: BoardWatch? = null,
-    private val stepping: StepSource? = null,
-    /** 걸으면서 잰 기록을 이름과 함께 남긴다. */
-    private val keepWalk: (String, String) -> Unit = { _, _ -> },
     /** 앱에 처음부터 들어 있는 강의실. */
     private val known: List<SavedRoom> = emptyList(),
     /** 앱에 넣어 둔 서버 주소. 있으면 주소를 묻지 않고 바로 연결한다. */
     private val builtInServer: String? = null,
     private val clock: () -> Long = System::currentTimeMillis,
-    /** 시험 전에 들리는 신호를 모두 듣는 장치. 없으면 점검을 내놓지 않는다. */
-    private val listener: RoomListener? = null,
-    /** 시험 전에 점검한 것. [meter]와 [listener]가 같은 비밀값을 써야 기기를 알아본다. */
+    /** 시험 전에 점검한 것. [board]도 같은 것을 보고 새로 나타난 기기를 앞에 둔다. */
     private val checks: CheckMemory = CheckMemory(saved, clock),
 ) : ViewModel(), AppActions {
 
@@ -320,14 +303,34 @@ class AppViewModel(
     private var surveying: Job? = null
     private var scanning: Job? = null
     private var measuring: Job? = null
-    private var walkPath: WalkPath? = null
+    private var planning: Job? = null
 
-    override fun startSurvey(stops: List<GridPoint>) {
+    /** [zones]를 잰 동안 들은 것. 다른 것을 들은 값과 섞으면 안 들린 것인지 듣지 않은 것인지 가릴 수 없다. */
+    private var heardOn: Pair<BoardBand, String?>? = null
+
+    override fun startSurvey(stops: List<GridPoint>) = startSurvey(stops, search = null)
+
+    private fun startSurvey(stops: List<GridPoint>, search: Search?) {
         endSurvey()
         val layout = _setup.value.layout ?: return
         if (meter == null || stops.size < SurveyState.MIN_STOPS) return
-        _survey.value = SurveyState(stops)
-        scanning = viewModelScope.launch { meter.problem.collect { p -> _survey.update { it?.copy(problem = p) } } }
+        // 신호 감시에서 하나만 추적하던 중이어도 들리는 기기를 모두 찾는다.
+        meter.follow(null)
+        meter.hold(true)
+        _survey.value = SurveyState(stops, listening = meter.listening.value, search = search)
+        scanning = viewModelScope.launch {
+            launch { meter.problem.collect { p -> _survey.update { it?.copy(problem = p) } } }
+            meter.listening.collect { now ->
+                _survey.update { it?.copy(listening = now) }
+                if (heardOn == null || heardOn == now.band to now.focus) return@collect
+                // 다 잰 결과는 남기고, 아직 돌던 중이면 처음부터 다시 잰다.
+                val state = _survey.value ?: return@collect
+                if (state.next == null && state.measuring == null) return@collect
+                measuring?.cancel()
+                forgetZones()
+                _survey.update { it?.copy(measuring = null, startedAt = null, measured = emptySet(), devices = emptyList(), error = "듣는 것이 바뀌어 처음부터 다시 잽니다.") }
+            }
+        }
         // 지점의 번호와 좌표는 이 구조도의 것이다. 구조도가 바뀌면 이어서 잴 수 없다.
         surveying = viewModelScope.launch {
             _setup.first { it.layout != layout }
@@ -335,158 +338,129 @@ class AppViewModel(
         }
     }
 
-    override fun recheckSurvey() {
+    override fun askForBoard() {
         meter?.askPermission()
     }
 
-    /** 권한이 있으면 점검할 신호를 듣기 시작한다. */
-    private fun listen(listener: RoomListener): Set<ScanProblem> {
-        val problems = listener.problems()
-        val last = listening
-        if (ScanProblem.PERMISSION !in problems && last?.isActive != true) listening = viewModelScope.launch {
-            last?.join()
-            listener.run()
-        }
-        return problems
-    }
+    /** 점검은 핫스팟만 하므로 블루투스를 들을 때는 견주지 않는다. */
+    private fun before() = meter?.takeIf { it.listening.value.band == BoardBand.HOTSPOT }?.let { checks.baseline()?.comparedBy(it::hasHeard) }
 
     override fun measureStop(stop: Int) {
         val now = _survey.value ?: return
         val meter = meter ?: return
         if (stop !in now.stops.indices || now.measuring != null || now.problem != null) return
         val layout = _setup.value.layout ?: return
+        val listening = meter.listening.value.run { band to focus }
+        if (heardOn != null && heardOn != listening) {
+            forgetZones()
+            _survey.update { it?.copy(measured = emptySet(), devices = emptyList()) }
+        }
+        heardOn = listening
+        meter.hold(true)
         _survey.update { it?.copy(measuring = stop, startedAt = clock(), error = null) }
         measuring = viewModelScope.launch {
             val zone = meter.measure("$stop")
             if (zone.unmeasured.containsAll(SignalKind.entries)) {
-                val message = "핫스팟 신호가 자주 끊겨 재지 못했습니다. 보드와 핫스팟을 확인하고 다시 재 주세요."
+                val message = "재는 동안 보드가 끊겼습니다. 케이블을 확인하고 다시 재 주세요."
                 _survey.update { it?.copy(measuring = null, startedAt = null, error = message) }
                 return@launch
             }
             zones[stop] = zone
             val soFar = zones.toMap()
-            val before = if (canCheck) checks.baseline() else null
+            val before = before()
             val devices = withContext(Dispatchers.Default) { layout.findDevices(now.stops, soFar, clock(), before) }
             _survey.update { it?.copy(measured = soFar.keys, measuring = null, startedAt = null, devices = devices) }
+            if (_survey.value?.next == null) meter.hold(false)
         }
     }
 
-    override fun prepareWalk(backOpen: Boolean) {
+    private fun forgetZones() {
+        zones.clear()
+        heardOn = null
+    }
+
+    override fun searchFor(event: RfEvent) {
+        val meter = meter ?: return
         val layout = _setup.value.layout ?: return
-        val stops = layout.walkStops(backOpen) ?: return
-        if (stepping?.available != true) return _survey.update { it?.copy(error = "이 휴대폰에는 걸음을 셀 센서가 없습니다. 번호마다 멈춰서 재 주세요.") }
-        val path = WalkPath(layout, stops)
-        if (path.points.size < 2) return _survey.update { it?.copy(error = "이 구조도에서는 걸을 길을 만들 수 없습니다. 통로를 확인해 주세요.") }
-        startSurvey(stops)
-        walkPath = path
-        _survey.update { it?.copy(walk = WalkState(path.points, path.meters, backOpen)) }
-    }
-
-    override fun startWalk() {
-        val now = _survey.value ?: return
-        val (meter, stepping, path) = Triple(meter ?: return, stepping ?: return, walkPath ?: return)
-        if (now.walk?.phase != WalkPhase.READY || now.problem != null) return
-        val layout = _setup.value.layout ?: return
-        val steps = mutableListOf<Step>()
-        val heard = mutableListOf<Heard>()
-        val startMs = SystemClock.elapsedRealtime()
-        val name = "walk-${clock()}"
-        _survey.update { it?.copy(walk = it.walk?.copy(phase = WalkPhase.WALKING, position = path.points.first()), measured = setOf(0), error = null) }
-
-        suspend fun work(finished: Boolean) {
-            val record = WalkRecord(startMs, steps.toList(), heard.toList())
-            val result = withContext(Dispatchers.Default) {
-                layout.locate(path, record, finished, clock(), meter::reading).also { keepWalk(name, record.toJson(layout, path, it)) }
-            }
-            val walked = result.track.meters.lastOrNull() ?: 0.0
-            _survey.update { s ->
-                s?.copy(
-                    devices = result.devices, error = result.error,
-                    measured = if (finished) s.stops.indices.toSet() else path.stopMeters.indices.filter { path.stopMeters[it] <= walked + NEAR_M }.toSet(),
-                    walk = s.walk?.copy(
-                        phase = if (finished) WalkPhase.DONE else s.walk.phase,
-                        position = path.pointAt(walked), walkedM = walked, steps = record.steps.size, spots = result.spots,
-                    ),
-                )
-            }
-        }
-        measuring = viewModelScope.launch {
-            val listening = listOf(
-                launch { stepping.steps.collect { steps += it } },
-                launch { meter.heard.collect { heard += it } },
-            )
-            val following = launch {
-                while (true) {
-                    delay(1_000)
-                    work(finished = false)
-                }
-            }
-            _survey.first { it?.walk?.phase != WalkPhase.WALKING }
-            following.cancelAndJoin()
-            // 마지막 걸음과 신호는 조금 늦게 온다.
-            delay(300)
-            listening.forEach { it.cancel() }
-            work(finished = true)
+        val band = event.searchBand
+        if (!band.canHear || _survey.value?.busy == true) return
+        endSurvey()
+        meter.hold(true)
+        // 누를 때 한 번만 맞춘다. 그 뒤에 감독관이 손으로 바꾼 대역은 다시 건드리지 않는다.
+        band.board?.let(meter::listenTo)
+        // 큰 교실은 잴 곳을 고르는 데 오래 걸린다.
+        planning = viewModelScope.launch {
+            val plan = withContext(Dispatchers.Default) { layout.planMeasurement(atLeast = SurveyState.PLANNED_STOPS) }
+            if (plan == null || _setup.value.layout != layout) return@launch meter.hold(false)
+            startSurvey(plan.stops, Search(event.eventId, band))
         }
     }
-
-    override fun finishWalk() = _survey.update { s -> if (s?.walk?.phase == WalkPhase.WALKING) s.copy(walk = s.walk.copy(phase = WalkPhase.WORKING)) else s }
 
     override fun endSurvey() {
+        planning?.cancel()
         measuring?.cancel()
         scanning?.cancel()
-        zones.clear()
+        forgetZones()
         _survey.value = null
+        meter?.hold(false)
         surveying?.cancel()
     }
 
-    val canCheck = listener != null
-    private var listening: Job? = null
+    val canCheck = meter != null
+    private var watching: Job? = null
     private var checking: Job? = null
     private val _check = MutableStateFlow(remembered())
     val check: StateFlow<RoomCheck> = _check.asStateFlow()
 
-    private fun remembered() = checks.baseline()?.let { RoomCheck(it.spots, it.at, it.keys.size, unmeasured = SignalKind.entries.toSet() - it.kinds) } ?: RoomCheck()
+    private fun remembered() = checks.baseline()?.let { RoomCheck(it.spots, it.at, it.keys.size) } ?: RoomCheck()
 
     override fun openCheck() {
-        val problems = listen(listener ?: return)
+        val meter = meter ?: return
         // 화면을 열어 둔 채 시간이 지나 지워진 것은 화면에서도 지운다.
-        _check.update { (if (checks.baseline() == null) RoomCheck() else it).copy(problems = problems, measuring = it.measuring, startedAt = it.startedAt) }
+        if (checks.baseline() == null) _check.update { RoomCheck(measuring = it.measuring, startedAt = it.startedAt, problem = it.problem) }
+        if (watching?.isActive == true) return
+        meter.listenToAllHotspots()
+        watching = viewModelScope.launch { meter.problem.collect { p -> _check.update { it.copy(problem = p) } } }
     }
 
     override fun measureCheck() {
-        if (_check.value.measuring) return
         openCheck()
-        val listener = listener?.takeIf { listening?.isActive == true } ?: return
+        val meter = meter ?: return
+        if (_check.value.measuring || _check.value.problem != null) return
+        // 위치를 재던 중이면 듣는 것이 바뀌지 않는다. 하나만 들은 것을 교실 전체로 기억하지 않는다.
+        meter.listenToAllHotspots()
+        if (meter.listening.value.run { focus != null || band != BoardBand.HOTSPOT }) {
+            return _check.update { it.copy(error = "위치를 재는 중에는 점검할 수 없습니다. 재던 것을 끝내고 다시 해 주세요.") }
+        }
         _check.update { it.copy(measuring = true, startedAt = clock(), error = null) }
         checking = viewModelScope.launch {
-            val zone = listener.measure("check")
+            val zone = meter.measure("check", RoomCheck.SECONDS)
             if (zone.unmeasured.containsAll(SignalKind.entries)) {
-                val message = "신호를 재지 못했습니다. 블루투스와 Wi-Fi를 켜고 다시 재 주세요."
-                _check.update { it.copy(measuring = false, startedAt = null, error = message, problems = listener.problems()) }
+                val message = "재는 동안 보드가 끊겼습니다. 케이블을 확인하고 다시 재 주세요."
+                _check.update { it.copy(measuring = false, startedAt = null, error = message) }
                 return@launch
             }
             val now = checks.add(zone)
             _check.update { old ->
                 val earlier = if (now.spots > 1) old.devices else emptyList()
-                val heard = zone.devices.map { HeardDevice(it.deviceKey, it.kind == SignalKind.BLE, it.name, it.maxRssiDbm) }
+                val heard = zone.devices.map { HeardDevice(it.deviceKey, it.name, it.maxRssiDbm) }
                 val devices = (earlier + heard).groupBy { it.key }.values
                     .map { same -> same.maxBy { it.strongestDbm }.copy(name = same.firstNotNullOfOrNull { it.name }) }
-                remembered().copy(devices = devices.sortedByDescending { it.strongestDbm }, problems = old.problems)
+                remembered().copy(devices = devices.sortedByDescending { it.strongestDbm }, problem = old.problem)
             }
         }
     }
 
     override fun closeCheck() {
         checking?.cancel()
-        listening?.cancel()
-        _check.update { it.copy(measuring = false, startedAt = null, error = null) }
+        watching?.cancel()
+        _check.update { it.copy(measuring = false, startedAt = null, problem = null, error = null) }
     }
 
     override fun clearCheck() {
         checking?.cancel()
         checks.clear()
-        _check.update { RoomCheck(problems = it.problems) }
+        _check.update { RoomCheck(problem = it.problem) }
     }
 
     override fun pinDevice(eventId: String, key: String) {
