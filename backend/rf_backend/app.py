@@ -148,8 +148,8 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
         app.add_middleware(
             CORSMiddleware,
             allow_origins=list(settings.cors_origins),
-            allow_methods=["GET", "POST"],
-            allow_headers=["Content-Type", "Idempotency-Key", "Last-Event-ID"],
+            allow_methods=["GET", "POST", "PUT"],
+            allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "Last-Event-ID"],
         )
 
     def failure(
@@ -179,6 +179,24 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
     async def on_error(_: Request, exc: Exception) -> JSONResponse:
         return failure(500, "SERVICE_UNAVAILABLE", str(exc), exc)
 
+    # --- 인증 (ID/PW 기반 서버 토큰 발급) ---------------------------------
+
+    @app.post("/api/v1/auth/login")
+    async def post_login(request: Request) -> JSONResponse:
+        return JSONResponse(service.auth.login(await read_json(request)))
+
+    @app.get("/api/v1/auth/me")
+    async def get_me(request: Request) -> JSONResponse:
+        user = service.auth.authenticate(request.headers.get("authorization"))
+        if user is None:
+            raise ApiError(401, "UNAUTHORIZED", "로그인이 필요합니다.")
+        return JSONResponse({"username": user["username"], "role": user["role"]})
+
+    @app.post("/api/v1/auth/logout")
+    async def post_logout(request: Request) -> JSONResponse:
+        service.auth.logout(request.headers.get("authorization"))
+        return JSONResponse({"result": "logged_out"})
+
     # --- 계약 API ---------------------------------------------------------
 
     @app.get("/api/v1/dashboard/snapshot")
@@ -205,7 +223,15 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
     @app.post("/api/v1/events/{event_id}/review")
     async def post_review(event_id: str, request: Request) -> JSONResponse:
         body = await read_json(request)
-        return JSONResponse(service.review(event_id, body, request.headers.get("idempotency-key")))
+        user = service.auth.authenticate(request.headers.get("authorization"))
+        return JSONResponse(
+            service.review(
+                event_id,
+                body,
+                request.headers.get("idempotency-key"),
+                reviewed_by=user["username"] if user else None,
+            )
+        )
 
     @app.get("/api/v1/events/{event_id}/location")
     async def get_location(event_id: str) -> JSONResponse:
@@ -236,13 +262,20 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
     # --- 입력용 내부 API --------------------------------------------------
 
     async def authorize(request: Request) -> None:
+        auth_header = request.headers.get("authorization")
+        if auth_header:
+            user = service.auth.authenticate(auth_header)
+            if user is not None and user["role"] in ("ADMIN", "SENSOR"):
+                return
+            if settings.ingest_token:
+                expected = f"Bearer {settings.ingest_token}".encode()
+                if secrets.compare_digest(auth_header.encode(), expected):
+                    return
+            raise ApiError(401, "UNAUTHORIZED", "a valid login or ingest token is required")
         if settings.ingest_token:
-            expected = f"Bearer {settings.ingest_token}".encode()
-            given = request.headers.get("authorization", "").encode()
-            if not secrets.compare_digest(given, expected):
-                raise ApiError(401, "UNAUTHORIZED", "a valid ingest token is required")
-        elif request.client is None or request.client.host not in ("127.0.0.1", "::1"):
-            raise ApiError(403, "FORBIDDEN", "set RF_INGEST_TOKEN to accept remote input")
+            raise ApiError(401, "UNAUTHORIZED", "a valid ingest token is required")
+        if request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+            raise ApiError(403, "FORBIDDEN", "login via /api/v1/auth/login or set RF_INGEST_TOKEN")
 
     internal = [Depends(authorize)]
 

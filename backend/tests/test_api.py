@@ -189,6 +189,58 @@ def test_ingest_token(tmp_path):
         assert client.get(SNAPSHOT_URL).status_code == 200
 
 
+def test_id_pw_login_token_ingest_review_and_logout(tmp_path):
+    settings = Settings(db_path=str(tmp_path / "rf_auth.sqlite3"), ingest_token="static-secret")
+    with serve(settings) as client:
+        # Wrong password -> 401
+        bad = client.post("/api/v1/auth/login", json={"username": "admin", "password": "wrong"})
+        assert bad.status_code == 401
+        assert bad.json()["error"]["code"] == "UNAUTHORIZED"
+
+        # Default seeded admin / 1234 -> issues Bearer token
+        ok = client.post("/api/v1/auth/login", json={"username": "admin", "password": "1234"})
+        assert ok.status_code == 200
+        data = ok.json()
+        assert data["username"] == "admin"
+        assert data["role"] == "ADMIN"
+        token = data["token"]
+        assert len(token) >= 20
+        auth_headers = {"Authorization": f"Bearer {token}"}
+
+        # /api/v1/auth/me validates issued token
+        assert client.get("/api/v1/auth/me").status_code == 401
+        me = client.get("/api/v1/auth/me", headers=auth_headers)
+        assert me.status_code == 200
+        assert me.json() == {"username": "admin", "role": "ADMIN"}
+
+        # Login-issued token authorizes /internal/v1/predictions even when RF_INGEST_TOKEN is set
+        batch = [{
+            "timestamp": iso(time.time()),
+            "sensor_id": "hackrf-01",
+            "band_name": "2.4GHz",
+            "anomaly_score": 0.92,
+            "state": "ALERT",
+        }]
+        for i in range(4):
+            batch[0]["timestamp"] = iso(time.time() + i)
+            assert client.post("/internal/v1/predictions", json=batch, headers=auth_headers).status_code == 200
+
+        # Reviewing an event with Bearer token records reviewed_by = "admin"
+        event_id = client.get(SNAPSHOT_URL).json()["active_events"][0]["event_id"]
+        review_body = load_json("examples/review.request.json")
+        rev = client.post(f"/api/v1/events/{event_id}/review", json=review_body, headers=auth_headers)
+        assert rev.status_code == 200
+        check(REVIEW_RESPONSE, rev.json(), "review")
+        assert rev.json()["reviewed_by"] == "admin"
+
+        # Logout revokes the token
+        out = client.post("/api/v1/auth/logout", headers=auth_headers)
+        assert out.status_code == 200
+        assert out.json() == {"result": "logged_out"}
+        assert client.get("/api/v1/auth/me", headers=auth_headers).status_code == 401
+        assert client.post("/internal/v1/predictions", json=[], headers=auth_headers).status_code == 401
+
+
 def test_demo_serves_examples_without_model():
     with serve(Settings(db_path=":memory:", demo=True, event_source="model")) as client:
         snap = check(SNAPSHOT, client.get(SNAPSHOT_URL).json(), "snapshot")

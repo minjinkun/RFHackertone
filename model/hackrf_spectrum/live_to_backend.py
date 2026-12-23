@@ -37,6 +37,7 @@ THIS_DIR = Path(__file__).resolve().parent
 REPO_ROOT = THIS_DIR.parents[1]
 COLLECTOR_DIR = THIS_DIR / "collector"
 DEFAULT_CONFIG_PATH = THIS_DIR / "hackrf_live_config.json"
+AUTH_LOGIN_PATH = "/api/v1/auth/login"
 if str(THIS_DIR) not in sys.path:
     sys.path.insert(0, str(THIS_DIR))
 if str(COLLECTOR_DIR) not in sys.path:
@@ -108,6 +109,23 @@ def load_saved_config(path: Path = DEFAULT_CONFIG_PATH) -> dict[str, Any]:
 def save_config(values: dict[str, Any], path: Path = DEFAULT_CONFIG_PATH) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(values, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def login_with_credentials(
+    base_url: str,
+    username: str,
+    password: str,
+    *,
+    timeout: float = 5.0,
+) -> str:
+    """Authenticate against B backend /api/v1/auth/login and return a Bearer token."""
+    with httpx.Client(base_url=base_url, trust_env=False, timeout=timeout) as client:
+        resp = _request(client, "POST", AUTH_LOGIN_PATH, {"username": username, "password": password})
+        data = resp.json()
+        token = data.get("token") if isinstance(data, dict) else None
+        if not token:
+            raise RuntimeError("서버에서 인증 토큰을 발급받지 못했습니다.")
+        return str(token)
 
 
 def _location_hint_for(cue: CueResult, band_name: str) -> str:
@@ -441,6 +459,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--url", help="B backend base URL (loaded from saved config if omitted)")
     parser.add_argument("--token", help="Optional ingest Bearer token (or RF_INGEST_TOKEN env)")
+    parser.add_argument("--username", help="Optional login username (or RF_AUTH_USERNAME env)")
+    parser.add_argument("--password", help="Optional login password (or RF_AUTH_PASSWORD env)")
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH, help="Saved JSON config path")
     parser.add_argument("--sweep-bin", type=Path, help="Explicit path to hackrf_sweep(.exe)")
     parser.add_argument("--zone", default=None, help="Classroom or sensor zone name")
@@ -462,6 +482,11 @@ def main(argv: list[str] | None = None) -> int:
     if not args.url:
         parser.error("--url is required (or save server_url via start_demo.py)")
     args.token = args.token or saved.get("ingest_token") or os.getenv("RF_INGEST_TOKEN")
+    username = args.username or saved.get("username") or os.getenv("RF_AUTH_USERNAME")
+    password = args.password if args.password is not None else os.getenv("RF_AUTH_PASSWORD")
+    if not args.token and username and password:
+        args.token = login_with_credentials(args.url, str(username), str(password))
+        print(f"[서버 로그인 완료] 계정={username}", flush=True)
     args.zone = args.zone or saved.get("zone") or "classroom"
     args.sensor_id = args.sensor_id or saved.get("sensor_id") or "hackrf-pro-01"
     args.window = args.window if args.window is not None else int(saved.get("window", 10))
