@@ -7,6 +7,7 @@ import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.route.RouteRequest
 import com.nyangi.proctor.route.RouteStatus
+import com.nyangi.proctor.route.planMeasurement
 import com.nyangi.proctor.route.planRoute
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -22,6 +23,16 @@ class LayoutCheckTest {
             assertEquals(layout, layout.repaired())
         }
         assertEquals(listOf(Cell(4, 6), Cell(5, 1), Cell(5, 7)), Samples.withGaps.unconfirmed())
+    }
+
+    @Test
+    fun `한 책상에 4석까지 쓸 수 있다`() {
+        val four = gridLayout(3, 2, seats = 4).copy(aisles = setOf(0))
+        assertEquals(emptySet<LayoutProblem>(), four.problems())
+        assertEquals(four, four.repaired())
+        assertTrue(four.planMeasurement() != null)
+        assertEquals(setOf(LayoutProblem.BAD_SEATS), gridLayout(3, 2, seats = 5).problems())
+        assertEquals(gridLayout(3, 2, seats = 4), gridLayout(3, 2, seats = 5).repaired())
     }
 
     @Test

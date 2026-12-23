@@ -20,7 +20,6 @@ enum class LayoutProblem {
 }
 
 private val COUNTS = 1..20
-/** 화면에서 책상 하나에 4석까지 정할 수 있다(ui/LayoutEdits.kt의 MAX_SEATS). */
 private val SEATS = 1..4
 
 /** 확정하기 전에 구조도를 확인한다. 비어 있으면 그대로 써도 된다. */
