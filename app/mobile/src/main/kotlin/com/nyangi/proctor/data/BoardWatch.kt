@@ -142,7 +142,7 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
     @Volatile
     private var names = saved.getStringSet(NAMES, null).orEmpty().toSet()
     private val registers = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    private val board = HotspotBoard(context, target) { it in names }
+    private val board = HotspotBoard(context, target) { isSchoolWifi(it) || it in names }
     private val nearby = NearDevices()
     override var state by mutableStateOf<BoardState>(BoardState.Unplugged)
         private set
@@ -270,7 +270,8 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
 
     override fun nameOf(id: String) = board.names.value[id]
 
-    private fun isRegistered(id: String) = target.band == BoardBand.HOTSPOT && target.focus != id && nameOf(id) in names
+    private fun isRegistered(id: String) =
+        target.band == BoardBand.HOTSPOT && target.focus != id && nameOf(id)?.let { isSchoolWifi(it) || it in names } == true
 
     override fun hasHeard(ids: Set<String>) = registered > 0 || nearby.hasHeard(ids)
 

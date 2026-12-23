@@ -27,6 +27,7 @@ import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.Strength
+import com.nyangi.proctor.data.isSchoolWifi
 import com.nyangi.proctor.data.problem
 import com.nyangi.proctor.data.sharedNames
 import com.nyangi.proctor.data.strengthOf
@@ -343,5 +344,14 @@ class BoardTest {
         compose.onNodeWithText("HackRF 제안: 블루투스(BLE) 대역").assertExists()
         compose.onNodeWithText("맞추기").performScrollTo().performClick()
         assertEquals(listOf("BLE"), panel.calls)
+    }
+
+    @Test fun schoolWifiFilterExcludesKnownCampusNetworksOnly() {
+        for (name in listOf("sejong", "SEJONG", "sejong-guest", "eduroam", "sejong-help", "sejongcopy", "[LG_Aircon]", "Samsung AirPurifier 1")) {
+            assertTrue("should exclude $name", isSchoolWifi(name))
+        }
+        for (name in listOf("iPhone", "Galaxy S25", "my-sejong-hotspot", "test1234", "")) {
+            assertFalse("should keep $name", isSchoolWifi(name))
+        }
     }
 }
