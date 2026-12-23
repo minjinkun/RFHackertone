@@ -7,9 +7,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.ComposeTestRule
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
@@ -37,6 +39,13 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+
+/** 시험에서는 휴대폰이 돌지 않으므로, 도는 것을 기다리다 그만두는 때까지 시간을 보낸다. */
+fun ComposeTestRule.passCurtain() {
+    waitForIdle()
+    mainClock.advanceTimeBy(1_000)
+    waitForIdle()
+}
 
 /** 움직이는 도중을 멈춰서 본다. 그림은 mobile/build/screens/motion-*.png다. */
 @RunWith(RobolectricTestRunner::class)
@@ -119,6 +128,12 @@ class MotionTest {
     private fun spot(x: Float, reviewed: Boolean = false) =
         Spot("a", RfState.ALERT, Place("B3 부근", center = GridPoint(x, 1f), outline = listOf(GridPoint(x - 1, 1f), GridPoint(x + 1, 1f), GridPoint(x, 2f))), current = true, reviewed, note = null)
 
+    /** 시계를 멈춘 동안 바꾼 값은 저절로 화면에 전해지지 않아서 직접 알린다. */
+    private fun change(block: () -> Unit) = compose.runOnUiThread {
+        block()
+        Snapshot.sendApplyNotifications()
+    }
+
     /** 추정 위치는 이전 자리에서 옮겨 가고, 범위도 함께 간다. 확인하면 옅어진다. */
     @Test
     fun estimate_glides() {
@@ -128,15 +143,17 @@ class MotionTest {
         compose.waitForIdle()
         compose.mainClock.autoAdvance = false
         assertEquals(1f, motion.moved(spot).place.center!!.x)
-        spot = spot(3f)
-        compose.mainClock.advanceTimeBy(80)
+        change { spot = spot(3f) }
+        val way = List(12) { compose.mainClock.advanceTimeByFrame(); motion.moved(spot).place.center!!.x }
+        println("십자가 옮겨 가는 길 $way")
+        assertEquals("뒤로 가지 않는다", way.sorted(), way)
         val middle = motion.moved(spot).place
         assertTrue("옮겨 가는 중 ${middle.center}", middle.center!!.x > 1f && middle.center!!.x < 3f)
         assertEquals(middle.center!!.x - 1, middle.outline[0].x, 1e-3f)
         compose.mainClock.advanceTimeBy(500)
         assertEquals(3f, motion.moved(spot).place.center!!.x)
-        spot = spot(3f, reviewed = true)
-        compose.mainClock.advanceTimeBy(100)
+        change { spot = spot(3f, reviewed = true) }
+        compose.mainClock.advanceTimeBy(128)
         assertTrue(motion.urgency(spot) in 0.01f..0.99f)
         compose.mainClock.advanceTimeBy(300)
         assertEquals(0f, motion.urgency(spot))
