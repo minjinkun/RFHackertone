@@ -147,6 +147,20 @@ class UiRulesTest {
     }
 
     @Test
+    fun `넣어 둔 학교와 건물은 이름이 겹치지 않고 서버가 받는 길이다`() {
+        val campuses = kotlinx.serialization.json.Json.decodeFromString<List<Campus>>(java.io.File("src/main/res/raw/campuses.json").readText())
+        assertTrue("학교 ${campuses.size}곳", campuses.size > 300)
+        assertEquals(campuses.map { it.name }, campuses.map { it.name }.distinctNames())
+        for (campus in campuses) {
+            assertEquals(campus.name, campus.buildings.keys.toList(), campus.buildings.keys.toList().distinctNames())
+            for (name in campus.buildings.keys + campus.buildings.values.flatten() + campus.name) assertTrue(name, name.isNotBlank() && name.length <= 100 && name == name.trim())
+        }
+        val names = campuses.map { it.name }
+        assertEquals(listOf("세종대학교"), names.matching("세종대").filter { it.startsWith("세종대") })
+        assertTrue("대양AI센터" in campuses.first { it.name == "세종대학교" }.buildings)
+    }
+
+    @Test
     fun `확인 전 이벤트가 먼저 온다`() {
         val sorted = Samples.busy.snapshot.activeEvents.byUrgency()
         assertEquals(listOf(RfState.ALERT, RfState.OBSERVE, RfState.WATCH), sorted.map { it.state })

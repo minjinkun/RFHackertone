@@ -14,7 +14,12 @@ data class Campus(val name: String, val buildings: Map<String, List<String>> = e
 
 private var loaded: List<Campus>? = null
 
-/** 학교 홈페이지의 캠퍼스맵에서 옮긴 목록. 앱을 켠 동안 한 번만 읽는다. */
+/**
+ * 학교와 건물 목록. 앱을 켠 동안 한 번만 읽는다.
+ *
+ * 2026-12-24에 모았다. 건물은 학교 홈페이지의 캠퍼스맵에서 옮겼고, 거기서 읽지 못한 곳은 OpenStreetMap에서 가져왔다(© OpenStreetMap 기여자, ODbL).
+ * 이름만 있고 건물이 없는 학교는 찾지 못한 것이다. 건물을 직접 쳐서 넣는다.
+ */
 @Composable
 fun rememberCampuses(): List<Campus> {
     val resources = LocalContext.current.resources

@@ -85,9 +85,10 @@ fun NyangiApp(
     cameraPreview: @Composable (Modifier) -> Unit,
 ) = NyangiTheme {
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
-    // 앱을 켜면 학교부터 고른다. 지금 교실은 최근 목록에서 한 번 눌러 이어 간다. 고른 것이 없으면 교실 탭이 곧 그 화면이다.
+    // 앱을 켜면 학교부터 고른다. 뒤로 가면 쓰던 교실을 그대로 이어 간다.
     var page by rememberSaveable { mutableStateOf(if (setup.rooms.isNotEmpty() && (setup.layout != null || setup.room != null)) ROOMS else null) }
     var newIn by remember { mutableStateOf<RoomName?>(null) }
+    var saveIn by remember { mutableStateOf<RoomName?>(null) }
     // 재는 화면에서 연 이벤트는 뒤로 가면 재는 화면으로 돌아간다.
     var under by rememberSaveable { mutableStateOf<String?>(null) }
     val close = { page = null; under = null }
@@ -119,7 +120,7 @@ fun NyangiApp(
         edited.value = true
     }
     val closeCheck = { actions.closeCheck(); tab = Tab.MONITOR; close() }
-    val back = { if (page == CHECK) actions.closeCheck(); page = if (page == NEW_ROOM) ROOMS else under; under = null; afterSave = null }
+    val back = { if (page == CHECK) actions.closeCheck(); page = if (page == NEW_ROOM) ROOMS else under; under = null; afterSave = null; saveIn = null }
     val rooms: @Composable ((() -> Unit)?, Modifier) -> Unit = { onBack, modifier ->
         // 다른 감독관이 그사이 저장한 교실도 보이게 목록을 열 때마다 받아 온다.
         LaunchedEffect(Unit) { actions.refreshRooms() }
@@ -128,7 +129,7 @@ fun NyangiApp(
             now = remember { System.currentTimeMillis() },
             onChoose = { name -> if (setup.layout != null && name.sameAs(setup.room)) { tab = Tab.MONITOR; close() } else leave { enter(name) } },
             onNew = { school, building -> leave { newIn = RoomName(school, building, ""); page = NEW_ROOM } },
-            onSaveAs = { page = SAVE_ROOM },
+            onSaveAs = { school, building -> saveIn = RoomName(school, building, ""); page = SAVE_ROOM },
             onDelete = actions::deleteRoom,
             onBack = onBack,
             modifier = modifier,
@@ -145,7 +146,8 @@ fun NyangiApp(
         val inside = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         val whole = inside.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom))
         val layout = setup.layout
-        when (val open = page) {
+        // 고른 강의실이 없으면 할 일은 강의실 고르기 하나다. 아래 메뉴도 두지 않는다.
+        if (page == null && tab == Tab.ROOM && layout == null && setup.room == null) rooms(null, whole) else when (val open = page) {
             null -> Column {
                 Tabs(tab, setup, monitor, actions, survey, check, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
                     onScan = newScan?.let { { if (setup.unsaved) leave { page = LIVE_SCAN } else page = LIVE_SCAN } },
@@ -201,9 +203,10 @@ fun NyangiApp(
                 save(name)
                 val next = afterSave
                 afterSave = null
+                saveIn = null
                 close()
                 next?.invoke()
-            }, back, whole)
+            }, back, whole, saveIn)
             else -> {
                 val event = monitor?.snapshot?.run { activeEvents + recentEvents }?.firstOrNull { it.eventId == open }
                 if (event == null) LaunchedEffect(open) { closeEvent() } else {
@@ -259,7 +262,6 @@ private fun Tabs(
     val layout = setup.layout
     val edit = { next: ClassroomLayout -> edited.value = true; actions.editLayout(next) }
     when {
-        tab == Tab.ROOM && layout == null && setup.room == null -> rooms(null, modifier)
         tab == Tab.ROOM && layout == null -> RoomStartScreen(setup, { onOpen(ROOMS) }, { onOpen(CAMERA) }, { r, c -> edit(gridLayout(r, c)) }, modifier, onScan)
         tab == Tab.ROOM && layout != null -> RoomEditScreen(
             layout,

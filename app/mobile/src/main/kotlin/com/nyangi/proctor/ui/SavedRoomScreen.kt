@@ -57,15 +57,12 @@ import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.named
 
-/** 학교를 찾기 전에 보여 주는 최근 강의실의 수. */
-private const val RECENT = 3
-
 /** 서버가 받는 이름의 길이. RoomName.trimmed()와 같다. */
 private const val MAX_NAME = 100
 
 /**
  * 강의실을 고른다. 학교를 찾아 고르고, 건물을 누르면 그 학교의 건물이 펼쳐지고, 그 안에서 강의실을 고른다.
- * 강의실이 없으면 호실만 적어 추가한다. 최근에 쓴 강의실은 학교를 찾지 않고 한 번에 고른다.
+ * 강의실이 없으면 호실만 적어 추가한다. 처음에는 학교를 찾는 칸만 두고 비워 둔다.
  */
 @Composable
 fun RoomListScreen(
@@ -74,7 +71,8 @@ fun RoomListScreen(
     onChoose: (RoomName) -> Unit,
     /** 목록에 없는 강의실. 고른 학교와 건물을 넘긴다. */
     onNew: (String, String) -> Unit,
-    onSaveAs: () -> Unit,
+    /** 지금 구조도를 다른 이름으로도 저장한다. 고른 학교와 건물을 넘긴다. */
+    onSaveAs: (String, String) -> Unit,
     onDelete: (RoomName) -> Unit,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -110,14 +108,10 @@ fun RoomListScreen(
     val campuses = rememberCampuses()
     val used = remember(rooms) { rooms.map { it.name.school }.distinctNames() }
     val names = remember(rooms, here) { if (here == null) (used + campuses.map { it.name }).distinctNames() else campuses.buildingsOf(here, rooms) }
-    // 학교는 수백 곳이라 치기 전에는 강의실을 저장한 곳만 보인다.
-    val found = if (here == null && query.isBlank()) used else names.matching(query)
-    // 방을 늘어놓는 두 곳. 학교를 찾기 전에는 최근 것, 건물까지 고르면 그 건물의 것이다.
-    val shown = when {
-        here == null -> rooms.take(RECENT).takeIf { query.isBlank() }.orEmpty()
-        listing || inside == null -> emptyList()
-        else -> rooms.filter { sameName(it.name.school, here) && sameName(it.name.building, inside) }
-    }
+    // 학교는 치기 전에는 아무것도 늘어놓지 않는다.
+    val found = if (here == null && query.isBlank()) emptyList() else names.matching(query)
+    // 건물까지 고르면 그 건물의 강의실이 나온다.
+    val shown = if (here == null || inside == null || listing) emptyList() else rooms.filter { sameName(it.name.school, here) && sameName(it.name.building, inside) }
     // 있다고 알려졌지만 아직 찍지 않은 곳. 누르면 바로 촬영한다.
     val unmapped = if (here == null || inside == null || listing || deleting) emptyList() else campuses.roomsWithoutMap(here, inside, rooms)
 
@@ -128,13 +122,10 @@ fun RoomListScreen(
             }
         }
         val waiting = monitor?.toCheck.orEmpty().size
-        val missed = monitor?.missed.orEmpty().size
         if (waiting > 0) {
             Notice(checkWord(waiting), now = monitor?.connection != Connection.LOST, onMonitor, tag = monitor?.sourceTag())
-        } else if (missed > 0) {
-            Notice(missedWord(missed), now = false, onMonitor, tag = monitor?.sourceTag())
+            Spacer(Modifier.height(12.dp))
         }
-        if (waiting + missed > 0) Spacer(Modifier.height(12.dp))
 
         Column(Modifier.padding(horizontal = EdgePadding), Arrangement.spacedBy(10.dp)) {
             val pick = { name: String -> if (here == null) pickSchool(name) else pickBuilding(name) }
@@ -156,16 +147,19 @@ fun RoomListScreen(
                     val name = query.trim()
                     NameRow("$name 추가", if (here == null) "목록에 없는 학교입니다" else "목록에 없는 건물입니다") { if (here == null) pickSchool(name) else pickBuilding(name) }
                 }
+                // 지도 자료를 쓰는 조건이라 줄이지 않는다.
+                if (here != null && found.isNotEmpty() && campuses.of(here).any { it.buildings.isNotEmpty() }) item {
+                    Hint("건물 이름은 학교 홈페이지와 © OpenStreetMap 기여자의 자료입니다", Modifier.padding(horizontal = EdgePadding, vertical = 16.dp))
+                }
                 if (here != null && names.isEmpty() && query.isBlank()) item { Hint("건물 이름을 적어 추가하세요", Modifier.padding(horizontal = EdgePadding, vertical = 8.dp)) }
             }
-            if (shown.isNotEmpty()) item { SectionTitle(if (here == null) "최근에 쓴 강의실" else "강의실", top = if (here == null) 28.dp else 12.dp) }
-            if (shown.isNotEmpty() || inside != null && !listing) setup.sharing.listed?.let { item { Hint(it, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 8.dp)) } }
+            if (shown.isNotEmpty()) item { SectionTitle("강의실", top = 12.dp) }
+            if (inside != null && !listing) setup.sharing.listed?.let { item { Hint(it, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 8.dp)) } }
             items(shown) { saved ->
-                val far = if (here == null) saved.name.school else null
                 RoomRow(
                     saved,
-                    if (here == null) saved.name.short else saved.name.room,
-                    listOfNotNull(far, saved.layout.summary(), savedWord(saved.savedAt, now)).joinToString(", "),
+                    saved.name.room,
+                    "${saved.layout.summary()}, ${savedWord(saved.savedAt, now)}",
                     current = setup.layout != null && saved.name.sameAs(setup.room),
                     deleting,
                     { onChoose(saved.name) },
@@ -180,12 +174,10 @@ fun RoomListScreen(
                 }
             }
         }
-        val adding = here != null && inside != null && !listing
-        val saving = setup.layout != null && (adding || here == null && query.isBlank())
-        if (!deleting && (adding || saving)) Row(Modifier.padding(start = EdgePadding, end = EdgePadding, top = 10.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
+        if (!deleting && here != null && inside != null && !listing) Row(Modifier.padding(start = EdgePadding, end = EdgePadding, top = 10.dp, bottom = 12.dp), Arrangement.spacedBy(10.dp)) {
             // 같은 건물에는 배치가 같은 강의실이 많아서, 지금 구조도를 그대로 다른 이름으로도 저장할 수 있게 한다.
-            if (saving) SideButton("다른 이름으로 저장", onSaveAs, Modifier.weight(1f))
-            if (here != null && inside != null && !listing) MainButton("강의실 추가", { onNew(here, inside) }, Modifier.weight(1f))
+            if (setup.layout != null) SideButton("지금 구조도 저장", { onSaveAs(here, inside) }, Modifier.weight(1f))
+            MainButton("강의실 추가", { onNew(here, inside) }, Modifier.weight(1f))
         }
     }
 
