@@ -18,10 +18,40 @@ cd backend && ../.venv/bin/pytest
 
 ## A 모델 연결
 
+A가 여러 센서를 통합해 만든 이벤트를 받으려면 **반드시 `model` 모드로 실행한다.** 기본값인 `derive` 모드에서는 A의 이벤트를 409 `EVENT_SOURCE_MISMATCH`로 거부한다.
+
 ```bash
+RF_EVENT_SOURCE=model .venv/bin/python -m rf_backend
+curl -sD - -o /dev/null http://127.0.0.1:8000/api/v1/dashboard/snapshot | grep -i x-rf-event-source
+```
+
+A는 다음 순서로 보낸다.
+
+1. snapshot 응답의 `X-RF-Event-Source` 헤더가 `model`인지 확인한다. 아니면 전송을 중단한다.
+2. `PUT /internal/v1/session`으로 세션을 `RUNNING`으로 등록한다.
+3. 센서별 점수와 `model_version`을 `POST /internal/v1/predictions`로 보낸다. 모델 버전은 이 경로로만 전달된다.
+4. 통합 `event_upsert`와 `event_closed`를 `POST /internal/v1/messages`로 한 건씩 보낸다. 점수는 3번에서 보냈으므로 `score_update`는 보내지 않아도 된다.
+5. 마지막 이벤트를 닫은 뒤 2번과 같은 `session`에서 `status`만 `FINISHED`로 바꿔 다시 보낸다.
+
+응답을 받지 못하면 같은 요청을 그대로 다시 보내도 된다. 이미 처리한 점수와 메시지는 `duplicate`로 응답한다.
+
+### 세션 종료
+
+- `FINISHED`가 되면 센서의 마지막 상태가 `ALERT`여도 `overall_state`와 대역 상태를 `NORMAL`로 표시한다. 점수 이력, 이벤트, 리뷰는 바꾸지 않는다.
+- 닫히지 않은 이벤트가 있으면 그 이벤트와 해당 대역의 경고는 유지한다. 나중에 `event_closed`를 받으면 해제한다. 서버가 이벤트를 대신 닫지 않으므로 `derive` 모드에서도 `NORMAL` 점수를 받아야 닫힌다.
+- 종료 후 늦게 도착한 점수는 이력에만 저장하며 경고를 다시 켜지 않는다.
+
+### 통합 이벤트 없이 점수만 재생
+
+`derive` 모드에서는 점수 파일만으로 센서·대역별 이벤트를 만든다.
+
+```bash
+.venv/bin/python -m rf_backend
 .venv/bin/rf-model score model.joblib live.jsonl --output predictions.jsonl
 .venv/bin/python -m rf_backend.feed predictions.jsonl --interval 1
 ```
+
+### 입력 경로
 
 입력용 경로는 대시보드 계약에 포함되지 않는 내부 API다.
 
@@ -35,8 +65,8 @@ cd backend && ../.venv/bin/pytest
 
 ### 이벤트 생성 방식
 
-- `RF_EVENT_SOURCE=derive`(기본값): A의 `state`가 `NORMAL`을 벗어난 연속 구간을 센서·대역별 이벤트 하나로 기록한다. 점수 임계값은 사용하지 않는다. 현재 A 출력에 측정값과 기준값이 없어 `evidence`는 비어 있다.
-- `RF_EVENT_SOURCE=model`: A의 변환기(A9)가 `event_upsert`와 `event_closed`를 직접 보낼 때 사용한다.
+- `RF_EVENT_SOURCE=derive`(기본값): A의 `state`가 `NORMAL`을 벗어난 연속 구간을 센서·대역별 이벤트 하나로 기록한다. 점수 임계값은 사용하지 않는다. 점수 출력에는 측정값과 기준값이 없어 `evidence`는 비어 있다.
+- `RF_EVENT_SOURCE=model`: A의 통합 이벤트(`event_upsert`, `event_closed`)만 기록한다. 점수의 상태로 이벤트를 만들지 않는다. A와 연동할 때 사용한다.
 
 ## E 위치 엔진 연결
 
@@ -72,7 +102,7 @@ snapshot, 위치 조회, 리뷰 API에는 계약상 인증이 없다. `--host 0.
 
 - heartbeat는 연결 직후와 메시지가 없는 5초마다 보낸다. heartbeat에는 SSE `id`가 없다.
 - 스트림을 먼저 연 다음 snapshot을 받아야 그 사이의 변경을 놓치지 않는다.
-- 세션, 센서 목록 또는 모델 버전이 바뀌면 서버가 스트림을 끊는다. 이를 전달하는 메시지가 계약에 없으므로 다시 연결하고 snapshot을 받아야 한다.
+- 세션, 센서 목록 또는 모델 버전이 바뀌거나, 세션 종료 후 점수나 이벤트 종료가 도착하면 서버가 스트림을 끊는다. 이를 전달하는 메시지가 계약에 없으므로 다시 연결하고 snapshot을 받아야 한다.
 - 재전송할 수 없는 `Last-Event-ID`를 받으면 `RESYNC_REQUIRED` 코드의 `error` 메시지를 보낸다.
 - 리뷰가 저장되면 활성 이벤트는 `event_upsert`, 종료된 이벤트는 `event_closed`로 알린다. RF 필드와 `updated_at`은 바뀌지 않는다.
 - 감독관 인증이 없으므로 `reviewed_by`는 항상 `null`이다.

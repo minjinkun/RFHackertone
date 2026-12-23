@@ -192,8 +192,41 @@ class Service:
         session = self._get("session")
         return session["session_id"] if session else ""
 
+    @property
+    def finished(self) -> bool:
+        session = self._get("session")
+        return session is not None and session["status"] == "FINISHED"
+
+    def _active_bands(self) -> set[str]:
+        rows = self.db.execute(
+            "SELECT DISTINCT json_extract(doc, '$.band_name') FROM events "
+            "WHERE session = ? AND status = 'ACTIVE'", (self.session_id,))
+        return {row[0] for row in rows}
+
+    def _bands(self, sensor_id: str | None = None) -> list[dict[str, Any]]:
+        """현재 대역 상태. 저장된 A의 마지막 상태는 바꾸지 않는다.
+
+        세션이 끝나면 새 관측이 없어 마지막 상태가 계속 남는다. 따라서 진행 중인 이벤트가
+        있는 대역만 상태를 유지하고 나머지는 NORMAL로 보여 준다.
+        """
+        rows = self.db.execute(
+            "SELECT doc FROM bands WHERE session = :s AND (:id IS NULL OR sensor_id = :id) "
+            "ORDER BY sensor_id, band_name", {"s": self.session_id, "id": sensor_id})
+        bands = [json.loads(row[0]) for row in rows]
+        if self.finished:
+            active = self._active_bands()
+            for band in bands:
+                if band["band_name"] not in active:
+                    band["state"] = "NORMAL"
+        return bands
+
     def set_session(self, session: dict[str, Any], sensors: Iterable[dict[str, Any]] = ()) -> None:
         """세션과 센서 배치를 등록한다. 이전 세션의 기록은 DB에 남는다."""
+        sensors = list(sensors)
+        if session == self._get("session") and all(
+            (known := self._sensor(s["sensor_id"])) and {**known, **s} == known for s in sensors
+        ):
+            return  # 재전송된 같은 요청으로 스트림을 끊지 않는다.
         with self.transaction():
             changed = session["session_id"] != self.session_id
             self._set("session", session)
@@ -293,11 +326,8 @@ class Service:
             status = "DEGRADED" if ready or online else "OFFLINE"
         # A가 정한 상태 중 가장 높은 값을 고를 뿐, 점수로 상태를 다시 계산하지 않는다.
         rows = self.db.execute(
-            "SELECT doc FROM bands WHERE session = :s "
-            "UNION ALL SELECT doc FROM events WHERE session = :s AND status = 'ACTIVE'",
-            {"s": self.session_id},
-        )
-        states = [json.loads(r[0])["state"] for r in rows]
+            "SELECT doc FROM events WHERE session = ? AND status = 'ACTIVE'", (self.session_id,))
+        states = [json.loads(r[0])["state"] for r in rows] + [b["state"] for b in self._bands()]
         return status, max(states, key=STATES.index, default="NORMAL")
 
     def _refresh_system(self, now: float, *, force: bool = False) -> None:
@@ -365,7 +395,7 @@ class Service:
     def _apply_prediction(self, p: Prediction) -> str:
         now, key = self.now(), (self.session_id, p.sensor_id, p.band_name)
         self._set("model_received", now)
-        self._update_model(status="READY", version=p.model_version, inferred_at=p.timestamp)
+        self._update_model(status="READY", inferred_at=p.timestamp)
         self._set_sensor_status(p.sensor_id, "ONLINE", seen=now)
 
         row = self.db.execute(
@@ -386,9 +416,15 @@ class Service:
             (*key, *key, self.settings.history_points),
         )
         # 늦은 점수도 전달한다. 클라이언트는 timestamp를 비교해 시계열에만 넣는다.
-        self._publish("score_update", p.point)
+        if self.finished and p.band_name not in self._active_bands():
+            # 종료 후 도착한 점수는 이력에만 남긴다. 그대로 알리면 경고가 다시 표시된다.
+            self._drop_streams = True
+        else:
+            self._publish("score_update", p.point)
         if late:
             return "late"
+        # 재전송되거나 늦은 점수가 모델 버전을 이전 값으로 되돌리지 않게 한다.
+        self._update_model(version=p.model_version)
         band = {
             "band_name": p.band_name, "anomaly_score": p.anomaly_score,
             "state": p.state, "updated_at": p.timestamp,
@@ -413,7 +449,7 @@ class Service:
         if score is None:
             score = active["anomaly_score"] if active else None
         closing = p.state == "NORMAL"
-        if score is None or (closing and active is None):
+        if score is None or (active is None and (closing or self.finished)):
             return
         started = active["started_at"] if active else p.timestamp
         seconds = round(parse_time(p.timestamp) - parse_time(started), 3)
@@ -477,6 +513,9 @@ class Service:
             event["ended_at"] = event["updated_at"]
         self._store_event(event, channel)
         self._publish("event_closed" if resolved else "event_upsert", event)
+        if resolved and self.finished:
+            # 대역 상태도 함께 바뀌지만 전달할 메시지가 없으므로 snapshot을 다시 받게 한다.
+            self._drop_streams = True
         return "applied"
 
     def _store_event(self, event: dict[str, Any], channel: str | None = None) -> None:
@@ -589,10 +628,7 @@ class Service:
 
         sensors = docs("SELECT doc FROM sensors WHERE session = ? ORDER BY sensor_id")
         for sensor in sensors:
-            sensor["bands"] = docs(
-                "SELECT doc FROM bands WHERE session = ? AND sensor_id = ? ORDER BY band_name",
-                sensor["sensor_id"],
-            )
+            sensor["bands"] = self._bands(sensor["sensor_id"])
         active = docs("SELECT doc FROM events WHERE session = ? AND status = 'ACTIVE' "
                       "ORDER BY json_extract(doc, '$.started_at') DESC")
         status, overall = self._compute_system()
