@@ -5,6 +5,9 @@ import android.graphics.Canvas
 import android.graphics.drawable.AdaptiveIconDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -13,6 +16,7 @@ import androidx.compose.ui.test.performClick
 import androidx.core.graphics.createBitmap
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.nyangi.proctor.R
+import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
@@ -22,6 +26,8 @@ import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.data.Evidence
+import com.nyangi.proctor.data.ReviewAction
+import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfState
 import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
@@ -153,6 +159,60 @@ class ScreenshotTest {
 
     @Test fun real_together() = shoot("monitor-real", real)
     @Test fun real_detail() = shoot("event-real", real, Samples.small, "B3 부근 확인 필요")
+    /** 작은 휴대폰. */
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_busy() = shoot("tiny-busy", Samples.busy, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_unknown() = shoot("tiny-unknown", unknown, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_room() = shoot("tiny-room", null, Samples.large, "교실", "좌석 수")
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_event() = shoot("tiny-event", unknown, Samples.small, "센서 3개 감지, 확인 필요")
+
+    /** 갤럭시 S처럼 폭이 좁은 휴대폰. */
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun narrow_alert() = shoot("narrow-alert", Samples.alert, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun narrow_busy() = shoot("narrow-busy", Samples.busy, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun narrow_unknown() = shoot("narrow-unknown", unknown, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun narrow_unknown_one() = shoot("narrow-unknown-one", unknownOne)
+
+    /** 휴대폰 설정에서 글자를 1.5배로 키웠을 때. */
+    private fun big(name: String, monitor: MonitorState?, layout: ClassroomLayout?, vararg taps: String) {
+        RuntimeEnvironment.setFontScale(1.5f)
+        shoot(name, monitor, layout, *taps)
+    }
+    @Test fun big_busy() = big("big-busy", Samples.busy, Samples.large)
+    @Test fun big_unknown() = big("big-unknown", unknown, Samples.small)
+    @Test fun big_event() = big("big-event", Samples.busy, Samples.small, "A4 부근")
+    @Test fun big_room() = big("big-room", null, Samples.large, "교실", "좌석 수")
+    @Test fun big_sensors() = big("big-sensors", Samples.disconnected, Samples.small, "센서")
+    @Test fun big_start() = big("big-start", null, null)
+
+    /** 확인함을 누른 직후. */
+    @Test
+    fun marked() {
+        var monitor by mutableStateOf(Samples.alert)
+        val actions = object : AppActions by Samples.NoActions {
+            override fun review(eventId: String, action: ReviewAction) {
+                val status = if (action == ReviewAction.RESET) ReviewStatus.UNREVIEWED else ReviewStatus.ACKNOWLEDGED
+                monitor = monitor.copy(snapshot = monitor.snapshot.run { copy(activeEvents = activeEvents.map { it.copy(reviewStatus = status) }) })
+            }
+        }
+        compose.setContent { NyangiApp(SetupState(layout = Samples.small), monitor, actions) { Box(it) } }
+        compose.onNodeWithText("확인함").performClick()
+        compose.onRoot().captureRoboImage("build/screens/monitor-marked.png")
+        compose.onNodeWithText("되돌리기").performClick()
+        compose.onNodeWithText("B3 부근 확인 필요").assertExists()
+        compose.onNodeWithText("되돌리기").assertDoesNotExist()
+        compose.onNodeWithText("확인함").performClick()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(7_000)
+        compose.onNodeWithText("되돌리기").assertDoesNotExist()
+    }
+
     @Test fun unknown_place() = shoot("monitor-unknown", unknown)
     @Test fun unknown_place_large() = shoot("monitor-48-unknown", unknown, Samples.large)
     @Test fun unknown_one_sensor() = shoot("monitor-unknown-one", unknownOne)

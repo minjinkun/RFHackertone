@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -50,13 +51,17 @@ fun heldWord(points: List<ScorePoint>, from: RfState): String {
     return lengthOf(seconds) + if (run.size == sorted.size && sorted.size > 1) " 넘게" else ""
 }
 
-/** 이벤트를 잡은 센서마다 한 줄. 자리를 모를 때 구조도 대신 보여 주는 것이다. */
+/** 이벤트를 잡은 센서마다 한 줄. 자리를 모를 때 가장 먼저 볼 것이다. [tall]이면 막대가 남는 높이를 채운다. */
 @Composable
-fun SensorHolds(event: RfEvent, monitor: MonitorState, ink: Color, usual: Color, modifier: Modifier = Modifier) {
-    Column(modifier, Arrangement.spacedBy(6.dp)) {
+fun SensorHolds(event: RfEvent, monitor: MonitorState, ink: Color, usual: Color, modifier: Modifier = Modifier, tall: Boolean = false) {
+    Column(modifier, Arrangement.spacedBy(if (tall) 12.dp else 6.dp)) {
         for (id in event.sensorIds.take(MAX_ROWS)) {
             val points = monitor.points(id, event.bandName)
-            Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            Row(
+                Modifier.fillMaxWidth().then(if (tall) Modifier.weight(1f, fill = false).heightIn(max = 104.dp) else Modifier.heightIn(min = 28.dp)),
+                Arrangement.spacedBy(12.dp),
+                if (tall) Alignment.Bottom else Alignment.CenterVertically,
+            ) {
                 Text(
                     monitor.sensorName(id),
                     Modifier.widthIn(max = 108.dp),
@@ -65,7 +70,7 @@ fun SensorHolds(event: RfEvent, monitor: MonitorState, ink: Color, usual: Color,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                ScoreBars(points, monitor.barsEnd, Modifier.weight(1f).height(24.dp), ink, usual, event.heldFrom)
+                ScoreBars(points, monitor.barsEnd, Modifier.weight(1f).then(if (tall) Modifier.fillMaxHeight() else Modifier.height(24.dp)), ink, usual, event.heldFrom)
                 Text(heldWord(points, event.heldFrom), color = ink, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.End, maxLines = 1)
             }
         }
