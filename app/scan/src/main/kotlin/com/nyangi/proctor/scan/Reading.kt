@@ -43,6 +43,15 @@ data class LiveReading(
     val heardMsAgo: Long,
 )
 
+/** [SignalScanner.wifiEvents]가 내보내는 것. 시각은 모두 부팅 후 흐른 시간(ms)이다. */
+sealed interface WifiEvent {
+    /** 표본 하나. [at]은 폰이 실제로 들은 시각이라, 저장돼 있던 옛 결과면 검색 시작보다 앞선다. [name]은 화면에만 쓴다. */
+    data class Heard(val deviceKey: String, val name: String?, val frequencyMhz: Int, val rssiDbm: Int, val at: Long) : WifiEvent
+
+    /** 검색 한 번. [ok]가 거짓이면 거절됐거나 새 결과가 없었다. */
+    data class Swept(val startedAt: Long, val endedAt: Long, val ok: Boolean) : WifiEvent
+}
+
 /** 한 구역에서 잰 결과. */
 @Serializable
 data class ZoneMeasurement(

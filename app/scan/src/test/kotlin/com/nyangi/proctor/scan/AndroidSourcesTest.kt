@@ -58,6 +58,7 @@ class AndroidSourcesTest {
         SSID = ssid
         this.level = level
         timestamp = atMs * 1000
+        frequency = 5180
     }
 
     private fun wifiResults(updated: Boolean, vararg results: android.net.wifi.ScanResult) {
@@ -77,6 +78,7 @@ class AndroidSourcesTest {
         wifiResults(true, ap(-55, 200, ssid = ""))
         assertEquals(listOf(-50, -55), seen().map { it.rssiDbm })
         assertNull(seen().last().name)
+        assertEquals(5180, seen().last().frequencyMhz)
         assertEquals(3, events.count { it is ScanEvent.SweepDone })
     }
 
@@ -84,6 +86,7 @@ class AndroidSourcesTest {
         listen(WifiSource(app))
         wifiResults(false, ap(-50, 100))
         assertEquals(0, events.count { it is ScanEvent.SweepDone })
+        assertEquals(1, events.count { it is ScanEvent.SweepFailed })
     }
 
     @Test fun bleReportsStrengthAndFailure() {

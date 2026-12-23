@@ -59,7 +59,8 @@ private fun ClassroomLayout.located(track: Track, event: RfEvent, now: Long): Pl
     )
 }
 
-private fun ClassroomLayout.placeOf(area: MeterArea): Place? {
+/** 미터 좌표의 범위를 구조도의 자리로 바꾼다. 구조도에 scale이 없으면 null. */
+fun ClassroomLayout.placeOf(area: MeterArea): Place? {
     val center = toGrid(area.x, area.y) ?: return null
     if (center.x < -1.5f || center.x > cols + .5f || center.y < -2f || center.y > rows + .5f) return Place("좌석 구역 밖")
     val seatIds = seatsIn(area)

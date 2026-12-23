@@ -41,7 +41,7 @@ fun readPhoto(photo: File): CapturedPhoto? {
 /**
  * 사진 긴 변의 화각. 센서보다 사진이 길쭉하지 않으면 센서의 긴 쪽이 잘려 나간다.
  *
- * sensorLong과 sensorShort는 실제로 쓰는 센서 크기(mm), focal은 초점거리(mm), aspect는 사진의 긴 변 나누기 짧은 변이다.
+ * sensorLong과 sensorShort는 실제로 쓰는 센서 크기, focal은 같은 단위의 초점거리, aspect는 사진의 긴 변 나누기 짧은 변이다.
  */
 fun longSideFov(sensorLong: Float, sensorShort: Float, focal: Float, aspect: Float): Float {
     val used = minOf(sensorLong, sensorShort * aspect)

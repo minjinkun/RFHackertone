@@ -11,6 +11,10 @@ import com.nyangi.proctor.core.PhotoCamera
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.RoomScale
 import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.core.seats
+import com.nyangi.proctor.data.knownRooms
+import com.nyangi.proctor.layout.problems
+import com.nyangi.proctor.route.planMeasurement
 import com.nyangi.proctor.data.example
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -191,5 +195,24 @@ class AppViewModelTest {
         prefs.edit().putString("rooms", "깨진 값").putString("room", "{}").commit()
         assertTrue(model().setup.value.rooms.isEmpty())
         assertNull(model().setup.value.room)
+    }
+
+    @Test
+    fun `처음부터 들어 있는 강의실을 고를 수 있고, 고치거나 지우면 되돌아오지 않는다`() {
+        fun start() = AppViewModel(prefs, camera, recognizer, ::example, known = knownRooms)
+        val b105 = RoomName("세종대학교", "대양AI센터", "B105")
+        val model = start()
+        assertEquals(listOf("B105", "B107"), model.setup.value.rooms.map { it.name.room })
+        assertEquals(listOf(42, 57), model.setup.value.rooms.map { it.layout.seats().size })
+        assertTrue(knownRooms.all { it.layout.problems().isEmpty() && it.layout.planMeasurement() != null })
+        assertNull(model.setup.value.layout)
+        model.chooseRoom(b105)
+        assertFalse(model.setup.value.unsaved)
+        model.setCounts(5, 4)
+        model.saveRoom(b105)
+        model.deleteRoom(b105.copy(room = "B107"))
+        val again = start().setup.value
+        assertEquals(listOf("B105"), again.rooms.map { it.name.room })
+        assertEquals(5, again.rooms.single().layout.rows)
     }
 }

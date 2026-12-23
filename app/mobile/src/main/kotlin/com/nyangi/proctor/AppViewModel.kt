@@ -8,6 +8,7 @@ import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.DeskRecognizer
+import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.LocationResult
 import com.nyangi.proctor.core.LocationSource
 import com.nyangi.proctor.core.MonitorState
@@ -17,6 +18,7 @@ import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
+import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
@@ -33,13 +35,18 @@ import com.nyangi.proctor.data.RoomShare
 import com.nyangi.proctor.data.SCHEMA_VERSION
 import com.nyangi.proctor.data.ServerSource
 import com.nyangi.proctor.data.SessionInfo
+import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.Snapshot
 import com.nyangi.proctor.data.Summary
 import com.nyangi.proctor.data.SystemInfo
 import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.exampleScale
+import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
+import com.nyangi.proctor.scan.ScanProblem
+import com.nyangi.proctor.scan.SignalKind
+import com.nyangi.proctor.scan.ZoneMeasurement
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -55,6 +62,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -64,6 +72,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
@@ -75,6 +84,9 @@ class AppViewModel(
     private val readExample: (String) -> String,
     /** 휴대폰 하나로 위치를 찾는 방식이 정해지면 여기에 넣는다. */
     private val phoneLocation: LocationSource? = null,
+    private val meter: SignalMeter? = null,
+    /** 앱에 처음부터 들어 있는 강의실. */
+    private val known: List<SavedRoom> = emptyList(),
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel(), AppActions {
 
@@ -82,7 +94,7 @@ class AppViewModel(
         SetupState(
             layout = saved.getString(LAYOUT, null)?.let(::decodeLayout),
             room = saved.read<RoomName>(ROOM),
-            rooms = saved.read<List<SavedRoom>>(ROOMS).orEmpty(),
+            rooms = saved.read<List<SavedRoom>>(ROOMS).orEmpty().mergedWith(known.filterNot(::isDeleted)),
         ),
     )
     val setup: StateFlow<SetupState> = _setup.asStateFlow()
@@ -209,13 +221,12 @@ class AppViewModel(
             _setup.update { it.copy(sharing = RoomSharing.WORKING) }
             try {
                 val shared = server.all()
-                val deleted = saved.read<List<DeletedRoom>>(DELETED).orEmpty()
                 keep { now ->
                     val mine = now.rooms.map { room ->
                         val other = shared.filter { it.name.sameAs(room.name) }.maxOfOrNull(SavedRoom::savedAt) ?: 0
                         if (room.name.sameAs(saving) && other >= room.savedAt) room.copy(savedAt = other + 1) else room
                     }
-                    val rooms = mine.mergedWith(shared.filterNot { room -> deleted.any { it.name.sameAs(room.name) && room.savedAt <= it.at } })
+                    val rooms = mine.mergedWith(shared.filterNot(::isDeleted))
                     // 고치던 구조도는 건드리지 않는다. 고친 것이 없으면 다른 감독관이 바꾼 것으로 보여 준다.
                     now.copy(rooms = rooms, layout = if (now.unsaved) now.layout else rooms.named(now.room)?.layout ?: now.layout)
                 }
@@ -228,6 +239,10 @@ class AppViewModel(
             }
         }
     }
+
+    /** 이 휴대폰에서 지운 뒤로 새로 저장된 적이 없는 강의실. */
+    private fun isDeleted(room: SavedRoom) =
+        saved.read<List<DeletedRoom>>(DELETED).orEmpty().any { it.name.sameAs(room.name) && room.savedAt <= it.at }
 
     private fun keep(change: (SetupState) -> SetupState) {
         val now = _setup.updateAndGet(change)
@@ -244,6 +259,65 @@ class AppViewModel(
     }
 
     private fun fail(message: String) = _setup.update { it.copy(error = message) }
+
+    private val _survey = MutableStateFlow<SurveyState?>(null)
+    val survey: StateFlow<SurveyState?> = _survey.asStateFlow()
+
+    /** 지점 번호마다 잰 값. */
+    private val zones = HashMap<Int, ZoneMeasurement>()
+    private var surveying: Job? = null
+    private var scanning: Job? = null
+    private var measuring: Job? = null
+
+    override fun startSurvey(stops: List<GridPoint>) {
+        endSurvey()
+        val layout = _setup.value.layout ?: return
+        if (meter == null || stops.size < SurveyState.MIN_STOPS) return
+        _survey.value = SurveyState(stops)
+        recheckSurvey()
+        // 지점의 번호와 좌표는 이 구조도의 것이다. 구조도가 바뀌면 이어서 잴 수 없다.
+        surveying = viewModelScope.launch {
+            _setup.first { it.layout != layout }
+            endSurvey()
+        }
+    }
+
+    override fun recheckSurvey() {
+        val meter = meter ?: return
+        if (_survey.value == null) return
+        val problems = meter.problems()
+        _survey.update { it?.copy(problems = problems) }
+        if (ScanProblem.PERMISSION !in problems && scanning?.isActive != true) scanning = viewModelScope.launch { meter.run() }
+    }
+
+    override fun measureStop(stop: Int) {
+        val now = _survey.value ?: return
+        if (stop !in now.stops.indices || now.measuring != null) return
+        recheckSurvey()
+        val meter = meter?.takeIf { scanning?.isActive == true } ?: return
+        val layout = _setup.value.layout ?: return
+        _survey.update { it?.copy(measuring = stop, startedAt = clock(), error = null) }
+        measuring = viewModelScope.launch {
+            val zone = meter.measure("$stop")
+            if (zone.unmeasured.containsAll(SignalKind.entries)) {
+                val message = "신호를 재지 못했습니다. 블루투스와 Wi-Fi를 켜고 다시 재 주세요."
+                _survey.update { it?.copy(measuring = null, startedAt = null, error = message, problems = meter.problems()) }
+                return@launch
+            }
+            zones[stop] = zone
+            val soFar = zones.toMap()
+            val devices = withContext(Dispatchers.Default) { layout.findDevices(now.stops, soFar, clock()) }
+            _survey.update { it?.copy(measured = soFar.keys, measuring = null, startedAt = null, devices = devices) }
+        }
+    }
+
+    override fun endSurvey() {
+        measuring?.cancel()
+        scanning?.cancel()
+        zones.clear()
+        _survey.value = null
+        surveying?.cancel()
+    }
 
     override fun useExample() {
         saved.edit { remove(SERVER) }
