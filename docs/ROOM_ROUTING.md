@@ -1,6 +1,6 @@
 # 사진에서 감독관 이동 경로까지
 
-[공용 브랜치](https://github.com/minjinkun/RFHackertone/tree/team/room-routing)에서 각자 [작업 브랜치](../README.md)를 만든다. B는 `d/desk-recognition`의 촬영·인식 코드를, D는 `d/ui`의 화면을 이어받는다. 두 코드 모두 공용 브랜치에 들어 있다. 기존 작업 브랜치 이름에 붙은 `d/`는 이전 담당자를 나타낸다.
+`main`에서 각자 [작업 브랜치](../README.md)를 만든다. B의 촬영·인식·경로 코드와 D의 화면이 모두 들어 있다.
 
 ## 한 번의 시연에서 누가 무엇을 하는가
 
