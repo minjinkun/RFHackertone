@@ -1,11 +1,18 @@
 package com.nyangi.proctor.live
 
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 
-/** 반대쪽이 이만큼 더 잘 맞아야 줄 방향을 바꾼다. 칸이 자꾸 뒤집히지 않게 한다. */
+/**
+ * 반대쪽이 이만큼 더 잘 맞아야 줄 방향을 바꾼다. 칸이 자꾸 뒤집히지 않게 한다.
+ * 막 시작했을 때는 둘 다 아는 것이 없으므로 조금만 나아도 바꾸고, 장면이 쌓일수록 신중해진다.
+ */
 private const val CLEARLY = 0.06
+private const val AT_FIRST = 0.005
+private const val EACH_LOOK = 0.002
 
 /** 지금까지 알아낸 방. 처음 선 자리가 앞쪽이다. 책상의 u와 v는 [turn]만큼 돌린 좌표다. */
 class RoomPlan(val desks: List<MappedDesk>, val grid: RoomGrid?, val turn: Double, val height: Double, val depth: Double, private val drift: Drift = Drift()) {
@@ -18,7 +25,22 @@ class RoomPlan(val desks: List<MappedDesk>, val grid: RoomGrid?, val turn: Doubl
 
     /** 휴대폰이 잰 카메라를 책상을 적어 둔 좌표로 옮긴다. */
     fun fix(look: Look) = drift.fix(look)
+
+    /** 구조도에는 아직 들지 못했지만 책상으로 보이는 것. 칸은 바로 깔고 이름은 자리가 정해진 다음에 쓴다. */
+    val loose: List<MappedDesk> by lazy {
+        val placed = grid?.cells.orEmpty().mapNotNullTo(HashSet()) { it.desk?.id }
+        val usual = desks.filter { it.sure }.ifEmpty { desks }.map { it.width }.middle() ?: 0.0
+        desks.filter { d ->
+            val inLine = grid?.cols.orEmpty().any { abs(it - d.u) < IN_LINE }
+            d.id !in placed && d.width in 0.6 * usual..1.6 * usual && (d.score >= FAIR || inLine && !d.sure) && d.trust >= SEEN_ONCE
+        }
+    }
 }
+
+/** 이름 없이 칸만 까는 책상은 모델이 이만큼은 자신 있어 하거나, 이미 찾은 칸의 줄에 있어야 한다. */
+private const val FAIR = 0.5
+private const val IN_LINE = 0.35
+private const val SEEN_ONCE = 0.07
 
 /**
  * 장면을 모아 방의 구조도를 만든다.
@@ -47,7 +69,7 @@ class RoomMap {
         // 한쪽이 확실히 틀렸으면 더 풀지 않는다. 책상이 많은 방에서는 계산이 두 배로 걸린다.
         if (settled) return
         other.add(look, boxes)
-        if (other.misfit < desks.misfit - CLEARLY) desks = other
+        if (other.misfit < desks.misfit - min(CLEARLY, AT_FIRST + EACH_LOOK * looks)) desks = other
         settled = ++looks > 60 && other !== desks && other.misfit > desks.misfit + 2 * CLEARLY
     }
 

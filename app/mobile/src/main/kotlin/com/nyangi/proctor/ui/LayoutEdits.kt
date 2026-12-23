@@ -52,6 +52,12 @@ fun ClassroomLayout.desksOf(strip: Strip) =
 /** 줄이나 칸 전체에 책상을 놓거나([found]) 모두 뺀다. */
 fun ClassroomLayout.fill(strip: Strip, found: Boolean) = desksOf(strip).fold(this) { room, desk -> room.with(desk.copy(found = found)) }
 
+/** 책상이 없는 칸의 수. */
+fun ClassroomLayout.gaps() = rows * cols - desks.count { it.found }
+
+/** 빈 칸에 모두 책상을 놓는다. */
+fun ClassroomLayout.fillGaps() = (0 until rows).fold(this) { room, row -> room.fill(Strip(true, row), true) }
+
 /** [strip]의 바로 앞(교탁 쪽)이나 왼쪽, [after]면 뒤나 오른쪽에 책상으로 채운 줄이나 칸을 끼운다. */
 fun ClassroomLayout.insert(strip: Strip, after: Boolean): ClassroomLayout {
     val at = strip.index + if (after) 1 else 0

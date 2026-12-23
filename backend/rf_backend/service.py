@@ -83,6 +83,7 @@ class Service:
             self._set("epoch", secrets.token_hex(4))
         self.epoch: str = self._get("epoch")
         self._last_now: float = self._get("last_now") or 0.0
+        self._log_start: int = self._get("log_start") or 0
         # 스트림별로 신호를 나눠야 위치 메시지가 대시보드의 heartbeat를 늦추지 않는다.
         self._signals = {"dashboard": asyncio.Event(), "location": asyncio.Event()}
         self._pending: set[str] = set()
@@ -114,6 +115,7 @@ class Service:
             self.db.execute("COMMIT")
         except BaseException:
             self.db.execute("ROLLBACK")
+            self._log_start = self._get("log_start") or 0
             raise
         if self._drop_streams:
             self.end_streams()
@@ -143,22 +145,31 @@ class Service:
             "payload": payload,
         }
 
+    def message_id(self, seq: int) -> str:
+        return f"msg-{self.epoch}-{seq:08d}"
+
+    def _set_log_start(self, value: int) -> None:
+        self._log_start = value
+        self._set("log_start", value)
+
     def _publish(self, kind: str, payload: dict[str, Any]) -> None:
-        cursor = self.db.execute("INSERT INTO log (type, doc) VALUES (?, '')", (kind,))
-        seq = cursor.lastrowid
-        message = check_message(self.envelope(kind, payload, f"msg-{self.epoch}-{seq:08d}"))
-        self.db.execute("UPDATE log SET doc = ? WHERE seq = ?", (dumps(message), seq))
+        seq = self.log_end() + 1
+        message = check_message(self.envelope(kind, payload, self.message_id(seq)))
+        self.db.execute(
+            "INSERT INTO log (seq, type, doc) VALUES (?, ?, ?)",
+            (seq, kind, dumps(message)),
+        )
         oldest = seq - self.settings.log_messages
-        if oldest > self.log_start():
+        if oldest > self._log_start:
             self.db.execute("DELETE FROM log WHERE seq <= ?", (oldest,))
-            self._set("log_start", oldest)
+            self._set_log_start(oldest)
         self.mark_changed("dashboard")
 
     # --- 스트림 -----------------------------------------------------------
 
     def log_start(self) -> int:
         """재전송할 수 없는 마지막 메시지 번호."""
-        return self._get("log_start") or 0
+        return self._log_start
 
     def log_end(self) -> int:
         return self.db.execute("SELECT MAX(seq) FROM log").fetchone()[0] or self.log_start()
@@ -233,7 +244,7 @@ class Service:
             changed = session["session_id"] != self.session_id
             self._set("session", session)
             if changed:
-                self._set("log_start", self.log_end())
+                self._set_log_start(self.log_end())
                 self.db.execute("DELETE FROM log")
             for s in sensors:
                 current = self._sensor(s["sensor_id"])
@@ -273,27 +284,30 @@ class Service:
         self, sensor_id: str, status: str, *, error: str | None = None, seen: float | None = None
     ) -> None:
         now = self.now()
-        sensor = self._sensor(sensor_id)
-        if sensor is None:
+        key = (self.session_id, sensor_id)
+        row = self.db.execute(
+            "SELECT doc, sent FROM sensors WHERE session = ? AND sensor_id = ?", key
+        ).fetchone()
+        if row is None:
             sensor = self._blank_sensor(sensor_id)
+            sent = 0.0
             self._drop_streams = True
+        else:
+            sensor = json.loads(row[0])
+            sent = row[1]
         changed = sensor["status"] != status or error is not None
         sensor["status"] = status
         if seen is not None:
             sensor["last_seen_at"] = iso(seen)
-        self._save_sensor(sensor)
-        key = (self.session_id, sensor_id)
-        if seen is not None:
-            self.db.execute(
-                "UPDATE sensors SET received = ? WHERE session = ? AND sensor_id = ?", (seen, *key)
-            )
-        sent = self.db.execute(
-            "SELECT sent FROM sensors WHERE session = ? AND sensor_id = ?", key
-        ).fetchone()[0]
-        if changed or now - sent >= self.settings.status_refresh_s:
-            self.db.execute(
-                "UPDATE sensors SET sent = ? WHERE session = ? AND sensor_id = ?", (now, *key)
-            )
+        should_publish = changed or now - sent >= self.settings.status_refresh_s
+        next_sent = now if should_publish else sent
+        self.db.execute(
+            "INSERT INTO sensors (session, sensor_id, doc, received, sent) VALUES (?, ?, ?, ?, ?) "
+            "ON CONFLICT DO UPDATE SET doc = excluded.doc, "
+            "received = COALESCE(excluded.received, sensors.received), sent = excluded.sent",
+            (*key, dumps(sensor), seen, next_sent),
+        )
+        if should_publish:
             self._publish("sensor_status", {
                 "sensor_id": sensor_id,
                 "status": status,
@@ -317,20 +331,28 @@ class Service:
             model["last_inference_at"] = max(model["last_inference_at"] or "", inferred_at)
         self._set("model", model)
 
-    def _compute_system(self) -> tuple[str, str]:
-        docs = [json.loads(r[0]) for r in self.db.execute(
-            "SELECT doc FROM sensors WHERE session = ?", (self.session_id,))]
-        online = sum(s["status"] == "ONLINE" for s in docs)
+    def _compute_system_from(
+        self,
+        sensors: list[dict[str, Any]],
+        active_events: list[dict[str, Any]],
+        bands: list[dict[str, Any]],
+    ) -> tuple[str, str]:
+        online = sum(s["status"] == "ONLINE" for s in sensors)
         ready = self._model()["status"] == "READY"
-        if ready and docs and online == len(docs):
+        if ready and sensors and online == len(sensors):
             status = "RUNNING"
         else:
             status = "DEGRADED" if ready or online else "OFFLINE"
         # A가 정한 상태 중 가장 높은 값을 고를 뿐, 점수로 상태를 다시 계산하지 않는다.
-        rows = self.db.execute(
-            "SELECT doc FROM events WHERE session = ? AND status = 'ACTIVE'", (self.session_id,))
-        states = [json.loads(r[0])["state"] for r in rows] + [b["state"] for b in self._bands()]
+        states = [e["state"] for e in active_events] + [b["state"] for b in bands]
         return status, max(states, key=STATES.index, default="NORMAL")
+
+    def _compute_system(self) -> tuple[str, str]:
+        sensors = [json.loads(r[0]) for r in self.db.execute(
+            "SELECT doc FROM sensors WHERE session = ?", (self.session_id,))]
+        active = [json.loads(r[0]) for r in self.db.execute(
+            "SELECT doc FROM events WHERE session = ? AND status = 'ACTIVE'", (self.session_id,))]
+        return self._compute_system_from(sensors, active, self._bands())
 
     def _refresh_system(self, now: float, *, force: bool = False) -> None:
         status, overall = self._compute_system()
@@ -382,9 +404,11 @@ class Service:
         result = {"applied": 0, "duplicate": 0, "late": 0}
         with self.transaction():
             for p in sorted(predictions, key=lambda item: item.timestamp):
-                result[self._apply_prediction(p)] += 1
+                result[self._apply_prediction(p, record_received=False)] += 1
             if predictions:
-                self._refresh_system(self.now())
+                now = self.now()
+                self._set("model_received", now)
+                self._refresh_system(now)
         return result
 
     def reject_future(self, timestamps: Iterable[str]) -> None:
@@ -394,10 +418,10 @@ class Service:
             if value > limit:
                 raise bad_request(f"timestamp {value} is in the future; check the sensor clock")
 
-    def _apply_prediction(self, p: Prediction) -> str:
+    def _apply_prediction(self, p: Prediction, *, record_received: bool = True) -> str:
         now, key = self.now(), (self.session_id, p.sensor_id, p.band_name)
-        self._set("model_received", now)
-        self._update_model(status="READY", inferred_at=p.timestamp)
+        if record_received:
+            self._set("model_received", now)
         self._set_sensor_status(p.sensor_id, "ONLINE", seen=now)
 
         row = self.db.execute(
@@ -410,6 +434,7 @@ class Service:
             (*key, p.timestamp, dumps(p.point)),
         ).rowcount
         if not inserted:
+            self._update_model(status="READY", inferred_at=p.timestamp)
             return "duplicate"
         self.db.execute(
             "DELETE FROM scores WHERE session = ? AND sensor_id = ? AND band_name = ? "
@@ -424,9 +449,10 @@ class Service:
         else:
             self._publish("score_update", p.point)
         if late:
+            self._update_model(status="READY", inferred_at=p.timestamp)
             return "late"
         # 재전송되거나 늦은 점수가 모델 버전을 이전 값으로 되돌리지 않게 한다.
-        self._update_model(version=p.model_version)
+        self._update_model(status="READY", inferred_at=p.timestamp, version=p.model_version)
         band = {
             "band_name": p.band_name, "anomaly_score": p.anomaly_score,
             "state": p.state, "updated_at": p.timestamp,
@@ -644,11 +670,24 @@ class Service:
             return [json.loads(row[0]) for row in self.db.execute(query, (session, *args))]
 
         sensors = docs("SELECT doc FROM sensors WHERE session = ? ORDER BY sensor_id")
-        for sensor in sensors:
-            sensor["bands"] = self._bands(sensor["sensor_id"])
+        band_rows = self.db.execute(
+            "SELECT sensor_id, doc FROM bands WHERE session = ? ORDER BY sensor_id, band_name",
+            (session,),
+        ).fetchall()
         active = docs("SELECT doc FROM events WHERE session = ? AND status = 'ACTIVE' "
                       "ORDER BY json_extract(doc, '$.started_at') DESC")
-        status, overall = self._compute_system()
+        active_bands = {e["band_name"] for e in active} if self.finished else None
+        all_bands: list[dict[str, Any]] = []
+        bands_by_sensor: dict[str, list[dict[str, Any]]] = {}
+        for row in band_rows:
+            band = json.loads(row["doc"])
+            if active_bands is not None and band["band_name"] not in active_bands:
+                band["state"] = "NORMAL"
+            all_bands.append(band)
+            bands_by_sensor.setdefault(row["sensor_id"], []).append(band)
+        for sensor in sensors:
+            sensor["bands"] = bands_by_sensor.get(sensor["sensor_id"], [])
+        status, overall = self._compute_system_from(sensors, active, all_bands)
         now = self.now()
         sent = self._get("system_sent")
         return check(SNAPSHOT, {
@@ -678,7 +717,7 @@ class Service:
         if not self.settings.demo:
             raise RuntimeError("load_snapshot is only available in demo mode")
         with self.transaction():
-            self._set("log_start", self.log_end())
+            self._set_log_start(self.log_end())
             for table in ("sensors", "bands", "scores", "events", "reviews", "received", "log",
                           "observations", "estimates"):
                 self.db.execute(f"DELETE FROM {table}")
