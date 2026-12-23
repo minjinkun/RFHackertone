@@ -1,9 +1,5 @@
 package com.nyangi.proctor.debug
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
 import android.os.Bundle
 import android.os.SystemClock
 import android.util.Log
@@ -55,6 +51,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.nyangi.proctor.capture.CaptureSession
 import com.nyangi.proctor.capture.readPhoto
+import com.nyangi.proctor.capture.readUpright
 import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.detect.Detection
@@ -141,7 +138,7 @@ class DeskTrial(app: android.app.Application) : AndroidViewModel(app) {
         val start = SystemClock.elapsedRealtime()
         val detected = recognizer.detect(photos)
         val looked = SystemClock.elapsedRealtime()
-        seen = withContext(Dispatchers.IO) { photos.mapIndexed { i, p -> SeenPhoto(thumbnail(p.path), detected[i].found) } }
+        seen = withContext(Dispatchers.IO) { photos.mapIndexed { i, p -> SeenPhoto(readUpright(p.path, 700).asImageBitmap(), detected[i].found) } }
         val counts = detected.joinToString { d -> "책상 ${d.found.count { it.isDesk }}·의자 ${d.found.count { !it.isDesk }}" }
         message = "$counts, 찾기 ${looked - start}ms"
         layout = null
@@ -179,22 +176,9 @@ class DeskTrial(app: android.app.Application) : AndroidViewModel(app) {
         }
     }
 
-    override fun onCleared() = camera.close()
-
     private companion object {
         const val TAG = "DeskTrial"
     }
-}
-
-private fun thumbnail(path: String): ImageBitmap {
-    val bitmap = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = 4 })
-    val turn = when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) {
-        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-        else -> 0f
-    }
-    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { setRotate(turn) }, true).asImageBitmap()
 }
 
 @Composable

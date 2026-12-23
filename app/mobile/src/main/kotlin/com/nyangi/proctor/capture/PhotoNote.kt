@@ -24,6 +24,13 @@ private fun noteFile(photo: File) = File(photo.path.substringBeforeLast('.') + "
 
 fun saveNote(photo: File, note: PhotoNote) = noteFile(photo).writeText(json.encodeToString(note))
 
+/** 사진이 지워져 혼자 남은 값을 지운다. */
+fun deleteOrphanNotes(folder: File) {
+    folder.listFiles { f -> f.extension == "json" }.orEmpty()
+        .filterNot { File(it.path.removeSuffix("json") + "jpg").exists() }
+        .forEach(File::delete)
+}
+
 /** 앱으로 찍어 둔 사진을 다시 읽는다. 옆에 값이 없으면 null이다. */
 fun readPhoto(photo: File): CapturedPhoto? {
     val file = noteFile(photo).takeIf(File::exists) ?: return null

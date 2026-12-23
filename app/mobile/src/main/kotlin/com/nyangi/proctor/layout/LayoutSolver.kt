@@ -58,8 +58,17 @@ object LayoutSolver {
 
     private const val IMPOSSIBLE = 1e9
 
-    /** rows나 cols가 null이면 그쪽 수는 스스로 정한다. 책상이 모자라 풀 수 없으면 null을 돌려준다. */
-    fun solve(poses: List<PhotoPose>, sightings: List<Sighting>, rows: Int?, cols: Int?): LayoutSolution? {
+    /**
+     * rows나 cols가 null이면 그쪽 수는 스스로 정한다. 책상이 모자라 풀 수 없으면 null을 돌려준다.
+     * 계산하는 동안 checkpoint를 자주 부른다. 그만두려면 거기서 예외를 던진다.
+     */
+    fun solve(
+        poses: List<PhotoPose>,
+        sightings: List<Sighting>,
+        rows: Int?,
+        cols: Int?,
+        checkpoint: () -> Unit = {},
+    ): LayoutSolution? {
         require((rows ?: 1) > 0 && (cols ?: 1) > 0) { "줄과 칸은 1 이상이어야 한다" }
         val rays = raysOf(facingFront(poses), sightings)
         if (rays.size < 4) return null
@@ -76,6 +85,7 @@ object LayoutSolver {
 
         val top = mutableListOf<Guess>()
         for (t in -13..13) for (s in -4..22) {
+            checkpoint()
             val angle = rad(t * 2.0)
             val slope = s * 0.02
             top += Guess(cost(angle, slope, if (top.size < 6) IMPOSSIBLE else top.last().cost), angle, slope)
@@ -84,6 +94,7 @@ object LayoutSolver {
         }
         var best = top.first()
         for (g in top) for (i in -4..4) for (j in -4..4) {
+            checkpoint()
             val angle = g.angle + rad(i * 0.45)
             val slope = g.slope + j * 0.005
             val c = cost(angle, slope, best.cost)

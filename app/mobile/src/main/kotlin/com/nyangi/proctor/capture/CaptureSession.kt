@@ -4,7 +4,6 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
-import android.media.ExifInterface
 import android.os.Build
 import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -35,6 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.PhotoCamera
@@ -53,9 +54,9 @@ import kotlinx.coroutines.withContext
 /**
  * 교실 사진을 찍는다. 사진마다 찍힌 순간의 휴대폰 방향과 화각을 함께 돌려준다.
  *
- * 한 교실의 사진은 모두 같은 CaptureSession으로 찍어야 방향이 서로 맞는다. 다 쓰면 [close]를 부른다.
+ * 한 교실의 사진은 모두 같은 CaptureSession으로 찍어야 방향이 서로 맞는다.
  */
-class CaptureSession(context: Context) : PhotoCamera, AutoCloseable {
+class CaptureSession(context: Context) : PhotoCamera {
     private val app = context.applicationContext
     private val track = RotationTrack(app)
     private val shooting = Mutex()
@@ -64,10 +65,6 @@ class CaptureSession(context: Context) : PhotoCamera, AutoCloseable {
 
     /** 사진이 쌓이는 앱 전용 폴더. */
     val folder: File get() = File(app.getExternalFilesDir(null) ?: app.filesDir, "photos").apply { mkdirs() }
-
-    override fun close() {
-        track.stop()
-    }
 
     @Composable
     override fun Preview(modifier: Modifier) {
@@ -90,8 +87,12 @@ class CaptureSession(context: Context) : PhotoCamera, AutoCloseable {
         val owner = LocalLifecycleOwner.current
         // 화면에 보이는 만큼만 찍히므로 미리보기를 자르지 않는다.
         val view = remember { PreviewView(app).apply { scaleType = PreviewView.ScaleType.FIT_CENTER } }
+        // 다른 화면에 다녀와도 방향 기준이 그대로이게, 미리보기가 사라져도 앱 화면이 끝날 때까지 센서를 켜 둔다.
         LaunchedEffect(owner) {
-            track.start()
+            if (track.start()) {
+                owner.lifecycle.addObserver(LifecycleEventObserver { _, event -> if (event == Lifecycle.Event.ON_DESTROY) track.stop() })
+            }
+            withContext(Dispatchers.IO) { deleteOrphanNotes(folder) }
             val provider = ProcessCameraProvider.awaitInstance(app)
             val shape = ResolutionSelector.Builder()
                 .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
@@ -123,7 +124,7 @@ class CaptureSession(context: Context) : PhotoCamera, AutoCloseable {
             val info = checkNotNull(cameraInfo)
             val sample = checkNotNull(sampleFor(info, shot))
             // 찍는 사이에 휴대폰을 돌렸으면 그만큼 사진 방향을 고친다.
-            val turn = Math.floorMod(shot.turn + 90 * (upright - uprightQuarter(sample.rotation)), 360)
+            val turn = correctedTurn(shot.turn, upright, uprightQuarter(sample.rotation))
             val fov = info.longSideFov(maxOf(shot.width, shot.height).toFloat() / minOf(shot.width, shot.height))
             withContext(Dispatchers.IO) { save(shot, sample, turn, fov) }
         }
@@ -178,19 +179,10 @@ class CaptureSession(context: Context) : PhotoCamera, AutoCloseable {
     private fun save(shot: Shot, sample: RotationSample, turn: Int, fov: Float): CapturedPhoto {
         val now = System.currentTimeMillis()
         val file = File(folder, "room_$now.jpg")
-        file.writeBytes(shot.jpeg)
-        ExifInterface(file.path).apply {
-            val value = when (turn) {
-                90 -> ExifInterface.ORIENTATION_ROTATE_90
-                180 -> ExifInterface.ORIENTATION_ROTATE_180
-                270 -> ExifInterface.ORIENTATION_ROTATE_270
-                else -> ExifInterface.ORIENTATION_NORMAL
-            }
-            setAttribute(ExifInterface.TAG_ORIENTATION, value.toString())
-            saveAttributes()
-        }
+        writeUpright(file, shot.jpeg, turn)
         val lag = (sample.at - shot.startedAt) / 1e6f
         saveNote(file, PhotoNote(sample.rotation.toList(), fov, now, "${Build.MANUFACTURER} ${Build.MODEL}", lag))
+        deleteOrphanNotes(folder)
         return CapturedPhoto(file.path, sample.rotation, fov)
     }
 }

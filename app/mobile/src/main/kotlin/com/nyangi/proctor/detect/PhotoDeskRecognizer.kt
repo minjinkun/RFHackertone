@@ -28,7 +28,7 @@ class PhotoDeskRecognizer(context: Context, private val tilesPerSide: Int = 1) :
             val sightings = boxesForLayout(detected).flatMapIndexed { i, boxes ->
                 boxes.map { sightingOf(i, it, detected[i].width, detected[i].height, photos[i].fovDeg) }
             }
-            val solution = LayoutSolver.solve(photos.map { photoPose(it.rotation) }, sightings, rows, cols)
+            val solution = LayoutSolver.solve(photos.map { photoPose(it.rotation) }, sightings, rows, cols, checkpoint = { ensureActive() })
             checkNotNull(solution) { "책상 ${sightings.size}개로는 구조도를 만들 수 없습니다." }.toLayout()
         }
     }

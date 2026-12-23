@@ -25,9 +25,11 @@ class RotationTrack(context: Context) : SensorEventListener {
     val available get() = sensor != null
     val latest get() = samples.lastOrNull()
 
-    fun start() {
-        if (running || sensor == null) return
+    /** 새로 켰으면 true, 이미 켜져 있거나 켤 수 없으면 false다. */
+    fun start(): Boolean {
+        if (running || sensor == null) return false
         running = manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+        return running
     }
 
     fun stop() {
