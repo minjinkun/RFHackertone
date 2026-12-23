@@ -84,11 +84,20 @@ A는 다음 순서로 보낸다.
 - `LOST`이면 `position`은 `null`이어야 한다.
 - 진행 중인 이벤트의 결과가 `RF_LOCATION_LOST_S` 동안 없으면 서버가 `UNAVAILABLE`, `LOST`로 바꿔 알린다. 추적을 유지하려면 이보다 짧은 간격으로 보내야 한다. 종료된 이벤트의 마지막 위치는 바꾸지 않는다.
 
+## AI 학습용 DB
+
+특징 데이터, 라벨, 데이터셋은 운영 DB와 분리된 `rf_training.sqlite3`에 저장한다. API와 백업·복구 방법은 [학습 데이터 API 명세](TRAINING_API.md)에 있다.
+
+- 학습용 DB는 전용 스레드와 별도 연결로만 사용한다. 파일이 손상되거나 잠기면 `/internal/v1/training` 경로만 503을 반환한다.
+- 서버를 시작할 때는 열지 않고 첫 요청에서 만든다. demo 모드는 종료할 때 삭제되는 임시 파일을 사용한다.
+
 ## 설정
 
 | 환경 변수 | 기본값 | 용도 |
 |---|---|---|
 | `RF_DB_PATH` | `backend/data/rf.sqlite3` | DB 파일 경로 |
+| `RF_TRAINING_DB_PATH` | `backend/data/rf_training.sqlite3` | 학습용 DB 파일 경로. `RF_DB_PATH`와 달라야 한다. |
+| `RF_TRAINING_MIN_FREE_MB` | 512 | 남은 디스크 공간이 이보다 적으면 학습 데이터 저장을 거부한다. |
 | `RF_EVENT_SOURCE` | `derive` | 이벤트 생성 방식 |
 | `RF_INGEST_TOKEN` | 없음 | 내부 API의 Bearer 토큰. 없으면 같은 컴퓨터의 요청만 받는다. |
 | `RF_CORS_ORIGINS` | 없음 | 허용할 출처를 쉼표로 구분 |

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import UTC, datetime
 from typing import Any
 
@@ -49,11 +50,29 @@ REVIEW_REQUEST = _validator(load_json("dashboard.review-request.schema.json"))
 REVIEW_RESPONSE = _validator(load_json("dashboard.review-response.schema.json"))
 LOCATION_OBSERVATION = _validator(load_json("location.observation.schema.json"))
 LOCATION_ESTIMATE = _validator(load_json("location.estimate.schema.json"))
+FEATURE_WINDOW = _validator(load_json("model.feature-window.schema.json"))
 # type에 맞는 정의만 검사해야 oneOf보다 오류 원인이 분명하다.
 MESSAGES = {
     kind: _validator({"$defs": _stream["$defs"], "$ref": f"#/$defs/{name}"})
     for kind, name in MESSAGE_DEFS.items()
 }
+
+
+def parse_json(data: bytes) -> Any:
+    """표준 JSON만 받는다. NaN, Infinity와 표현 범위를 넘는 수는 거부한다."""
+    def reject(value: str) -> None:
+        raise ValueError(value)
+
+    def finite(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            reject(value)
+        return number
+
+    try:
+        return json.loads(data, parse_constant=reject, parse_float=finite)
+    except (ValueError, RecursionError):
+        raise bad_request("body must be valid JSON") from None
 
 
 def check(validator: Draft202012Validator, data: Any, name: str) -> Any:

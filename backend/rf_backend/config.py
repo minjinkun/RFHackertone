@@ -12,6 +12,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 @dataclass(frozen=True, slots=True)
 class Settings:
     db_path: str = str(REPO_ROOT / "backend" / "data" / "rf.sqlite3")
+    # AI 학습용 DB. 운영 DB와 다른 파일이어야 한다.
+    training_db_path: str = str(REPO_ROOT / "backend" / "data" / "rf_training.sqlite3")
+    # 남은 디스크 공간이 이보다 적으면 학습 데이터 저장을 멈춰 운영 DB의 공간을 남긴다.
+    training_min_free_mb: int = 512
     demo: bool = False
     # derive: A의 상태(state)가 NORMAL을 벗어난 구간을 이벤트로 기록한다.
     # model: A가 보내는 event_upsert, event_closed만 기록한다.
@@ -34,6 +38,12 @@ class Settings:
     def __post_init__(self) -> None:
         if self.event_source not in ("derive", "model"):
             raise ValueError("RF_EVENT_SOURCE must be 'derive' or 'model'")
+        paths = [Path(p) for p in (self.db_path, self.training_db_path) if p != ":memory:"]
+        if len(paths) == 2 and (
+            paths[0].resolve() == paths[1].resolve()
+            or all(p.exists() for p in paths) and paths[0].samefile(paths[1])
+        ):
+            raise ValueError("RF_TRAINING_DB_PATH must differ from RF_DB_PATH")
 
     @classmethod
     def from_env(cls, *, demo: bool = False) -> Settings:
@@ -41,6 +51,9 @@ class Settings:
         origins = env.get("RF_CORS_ORIGINS", "")
         return cls(
             db_path=":memory:" if demo else env.get("RF_DB_PATH", cls().db_path),
+            training_db_path=":memory:" if demo else (
+                env.get("RF_TRAINING_DB_PATH") or cls().training_db_path),
+            training_min_free_mb=int(env.get("RF_TRAINING_MIN_FREE_MB", "512")),
             demo=demo,
             event_source="model" if demo else env.get("RF_EVENT_SOURCE", "derive"),
             ingest_token=env.get("RF_INGEST_TOKEN") or None,
