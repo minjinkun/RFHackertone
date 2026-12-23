@@ -6,6 +6,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -31,7 +32,8 @@ class LiveMapTest {
         }
     }
 
-    private class Walk(val turn: Double, val looks: List<Pair<Look, List<SeenBox>>>)
+    /** desks는 줄과 칸에서 조금씩 어긋나게 놓인 진짜 자리다. */
+    private class Walk(val turn: Double, val height: Double, val desks: List<Placed>, val looks: List<Pair<Look, List<SeenBox>>>)
 
     /** 왼쪽 끝에서 오른쪽 끝까지 돌리고, [forward]면 이어서 뒤쪽으로 걸어 들어간다. 상자는 조금씩 틀리고 가끔 빠지거나 옆 책상과 묶인다. */
     private fun walk(room: List<Placed>, seed: Long, forward: Boolean, count: Int = 90): Walk {
@@ -39,7 +41,7 @@ class LiveMapTest {
         val turn = random.nextDouble() * 2 - 1
         val height = -0.7 - random.nextDouble() * 0.12
         val desks = room.map { Placed(it.row, it.col, it.u + random.nextGaussian() * 0.04, it.v + random.nextGaussian() * 0.05, it.width) }
-        return Walk(turn, List(count) { i ->
+        return Walk(turn, height, desks, List(count) { i ->
             val t = i / (count - 1.0)
             val yaw = if (!forward) -0.96 + 1.92 * t else if (t < 0.5) -0.96 + 3.84 * t else 0.5 * sin(t * 30)
             val u = 0.35 * sin(yaw) + 0.1 * sin(i * 0.3)
@@ -68,8 +70,9 @@ class LiveMapTest {
         )
     }
 
-    private fun roomSeen(walk: Walk) = RoomMap().apply {
-        axis.force(walk.turn - floor(walk.turn / (PI / 2)) * PI / 2)
+    private fun roomAt(walk: Walk) = RoomMap().apply { axis.force(walk.turn - floor(walk.turn / (PI / 2)) * PI / 2) }
+
+    private fun roomSeen(walk: Walk) = roomAt(walk).apply {
         for ((look, boxes) in walk.looks) add(look, boxes)
     }
 
@@ -93,10 +96,46 @@ class LiveMapTest {
     @Test
     fun `제자리에서 돌리기만 해도 긴 교실이 나온다`() = check(long, roomSeen(walk(long, 1, forward = false)).plan().grid)
 
+    /** 마지막 장면에서 진짜 책상과 거기에 그려진 칸이 떨어진 정도. 화면 폭의 비율이고 가운데값이다. [fixed]가 false면 밀림을 바로잡지 않고 그린다. */
+    private fun drawnOff(walk: Walk, plan: RoomPlan, raw: Look, fixed: Boolean): Double {
+        val here = walk.looks.last().first.turned(walk.turn)
+        val seen = (if (fixed) plan.fix(raw) else raw).turned(plan.turn)
+        val tiles = plan.desks.filter { it.sure }.mapNotNull { seen.show(it.u + it.nudgeU, it.v + it.nudgeV, it.width, plan.depth, plan.height) }
+        return walk.desks.mapNotNull { here.show(it.u, it.v, it.width, 0.45, walk.height) }
+            .filter { it.left > -here.tanX && it.right < here.tanX && it.top < here.tanY && it.top > -here.tanY }
+            .map { real -> tiles.minOf { hypot((it.left + it.right - real.left - real.right) / 2, it.top - real.top) } / (2 * here.tanX) }
+            .sorted().let { it[it.size / 2] }
+    }
+
+    @Test
+    fun `걷는 동안 휴대폰의 자리가 밀려도 칸은 눈앞의 책상 위에 그려진다`() {
+        for (seed in 0L..2L) {
+            val walk = walk(long, seed, forward = true, count = 150)
+            // 끝까지 걸으면 자리는 40cm, 방향은 2도쯤 밀린다.
+            fun slip(i: Int) = (i / 149.0).let { Drift(0.035 * it, 0.3 * it, -0.26 * it, 0.03 * it) }
+            val room = roomAt(walk)
+            walk.looks.forEachIndexed { i, (look, boxes) -> room.add(slip(i).fix(look), boxes) }
+            check(long, room.plan().grid)
+            val raw = slip(149).fix(walk.looks.last().first)
+            val off = drawnOff(walk, room.plan(), raw, fixed = true)
+            val blind = drawnOff(walk, room.plan(), raw, fixed = false)
+            assertTrue("칸이 책상에서 화면 폭의 $off 만큼 떨어졌다", off < 0.006)
+            assertTrue("바로잡지 않으면 $blind", blind > 2 * off)
+        }
+    }
+
+    @Test
+    fun `자리가 한순간 튄 장면은 버린다`() {
+        val walk = walk(long, 1, forward = true)
+        val room = roomAt(walk)
+        walk.looks.forEachIndexed { i, (look, boxes) -> room.add(if (i in 60..62) Drift(0.4, 9.0, -7.0).fix(look) else look, boxes) }
+        check(long, room.plan().grid)
+    }
+
     @Test
     fun `아직 안 본 오른쪽으로 돌리라고 하다가 다 보면 끝이라고 한다`() {
         val walk = walk(long, 1, forward = false)
-        val room = RoomMap().apply { axis.force(walk.turn - floor(walk.turn / (PI / 2)) * PI / 2) }
+        val room = roomAt(walk)
         val guide = ScanGuide()
         val aims = walk.looks.map { (look, boxes) ->
             room.add(look, boxes)
@@ -107,6 +146,63 @@ class LiveMapTest {
         assertTrue(ScanAim.RIGHT in aims.take(45))
         assertTrue(ScanAim.DONE !in aims.take(45))
         assertEquals(ScanAim.DONE, aims.last())
+    }
+
+    @Test
+    fun `안내가 좌우로 깜박이지 않는다`() {
+        for (seed in 0L..2L) {
+            val walk = walk(long, seed, forward = true)
+            val room = roomAt(walk)
+            val guide = ScanGuide()
+            val aims = walk.looks.map { (look, boxes) ->
+                room.add(look, boxes)
+                guide.saw(look)
+                guide.check(room.plan(), look).aim
+            }
+            val changes = aims.zipWithNext().count { (a, b) -> a != b }
+            assertTrue("90장면에 $changes 번 바뀌었다", changes <= 14)
+        }
+    }
+
+    private fun boxAt(left: Double, right: Double, cutRight: Boolean = false) = SeenBox(left, right, -0.1, false, cutRight, 0.8)
+
+    @Test
+    fun `나란한 책상 둘을 따로 찾았으면 둘을 묶은 상자는 버린다`() {
+        val left = boxAt(-0.2, 0.0)
+        val right = boxAt(0.01, 0.2)
+        assertEquals(listOf(left, right), withoutPairs(listOf(boxAt(-0.2, 0.2), left, right)))
+        // 한쪽만 찾았으면 묶은 상자가 나머지 책상을 알려 준다.
+        assertEquals(2, withoutPairs(listOf(boxAt(-0.2, 0.2), left)).size)
+    }
+
+    @Test
+    fun `눈앞의 책상은 이름이 정해지기 전에도 칸을 깐다`() {
+        val room = RoomMap().apply { axis.force(0.0) }
+        val look = Look(0.0, 0.0, 0.0, 0.0, -0.3, 0.73, 0.41)
+        val at = checkNotNull(look.show(0.2, 2.5, 0.7, 0.45, -0.75))
+        room.add(look, listOf(SeenBox(at.left, at.right, at.top, false, false, 0.8)))
+        val plan = room.plan()
+        assertNull(plan.grid)
+        assertEquals(0.2, plan.loose.single().u, 0.05)
+        // 점수가 낮은 것은 책상인지 더 본다.
+        val doubtful = RoomMap().apply { axis.force(0.0) }
+        doubtful.add(look, listOf(SeenBox(at.left, at.right, at.top, false, false, 0.45)))
+        assertTrue(doubtful.plan().loose.isEmpty())
+    }
+
+    @Test
+    fun `화면 끝에서 잘린 책상은 다른 책상의 폭을 빌려 자리를 짐작한다`() {
+        val room = RoomMap().apply { axis.force(0.0) }
+        val spots = listOf(-0.9 to 2.6, -0.1 to 2.6, -0.9 to 3.7, -0.1 to 3.7, 0.7 to 3.7)
+        val look = Look(0.0, 0.0, 0.0, 0.0, -0.25, 0.5, 0.41)
+        fun boxes(all: List<Pair<Double, Double>>) = all.map { (u, v) -> checkNotNull(look.show(u, v, 0.7, 0.45, -0.75)).let { SeenBox(it.left, it.right, it.top, false, false, 0.8) } }
+        repeat(4) { room.add(look, boxes(spots)) }
+        val cut = checkNotNull(look.show(1.2, 2.6, 0.7, 0.45, -0.75))
+        assertTrue(cut.left < look.tanX && cut.right > look.tanX)
+        room.add(look, boxes(spots) + SeenBox(cut.left, look.tanX, cut.top, false, true, 0.8))
+        val found = room.plan().desks.minBy { hypot(it.u - 1.2, it.v - 2.6) }
+        assertEquals(1.2, found.u, 0.15)
+        assertEquals(0.7, found.width, 0.15)
     }
 
     @Test
