@@ -12,12 +12,22 @@
 //
 // 기기 주소는 그대로 보내지 않고, 이 보드에만 있는 값과 섞어 해시한 것을 보낸다. 접속하거나 내용을 읽지 않는다.
 // 이어폰이 소리를 보내는 클래식 블루투스는 듣지 못한다.
+#if __has_include(<BLEDevice.h>)
 #include <BLEDevice.h>
+#define RF_BLE_INIT() BLEDevice::init("")
+#else
+#include <BLE.h>
+#define RF_BLE_INIT() BLE.begin("")
+#endif
 #include <Preferences.h>
 #include <WiFi.h>
 #include <esp_wifi.h>
 #include <host/ble_gap.h>
+#if __has_include(<mbedtls/sha256.h>)
 #include <mbedtls/sha256.h>
+#else
+#include <SHA2Builder.h>
+#endif
 #include <algorithm>
 
 String target = "";             // 이름으로 찾을 핫스팟. 비어 있으면 모두 듣는다
@@ -255,11 +265,23 @@ void sweep() {
   for (Near &d : view) if (d.n && now - lastAt(d) < NOW_MS && d.ch < 14) busyAt[d.ch] = now;
 }
 
+static void sha256_bytes(const uint8_t *in, size_t len, uint8_t out[32]) {
+#if __has_include(<mbedtls/sha256.h>)
+  mbedtls_sha256(in, len, out, 0);
+#else
+  SHA256Builder h;
+  h.begin();
+  h.add(in, len);
+  h.calculate();
+  h.getBytes(out);
+#endif
+}
+
 void nameId(Near &d) {
   uint8_t in[22], out[32];
   memcpy(in, salt, 16);
   memcpy(in + 16, d.mac, 6);
-  mbedtls_sha256(in, sizeof in, out, 0);
+  sha256_bytes(in, sizeof in, out);
   for (int i = 0; i < 6; i++) sprintf(d.id + i * 2, "%02x", out[i]);
 }
 
@@ -430,7 +452,7 @@ void setup() {
   }
   saved.end();
   if (ble) {
-    BLEDevice::init("");
+    RF_BLE_INIT();
     ble_gap_disc_params want = {};
     want.itvl = want.window = 80;       // 쉬지 않고 듣는다
     ble_gap_disc(BLE_OWN_ADDR_PUBLIC, BLE_HS_FOREVER, &want, onAdvert, nullptr);
