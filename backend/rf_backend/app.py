@@ -27,6 +27,7 @@ from .training_api import Training, training_router
 
 log = logging.getLogger("rf_backend")
 MAX_BATCH = 5000
+MAX_ROOM_BYTES = 1_000_000
 SENSOR_FIELDS = {"sensor_id", "display_name", "location"}
 
 
@@ -206,6 +207,18 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
+
+    # 감독관의 휴대폰이 직접 부르므로 리뷰와 같이 인증이 없다.
+    @app.get("/api/v1/rooms")
+    async def get_rooms() -> JSONResponse:
+        return JSONResponse(service.rooms.all(), headers={"Cache-Control": "no-cache"})
+
+    @app.put("/api/v1/rooms")
+    async def put_room(request: Request) -> JSONResponse:
+        body = await request.body()
+        if len(body) > MAX_ROOM_BYTES:
+            raise ApiError(413, "INVALID_REQUEST", f"send at most {MAX_ROOM_BYTES} bytes")
+        return JSONResponse(service.rooms.save(parse_json(body)))
 
     # --- 입력용 내부 API --------------------------------------------------
 
