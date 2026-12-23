@@ -29,17 +29,22 @@ enum class Connection { CONNECTING, LIVE, LOST }
 
 enum class SourceMode { EXAMPLE, SERVER }
 
-/** 감독, 이벤트 상세, 센서, 기록 화면이 받는 전체 상태. 시각은 모두 epoch ms다. */
+/**
+ * 감독, 이벤트 상세, 센서, 기록 화면이 받는 전체 상태. 시각은 모두 epoch ms이고 서버 시계 기준이다.
+ * 서버나 예시를 아직 고르지 않았으면 이 상태 자체가 null이다.
+ */
 data class MonitorState(
-    /** 서버 규격 1.0 그대로. */
+    /** 서버 규격 1.0 그대로. 아직 받은 것이 없으면 센서와 이벤트가 빈 값이다. */
     val snapshot: Snapshot,
     /** 키는 event_id. */
     val places: Map<String, Place>,
     val connection: Connection,
     val mode: SourceMode,
+    /** null이면 아직 아무것도 받지 못했다. */
     val lastReceivedAt: Long?,
     /** 화면이 "3초 전"을 셀 때 쓰는 현재 시각. 1초마다 바뀐다. */
     val now: Long,
+    /** 연결 실패나 확인 전송 실패. 연결 오류는 다시 연결될 때까지, 나머지는 잠시 보인다. */
     val error: String? = null,
 )
 
