@@ -1,12 +1,8 @@
 package com.nyangi.proctor.capture
 
 import android.content.Context
-import android.hardware.camera2.CameraCharacteristics
 import android.os.Build
 import android.os.SystemClock
-import androidx.annotation.OptIn
-import androidx.camera.camera2.interop.Camera2CameraInfo
-import androidx.camera.camera2.interop.ExperimentalCamera2Interop
 import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
@@ -142,14 +138,10 @@ class CaptureSession(context: Context) : PhotoCamera {
         )
     }
 
-    @OptIn(ExperimentalCamera2Interop::class)
     private fun sampleFor(info: CameraInfo, shot: Shot): RotationSample? {
-        val source = Camera2CameraInfo.from(info).getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE)
-        val sleep = if (source == CameraCharacteristics.SENSOR_INFO_TIMESTAMP_SOURCE_REALTIME) 0
-        else SystemClock.elapsedRealtimeNanos() - System.nanoTime()
-        val exact = track.nearest(shot.exposedAt + sleep)
+        val at = info.elapsedAt(shot.exposedAt)
         // 카메라 시계가 엉뚱하면 앱이 안 촬영 시작 시각을 쓴다.
-        return exact?.takeIf { abs(it.at - shot.exposedAt - sleep) < 100_000_000 } ?: track.nearest(shot.startedAt)
+        return track.nearest(at)?.takeIf { abs(it.at - at) < 100_000_000 } ?: track.nearest(shot.startedAt)
     }
 
     private fun save(shot: Shot, sample: RotationSample, turn: Int, fov: Float): CapturedPhoto {
@@ -161,19 +153,4 @@ class CaptureSession(context: Context) : PhotoCamera {
         deleteOrphanNotes(folder)
         return CapturedPhoto(file.path, sample.rotation, fov)
     }
-}
-
-@OptIn(ExperimentalCamera2Interop::class)
-internal fun CameraInfo.longSideFov(aspect: Float): Float {
-    val camera = Camera2CameraInfo.from(this)
-    val size = checkNotNull(camera.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE))
-    val all = checkNotNull(camera.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE))
-    val active = checkNotNull(camera.getCameraCharacteristic(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE))
-    // 렌즈마다 잰 초점거리가 있으면 그것을 쓴다. 센서 크기로 어림하면 2~3도 크게 나오는 휴대폰이 있다.
-    val measured = if (Build.VERSION.SDK_INT >= 28) camera.getCameraCharacteristic(CameraCharacteristics.LENS_INTRINSIC_CALIBRATION) else null
-    if (measured != null && measured[0] > 0) return longSideFov(active.width().toFloat(), active.height().toFloat(), measured[0], aspect)
-    val focal = checkNotNull(camera.getCameraCharacteristic(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)).first()
-    val w = size.width * active.width() / all.width
-    val h = size.height * active.height() / all.height
-    return longSideFov(maxOf(w, h), minOf(w, h), focal, aspect)
 }
