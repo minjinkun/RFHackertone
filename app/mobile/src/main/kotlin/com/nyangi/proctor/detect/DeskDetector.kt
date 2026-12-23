@@ -5,15 +5,13 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import android.media.ExifInterface
+import com.nyangi.proctor.capture.readUpright
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.nio.channels.FileChannel
-import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -69,19 +67,4 @@ class DeskDetector(context: Context, private val tilesPerSide: Int = 1, private 
 /** 앱 메모리에 올리지 않고 파일을 그대로 넘긴다. 모델은 압축하지 않고 앱에 넣는다. */
 private fun Context.readModel(): ByteBuffer = assets.openFd(MODEL).use { file ->
     FileInputStream(file.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, file.startOffset, file.declaredLength)
-}
-
-/** 사진을 바로 세워 읽는다. 짧은 변이 [shortSide]보다 작아지지 않는 데까지 줄인다. */
-private fun readUpright(path: String, shortSide: Int): Bitmap {
-    val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    BitmapFactory.decodeFile(path, size)
-    val sample = Integer.highestOneBit(max(1, min(size.outWidth, size.outHeight) / shortSide))
-    val bitmap = checkNotNull(BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })) { "사진을 읽지 못했습니다: $path" }
-    val turn = when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-        else -> return bitmap
-    }
-    return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, Matrix().apply { setRotate(turn) }, true)
 }
