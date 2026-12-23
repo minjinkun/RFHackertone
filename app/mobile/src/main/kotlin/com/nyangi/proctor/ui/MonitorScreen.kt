@@ -62,6 +62,7 @@ import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.SessionMode
+import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.route.MeasurePlan
 import com.nyangi.proctor.route.planMeasurement
@@ -226,6 +227,11 @@ private fun RestReadout(events: List<RfEvent>, monitor: MonitorState) {
         received == null -> Readout("대기 중") to "아직 받은 신호가 없습니다"
         events.isNotEmpty() -> Readout("${events.size}건", "진행 중", "모두 확인함") to "신호가 사라지면 기록으로 옮깁니다"
         monitor.connection == Connection.LOST -> Readout("끊김") to "끊기기 전까지 이벤트가 없었습니다"
+        // 감지하고 있지 않을 때 "평소"라고 하면 이상이 없는 것으로 읽힌다.
+        monitor.snapshot.session.status == SessionStatus.PREPARING -> Readout("시작 전") to "서버에 연결됐습니다. 시험이 시작되면 신호를 살핍니다"
+        monitor.snapshot.session.status == SessionStatus.FINISHED -> Readout("종료") to "시험이 끝나 신호를 살피지 않습니다"
+        monitor.snapshot.model.status == ModelStatus.WARMING -> Readout("준비 중") to "모델이 준비되면 신호를 살핍니다"
+        monitor.snapshot.model.status != ModelStatus.READY -> Readout("멈춤") to "모델이 꺼져 신호를 살피지 못합니다. 서버를 확인해 주세요"
         monitor.snapshot.session.mode == SessionMode.BASELINE -> Readout("측정 중") to "평소 신호를 재고 있습니다. 시험이 시작되면 이 신호와 비교합니다"
         else -> Readout("평소") to "다른 신호가 없습니다. ${ago(monitor.now, received)}에 받았습니다"
     }
