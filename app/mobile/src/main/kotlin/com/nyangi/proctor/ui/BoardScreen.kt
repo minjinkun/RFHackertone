@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.data.BOARD_HISTORY
+import com.nyangi.proctor.data.BoardCue
 import com.nyangi.proctor.data.BoardPanel
 import com.nyangi.proctor.data.Strength
 import com.nyangi.proctor.data.now
@@ -76,6 +77,7 @@ fun BoardScreen(panel: BoardPanel, onBack: () -> Unit, modifier: Modifier = Modi
             if (panel.state == BoardState.NeedsPermission) MainButton("USB 사용 허용", panel::askPermission, Modifier.fillMaxWidth().padding(horizontal = EdgePadding))
             Graph(panel.history, panel.target.alertDbm, Modifier.fillMaxWidth().height(150.dp).padding(horizontal = EdgePadding, vertical = 8.dp))
             Hint("최근 20초. 점선은 경보 기준", Modifier.padding(horizontal = EdgePadding))
+            panel.cue?.let { CueNotice(it, panel.target.band, panel::listenTo) }
             Bands(panel.target.band, panel::listenTo)
             Threshold(panel.target, panel::aim)
             if (panel.target.band == BoardBand.BLE) Skips(panel::skipNearby)
@@ -90,6 +92,7 @@ fun BoardScreen(panel: BoardPanel, onBack: () -> Unit, modifier: Modifier = Modi
 fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
     val now = panel.state.now
     val alarm = now?.alarm == true
+    val cueSuffix = panel.cue?.let { c -> c.channel?.let { " · ${it}번 채널" } ?: " · 자동 전환" }.orEmpty()
     Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = "신호 감시 열기", onClick = onOpen).background(if (alarm) Warm else Cell)
             .heightIn(min = 48.dp).padding(start = EdgePadding, end = 12.dp),
@@ -97,7 +100,7 @@ fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (now == null) "신호 감시: ${panel.state.title()}" else if (alarm) "${panel.target.band.thing}이 가까이 있음" else "${panel.target.band.thing} 감시 중",
+            (if (now == null) "신호 감시: ${panel.state.title()}" else if (alarm) "${panel.target.band.thing}이 가까이 있음" else "${panel.target.band.thing} 감시 중") + cueSuffix,
             Modifier.weight(1f),
             color = if (alarm) Now else Bright,
             style = MaterialTheme.typography.titleMedium,
@@ -108,6 +111,23 @@ fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
 }
 
 private val BoardBand.thing get() = if (this == BoardBand.BLE) "블루투스 신호" else "핫스팟"
+
+/** 서버(HackRF)가 보낸 추천 대역·채널 안내. */
+@Composable
+private fun CueNotice(cue: BoardCue, current: BoardBand, onBand: (BoardBand) -> Unit) {
+    val matched = current == cue.band
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 6.dp).background(Cell).padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(cue.label, color = Bright, style = MaterialTheme.typography.titleMedium)
+            Hint(if (matched) "HackRF 신호에 맞춰 ESP32 대역을 자동으로 바꿨습니다" else "수동으로 다른 대역을 보는 중입니다")
+        }
+        if (!matched) SideButton("맞추기", { onBand(cue.band) })
+    }
+}
 
 /** 보드가 들을 대역. 바꾸면 보드가 다시 켜지느라 몇 초 걸린다. */
 @Composable
