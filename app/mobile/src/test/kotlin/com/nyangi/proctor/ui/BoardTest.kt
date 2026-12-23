@@ -14,12 +14,15 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.data.BoardPanel
 import com.nyangi.proctor.data.DistanceStore
 import com.nyangi.proctor.data.Strength
 import com.nyangi.proctor.data.strengthOf
+import com.nyangi.proctor.data.problem
+import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.BoardState
 import com.nyangi.proctor.scan.BoardTarget
 import org.junit.Assert.assertEquals
@@ -36,9 +39,9 @@ class BoardTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private class Fake(override val state: BoardState) : BoardPanel {
+    private class Fake(override val state: BoardState, band: BoardBand = BoardBand.HOTSPOT) : BoardPanel {
         override val history = List(200) { if (it in 60..75) null else -72 + it / 5 }
-        override val target = BoardTarget("ms1234", -35)
+        override val target = BoardTarget("ms1234", -35, band)
         override val strengths = mapOf(1 to Strength(-35, -38, -33), 3 to Strength(-52, -57, -49))
         override val measuring: Int? = null
         override val message: String? = null
@@ -46,12 +49,15 @@ class BoardTest {
         var measured: Int? = null
         override fun aim(target: BoardTarget) { aimed = target }
         override fun measure(meters: Int) { measured = meters }
+        val calls = mutableListOf<String>()
+        override fun listenTo(band: BoardBand) { calls += "$band" }
+        override fun skipNearby(skip: Boolean) { calls += "skip $skip" }
         override fun askPermission() = Unit
     }
 
     private val near = BoardState.Hearing("ms1234", -33, 80, 6, -35, true)
 
-    private fun show(name: String, state: BoardState) = Fake(state).also { panel ->
+    private fun show(name: String, state: BoardState, band: BoardBand = BoardBand.HOTSPOT) = Fake(state, band).also { panel ->
         compose.setContent { NyangiTheme { Surface { BoardScreen(panel, {}) } } }
         compose.onRoot().captureRoboImage("build/screens/$name.png")
     }
@@ -66,6 +72,22 @@ class BoardTest {
         show("board-lost", near.copy(heardMsAgo = 1500))
         compose.onNodeWithText("신호가 끊겼습니다").assertExists()
         compose.onNodeWithText("-33").assertDoesNotExist()
+    }
+
+    @Test fun choosesTheBand() {
+        val panel = show("board-hotspot", near)
+        compose.onNodeWithText("지금 들리는 기기 빼기").assertDoesNotExist()
+        compose.onNodeWithText("블루투스 (BLE)").performScrollTo().performClick()
+        assertEquals(listOf("BLE"), panel.calls)
+    }
+
+    @Test fun bluetoothHasNoNameToFillIn() {
+        val panel = show("board-ble", near.copy(band = BoardBand.BLE, name = "Buds", devices = 4), BoardBand.BLE)
+        compose.onNodeWithText("가장 센 기기: Buds", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("감시할 핫스팟 이름").assertDoesNotExist()
+        compose.onNodeWithText("지금 들리는 기기 빼기").performScrollTo().performClick()
+        assertEquals(listOf("skip true"), panel.calls)
+        assertEquals(MeterProblem.WRONG_BAND, panel.state.problem())
     }
 
     @Test fun unplugged() {
@@ -95,9 +117,9 @@ class BoardTest {
 
     @Test fun barHidesWithoutABoardExceptOnSensors() {
         compose.setContent { NyangiApp(SetupState(layout = Samples.small), Samples.quiet, Samples.NoActions, board = Fake(BoardState.Unplugged)) { Box(it) } }
-        compose.onNodeWithText("핫스팟 감시", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("신호 감시", substring = true).assertDoesNotExist()
         compose.onNodeWithText("센서").performClick()
-        compose.onNodeWithText("핫스팟 감시: 보드를 꽂아 주세요").assertExists()
+        compose.onNodeWithText("신호 감시: 보드를 꽂아 주세요").assertExists()
     }
 
     @Test fun strengthIgnoresGapsAndRefusesMostlySilence() {

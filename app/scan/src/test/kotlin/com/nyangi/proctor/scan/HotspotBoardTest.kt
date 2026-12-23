@@ -21,6 +21,8 @@ class HotspotBoardTest {
     private var ssid = "ms1234"
     private var limit = -50
     private var rssi: Int? = -42
+    private var band = "wifi"
+    private var old = false
     private var opened = 0
     private var closed = 0
     private val written = ArrayList<String>()
@@ -39,8 +41,8 @@ class HotspotBoardTest {
                     if (!plugged) throw IOException("보드가 빠짐")
                     if (!talking) return 0
                     val now = rssi
-                    val line = if (now == null) """{"state":"searching","ssid":"$ssid","limit":$limit}""" else
-                        """{"state":"ok","rssi":$now,"raw":$now,"count":9,"ago":80,"ch":6,"alarm":${now >= limit}${if (clock > 0) ""","t":${clock * ++said}""" else ""},"ssid":"$ssid","limit":$limit}"""
+                    val line = if (now == null) """{"state":"searching","ssid":"$ssid","limit":$limit,"band":"$band"}""" else
+                        """{"state":"ok","rssi":$now,"raw":$now,"count":9,"ago":80,"ch":6,"alarm":${now >= limit}${if (clock > 0) ""","t":${clock * ++said}""" else ""},"ssid":"$ssid","limit":$limit,"band":"$band","name":"","devices":3}"""
                     val bytes = (line + "\r\n").toByteArray()
                     bytes.copyInto(into)
                     return bytes.size
@@ -52,6 +54,7 @@ class HotspotBoardTest {
                     if (deaf) return
                     for (command in text.lines()) {
                         if (command.startsWith("T")) limit = command.drop(1).toInt()
+                        if (command.startsWith("B") && !old) band = if (command == "B1") "ble" else "wifi"
                         if (command.startsWith("S")) ssid = command.drop(1)
                     }
                 }
@@ -90,15 +93,15 @@ class HotspotBoardTest {
     @Test
     fun readsTheStrength() {
         val (_, seen) = board(3)
-        assertEquals(BoardState.Hearing("ms1234", -42, 80, 6, -50, true), seen.last())
+        assertEquals(BoardState.Hearing("ms1234", -42, 80, 6, -50, true, devices = 3), seen.last())
         assertEquals(1, closed)
     }
 
     @Test
     fun sendsSettingsOnceWhenTheBoardAgrees() {
         val (_, seen) = board(100, BoardTarget("다른 폰", -35))
-        assertEquals(listOf("T-35\nS다른 폰\n"), written)
-        assertEquals(BoardState.Hearing("다른 폰", -42, 80, 6, -35, false), seen.last())
+        assertEquals(listOf("T-35\nS다른 폰\nB0\n"), written)
+        assertEquals(BoardState.Hearing("다른 폰", -42, 80, 6, -35, false, devices = 3), seen.last())
     }
 
     @Test
@@ -112,8 +115,27 @@ class HotspotBoardTest {
     @Test
     fun changesTheTargetWhileConnected() {
         board(20) { n, board -> if (n == 10) board.target = BoardTarget("b", -60) }
-        assertEquals("T-60\nSb\n", written.last())
+        assertEquals("T-60\nSb\nB0\n", written.last())
         assertEquals("b", ssid)
+    }
+
+    @Test
+    fun switchesTheBandAndDropsValuesFromTheOldOne() {
+        val (_, seen) = board(20) { n, board ->
+            if (n == 10) board.target = board.target.copy(band = BoardBand.BLE)
+            if (n == 15) board.skipNearby()
+        }
+        assertEquals("X\n", written.last())
+        assertTrue(BoardState.Silent in seen.drop(3))
+        assertEquals(BoardBand.BLE, (seen.last() as BoardState.Hearing).band)
+    }
+
+    /** 대역을 모르는 예전 펌웨어가 보낸 핫스팟 값을 블루투스 값으로 보여 주지 않는다. */
+    @Test
+    fun anOldBoardNeverPassesHotspotValuesAsBluetooth() {
+        old = true
+        val (_, seen) = board(20, BoardTarget("ms1234", -50, BoardBand.BLE))
+        assertTrue(seen.none { it is BoardState.Hearing })
     }
 
     @Test
