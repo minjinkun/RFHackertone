@@ -327,7 +327,7 @@ class ScreenshotTest {
     fun unknown_detail_whole() = shoot("event-unknown-whole", unknown, Samples.small, "센서 3개 감지, 확인 필요")
     @Test fun unknown_records() = shoot("records-unknown", unknown, Samples.small, "기록")
     @Test fun nothing_yet() = shoot("monitor-nothing", empty)
-    @Test fun no_layout() = shoot("monitor-no-layout", Samples.alert, null, "감독")
+    @Test fun no_layout() = shoot("monitor-no-layout", Samples.alert, SetupState(room = named), "감독")
 
     @Test fun event_alert() = shoot("event-alert", Samples.alert, Samples.small, "B3 부근 확인 필요")
     @Test fun event_lost() = shoot("event-trackingLost", Samples.trackingLost, Samples.large, "B3 부근 확인 필요")

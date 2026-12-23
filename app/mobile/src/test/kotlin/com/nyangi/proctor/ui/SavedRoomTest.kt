@@ -86,11 +86,12 @@ class SavedRoomTest {
     private val unnamed = SetupState(layout = Samples.small, rooms = rooms)
 
     @Test
-    fun `최근 교실을 한 번에 고른다`() {
+    fun `저장한 강의실로 바꾼다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
         tap("교실", "공학관 301호")
         shoot("rooms-list")
-        tap("공학관 세미나실 2")
+        enter()
+        tap("세미나실 2")
         assertEquals(rooms[1].layout, setup.layout)
         assertEquals(rooms[1].name, setup.room)
         compose.onNodeWithText("감독 시작").assertExists()
@@ -103,8 +104,10 @@ class SavedRoomTest {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)), Samples.quiet, skip = false)
         compose.onNodeWithText("강의실 고르기").assertExists()
         shoot("rooms-first")
-        // 최근에 쓴 강의실은 학교를 찾지 않아도 한 번에 고른다.
-        tap("공학관 세미나실 2")
+        // 처음에는 학교를 찾는 칸만 있다. 아래 메뉴도 저장한 것도 늘어놓지 않는다.
+        for (word in listOf("감독", "센서", "기록", "교실", "예시대학교", "공학관 301호")) compose.onNodeWithText(word).assertDoesNotExist()
+        enter()
+        tap("세미나실 2")
         assertEquals(rooms[1].name, setup.room)
         compose.onNodeWithText("공학관 세미나실 2 구조도, 12석").assertExists()
     }
@@ -124,16 +127,8 @@ class SavedRoomTest {
     }
 
     @Test
-    fun `확인할 것이 없으면 놓친 이벤트를 알린다`() {
+    fun `지금 확인할 것이 없으면 첫 화면에 아무것도 붙이지 않는다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)), Samples.missed, skip = false)
-        shoot("rooms-first-missed")
-        tap("놓친 이벤트 3건")
-        compose.onNodeWithText("평소").assertExists()
-    }
-
-    @Test
-    fun `모두 확인했으면 목록에 아무것도 붙이지 않는다`() {
-        open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)), Samples.allChecked, skip = false)
         compose.onNodeWithText("강의실 고르기").assertExists()
         compose.onNodeWithText("이벤트", substring = true).assertDoesNotExist()
     }
@@ -155,6 +150,12 @@ class SavedRoomTest {
         compose.onNodeWithText("공학관 202호 구조도, 12석").assertExists()
     }
 
+    /** 예시대학교 공학관까지 들어간다. */
+    private fun enter() {
+        compose.onNodeWithText("학교 이름 검색").performTextInput("예시대")
+        tap("예시대학교", "건물을 고르세요", "공학관")
+    }
+
     /** 학교를 찾아 고르고, 건물을 펼쳐 고르고, 호실을 적는다. */
     private fun add(query: String, school: String, building: String, room: String) {
         compose.onNodeWithText("학교 이름 검색").performTextInput(query)
@@ -169,7 +170,6 @@ class SavedRoomTest {
     fun `학교를 찾고 건물을 펼쳐 강의실을 고른다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms), skip = false)
         compose.onNodeWithText("학교 이름 검색").performTextInput("예시고")
-        compose.onNodeWithText("최근에 쓴 강의실").assertDoesNotExist()
         shoot("rooms-search")
         tap("예시고등학교")
         shoot("rooms-school")
@@ -219,11 +219,13 @@ class SavedRoomTest {
         open(changed)
         tap("교실")
         shoot("room-changed")
-        tap("공학관 301호", "공학관 세미나실 2")
+        tap("공학관 301호")
+        enter()
+        tap("세미나실 2")
         shoot("rooms-ask")
         tap("취소")
         assertEquals(changed.layout, setup.layout)
-        tap("공학관 세미나실 2", "저장하고 계속")
+        tap("세미나실 2", "저장하고 계속")
         assertEquals(changed.layout, setup.rooms.named(first.name)!!.layout)
         assertEquals(rooms[1].layout, setup.layout)
     }
@@ -231,7 +233,9 @@ class SavedRoomTest {
     @Test
     fun `저장하지 않고 넘어갈 수 있다`() {
         open(changed)
-        tap("교실", "공학관 301호", "공학관 세미나실 2", "저장하지 않고 계속")
+        tap("교실", "공학관 301호")
+        enter()
+        tap("세미나실 2", "저장하지 않고 계속")
         assertEquals(first.layout, setup.rooms.named(first.name)!!.layout)
         assertEquals(rooms[1].layout, setup.layout)
     }
@@ -239,7 +243,9 @@ class SavedRoomTest {
     @Test
     fun `이름이 없으면 이름부터 받고 하려던 일을 이어서 한다`() {
         open(unnamed)
-        tap("교실", "이름 없는 강의실", "공학관 301호", "이름 정하고 저장")
+        tap("교실", "이름 없는 강의실")
+        enter()
+        tap("301호", "이름 정하고 저장")
         compose.onNodeWithText("저장").assertIsNotEnabled()
         // 학교와 건물은 직전 교실의 것으로 채워져 있다.
         compose.onNodeWithText("호실").performTextInput("401호")
@@ -281,7 +287,9 @@ class SavedRoomTest {
     @Test
     fun `새 교실의 이름이 이미 있으면 불러온다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
-        tap("교실", "공학관 301호", "예시대학교", "건물을 고르세요", "공학관", "강의실 추가")
+        tap("교실", "공학관 301호")
+        enter()
+        tap("강의실 추가")
         compose.onNodeWithText("호실").performTextInput("세미나실2")
         shoot("room-name-known")
         tap("저장된 구조도 불러오기")
@@ -292,7 +300,9 @@ class SavedRoomTest {
     @Test
     fun `같은 구조도를 다른 이름으로도 저장한다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
-        tap("교실", "공학관 301호", "다른 이름으로 저장")
+        tap("교실", "공학관 301호")
+        enter()
+        tap("지금 구조도 저장")
         compose.onNodeWithText("호실").performTextInput("302호")
         tap("저장")
         assertEquals(rooms.size + 1, setup.rooms.size)
@@ -303,9 +313,11 @@ class SavedRoomTest {
     @Test
     fun `지우기 전에 확인한다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)))
-        tap("교실", "공학관 301호", "지우기")
+        tap("교실", "공학관 301호")
+        enter()
+        tap("지우기")
         shoot("rooms-deleting")
-        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
+        compose.onNodeWithContentDescription("301호 지우기").performClick()
         shoot("rooms-delete-ask")
         assertEquals(2, setup.rooms.size)
         tap("구조도 지우기")
@@ -318,14 +330,15 @@ class SavedRoomTest {
     fun `서버에 연결했으면 다른 사람도 본다고 알린다`() {
         open(unnamed.copy(sharing = RoomSharing.ON))
         tap("교실", "이름 없는 강의실")
+        enter()
         compose.onNodeWithText("같은 서버를 쓰는 감독관이 저장한 교실도 보입니다").assertExists()
         assertEquals("목록을 열 때 서버의 교실을 받아 온다", 1, refreshed)
         shoot("rooms-shared")
         tap("지우기")
-        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
+        compose.onNodeWithContentDescription("301호 지우기").performClick()
         compose.onNodeWithText("다른 감독관에게는 남아 있습니다", substring = true).assertExists()
         shoot("rooms-shared-delete")
-        tap("취소", "완료", "다른 이름으로 저장")
+        tap("취소", "완료", "지금 구조도 저장")
         compose.onNodeWithText("이 휴대폰에만", substring = true).assertDoesNotExist()
         compose.onNodeWithText("같은 서버를 쓰는 사람도 볼 수 있습니다", substring = true).assertExists()
         shoot("room-name-shared")
@@ -338,10 +351,11 @@ class SavedRoomTest {
         compose.onNodeWithText("저장하면 서버의 것도 바뀝니다", substring = true).assertExists()
         shoot("room-changed-shared")
         tap("공학관 301호")
+        enter()
         compose.onNodeWithText("이 휴대폰에는 저장돼 있습니다", substring = true).assertExists()
         shoot("rooms-share-failed")
         tap("지우기")
-        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
+        compose.onNodeWithContentDescription("301호 지우기").performClick()
         compose.onNodeWithText("서버에 이미 올라갔으면", substring = true).assertExists()
         shoot("rooms-share-failed-delete")
     }
@@ -366,7 +380,9 @@ class SavedRoomTest {
     @Test
     fun `구조도로 만들지 않은 사진도 묻고 지운다`() {
         open(SetupState(List(2) { CapturedPhoto("build/none-$it.jpg", FloatArray(9), 70f) }, room = RoomName("예시대학교", "공학관", "302호"), rooms = rooms))
-        tap("다른 강의실", "공학관 301호")
+        tap("다른 강의실")
+        enter()
+        tap("301호")
         shoot("rooms-ask-photos")
         tap("사진 지우고 계속")
         assertEquals(first.layout, setup.layout)
@@ -377,7 +393,9 @@ class SavedRoomTest {
     fun `감독을 시작하기 전에 교실을 바꾼다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
         shoot("connection-room")
-        tap("공학관 301호", "공학관 세미나실 2")
+        tap("공학관 301호")
+        enter()
+        tap("세미나실 2")
         assertEquals(rooms[1].name, setup.room)
         compose.onNodeWithText("감독 시작").assertExists()
     }
@@ -416,7 +434,8 @@ class SavedRoomTest {
         shoot("big-room-changed")
         tap("공학관 301호")
         shoot("big-rooms-list")
-        tap("공학관 세미나실 2")
+        enter()
+        tap("세미나실 2")
         shoot("big-rooms-ask")
     }
 }
