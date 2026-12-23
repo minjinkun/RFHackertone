@@ -12,6 +12,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.nyangi.proctor.capture.CaptureSession
+import com.nyangi.proctor.data.PhoneSignalMeter
 import com.nyangi.proctor.detect.PhotoDeskRecognizer
 import com.nyangi.proctor.ui.NyangiApp
 
@@ -23,6 +24,7 @@ class MainActivity : ComponentActivity() {
                     saved = getSharedPreferences("proctor", MODE_PRIVATE),
                     camera = CaptureSession(applicationContext),
                     recognizer = PhotoDeskRecognizer(applicationContext),
+                    meter = PhoneSignalMeter(applicationContext),
                     readExample = { name -> applicationContext.assets.open(name).use { it.readBytes().decodeToString() } },
                 )
             }
