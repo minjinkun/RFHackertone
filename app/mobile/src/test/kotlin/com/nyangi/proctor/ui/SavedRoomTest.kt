@@ -1,0 +1,314 @@
+package com.nyangi.proctor.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
+import com.github.takahirom.roborazzi.captureScreenRoboImage
+import com.nyangi.proctor.core.AppActions
+import com.nyangi.proctor.core.CapturedPhoto
+import com.nyangi.proctor.core.ClassroomLayout
+import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.RoomSharing
+import com.nyangi.proctor.core.Samples
+import com.nyangi.proctor.core.SavedRoom
+import com.nyangi.proctor.core.SetupState
+import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.core.named
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** 교실을 고르고 저장하는 흐름. 화면은 mobile/build/screens에도 그린다. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SavedRoomTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val rooms = Samples.rooms
+    private val first = rooms.first()
+    private var setup by mutableStateOf(SetupState())
+    private var refreshed = 0
+
+    /** AppViewModel과 같은 규칙으로 교실만 바꾼다. */
+    private val actions = object : AppActions by Samples.NoActions {
+        override fun editLayout(layout: ClassroomLayout) { setup = setup.copy(layout = layout) }
+        override fun chooseRoom(name: RoomName) {
+            val known = setup.rooms.named(name)
+            setup = setup.copy(photos = emptyList(), room = known?.name ?: name.trimmed(), layout = known?.layout)
+        }
+        override fun saveRoom(name: RoomName) {
+            val room = SavedRoom(name.trimmed(), setup.layout!!, Samples.now)
+            setup = setup.copy(room = room.name, rooms = listOf(room) + setup.rooms.filterNot { it.name.sameAs(name) })
+        }
+        override fun refreshRooms() { refreshed++ }
+        override fun deleteRoom(name: RoomName) { setup = setup.copy(rooms = setup.rooms.filterNot { it.name.sameAs(name) }) }
+    }
+
+    private fun open(start: SetupState, monitor: MonitorState? = null) {
+        setup = start
+        compose.setContent { NyangiApp(setup, monitor, actions) { Box(it) } }
+    }
+
+    private fun tap(vararg texts: String) = texts.forEach { compose.onAllNodesWithText(it).onFirst().performClick() }
+
+    @OptIn(ExperimentalRoborazziApi::class)
+    private fun shoot(name: String) {
+        compose.waitForIdle()
+        captureScreenRoboImage("build/screens/$name.png")
+    }
+
+    private val changed = SetupState(layout = first.layout.insert(Strip(true, 5), after = true), room = first.name, rooms = rooms)
+    private val unnamed = SetupState(layout = Samples.small, rooms = rooms)
+
+    @Test
+    fun `최근 교실을 한 번에 고른다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
+        tap("교실", "공학관 301호")
+        shoot("rooms-list")
+        tap("공학관 세미나실 2")
+        assertEquals(rooms[1].layout, setup.layout)
+        assertEquals(rooms[1].name, setup.room)
+        shoot("room-saved")
+    }
+
+    @Test
+    fun `학교와 건물로 좁혀 고른다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
+        tap("교실", "공학관 301호")
+        compose.onNodeWithText("예시고등학교").performScrollTo().performClick()
+        compose.onNodeWithText("2학년 3반").performScrollTo()
+        shoot("rooms-found")
+        compose.onNodeWithText("2학년 3반").performClick()
+        assertEquals(rooms[3].layout, setup.layout)
+    }
+
+    @Test
+    fun `저장하지 않은 구조도가 있으면 먼저 묻는다`() {
+        open(changed)
+        tap("교실")
+        shoot("room-changed")
+        tap("공학관 301호", "공학관 세미나실 2")
+        shoot("rooms-ask")
+        tap("취소")
+        assertEquals(changed.layout, setup.layout)
+        tap("공학관 세미나실 2", "저장하고 계속")
+        assertEquals(changed.layout, setup.rooms.named(first.name)!!.layout)
+        assertEquals(rooms[1].layout, setup.layout)
+    }
+
+    @Test
+    fun `저장하지 않고 넘어갈 수 있다`() {
+        open(changed)
+        tap("교실", "공학관 301호", "공학관 세미나실 2", "저장하지 않고 계속")
+        assertEquals(first.layout, setup.rooms.named(first.name)!!.layout)
+        assertEquals(rooms[1].layout, setup.layout)
+    }
+
+    @Test
+    fun `이름이 없으면 이름부터 받고 하려던 일을 이어서 한다`() {
+        open(unnamed)
+        tap("교실", "이름 없는 교실", "공학관 301호", "이름 정하고 저장")
+        compose.onNodeWithText("저장").assertIsNotEnabled()
+        // 학교와 건물은 직전 교실의 것으로 채워져 있다.
+        compose.onNodeWithText("강의실").performTextInput("401호")
+        shoot("room-name-save")
+        tap("저장")
+        assertEquals(Samples.small, setup.rooms.named(RoomName("예시대학교", "공학관", "401호"))!!.layout)
+        assertEquals(first.name, setup.room)
+        assertEquals(first.layout, setup.layout)
+    }
+
+    @Test
+    fun `같은 이름으로 저장하면 무엇이 바뀌는지 보여 준다`() {
+        open(unnamed)
+        tap("교실")
+        shoot("room-unnamed")
+        tap("저장")
+        compose.onNodeWithText("강의실").performTextInput("301 호")
+        compose.onNodeWithText("이 이름으로 저장한 구조도가 바뀝니다").assertExists()
+        shoot("room-name-replace")
+        tap("바꿔 저장하기")
+        assertEquals(rooms.size, setup.rooms.size)
+        assertEquals(Samples.small, setup.rooms.named(first.name)!!.layout)
+        assertFalse(setup.unsaved)
+    }
+
+    @Test
+    fun `새 교실은 이름을 정하고 배치를 만든다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
+        tap("교실", "공학관 301호", "새 교실 만들기")
+        compose.onNodeWithText("강의실").performTextInput("302호")
+        shoot("room-name-new")
+        tap("다음")
+        assertNull(setup.layout)
+        assertEquals("302호", setup.room!!.room)
+        shoot("room-start-named")
+        tap("사진 없이 이대로 만들기", "저장")
+        assertEquals(gridLayout(3, 4), setup.rooms.named(setup.room)!!.layout)
+    }
+
+    @Test
+    fun `새 교실의 이름이 이미 있으면 불러온다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
+        tap("교실", "공학관 301호", "새 교실 만들기")
+        compose.onNodeWithText("강의실").performTextInput("세미나실2")
+        shoot("room-name-known")
+        tap("저장된 구조도 불러오기")
+        assertEquals(rooms[1].layout, setup.layout)
+        assertEquals(rooms[1].name, setup.room)
+    }
+
+    @Test
+    fun `같은 구조도를 다른 이름으로도 저장한다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
+        tap("교실", "공학관 301호", "다른 이름으로 저장")
+        compose.onNodeWithText("강의실").performTextInput("302호")
+        tap("저장")
+        assertEquals(rooms.size + 1, setup.rooms.size)
+        assertEquals("302호", setup.room!!.room)
+        assertEquals(first.layout, setup.rooms.named(first.name)!!.layout)
+    }
+
+    @Test
+    fun `지우기 전에 확인한다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)))
+        tap("교실", "공학관 301호", "지우기")
+        shoot("rooms-deleting")
+        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
+        shoot("rooms-delete-ask")
+        assertEquals(2, setup.rooms.size)
+        tap("구조도 지우기")
+        assertNull(setup.rooms.named(first.name))
+        assertEquals("화면의 구조도는 남는다", first.layout, setup.layout)
+        assertTrue(setup.unsaved)
+    }
+
+    @Test
+    fun `서버에 연결했으면 다른 사람도 본다고 알린다`() {
+        open(unnamed.copy(sharing = RoomSharing.ON))
+        tap("교실", "이름 없는 교실")
+        compose.onNodeWithText("같은 서버를 쓰는 감독관이 저장한 교실도 보입니다").assertExists()
+        assertEquals("목록을 열 때 서버의 교실을 받아 온다", 1, refreshed)
+        shoot("rooms-shared")
+        tap("지우기")
+        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
+        compose.onNodeWithText("다른 감독관에게는 남아 있습니다", substring = true).assertExists()
+        shoot("rooms-shared-delete")
+        tap("취소", "완료", "다른 이름으로 저장")
+        compose.onNodeWithText("이 휴대폰에만", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("같은 서버를 쓰는 사람도 볼 수 있습니다", substring = true).assertExists()
+        shoot("room-name-shared")
+    }
+
+    @Test
+    fun `서버에 올리지 못했어도 잃지 않았다고 먼저 알린다`() {
+        open(changed.copy(sharing = RoomSharing.FAILED))
+        tap("교실")
+        compose.onNodeWithText("저장하면 서버의 것도 바뀝니다", substring = true).assertExists()
+        shoot("room-changed-shared")
+        tap("공학관 301호")
+        compose.onNodeWithText("이 휴대폰에는 저장돼 있습니다", substring = true).assertExists()
+        shoot("rooms-share-failed")
+        tap("지우기")
+        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
+        compose.onNodeWithText("서버에 이미 올라갔으면", substring = true).assertExists()
+        shoot("rooms-share-failed-delete")
+    }
+
+    @Test
+    fun `이름은 100자까지만 받는다`() {
+        open(unnamed)
+        tap("교실", "저장")
+        compose.onNodeWithText("강의실").performTextInput("가".repeat(130))
+        compose.onNodeWithText("가".repeat(100)).assertExists()
+        tap("저장")
+        assertEquals(100, setup.room!!.room.length)
+    }
+
+    @Test
+    fun `서버를 쓰지 않으면 이 휴대폰에만 저장한다고 알린다`() {
+        open(unnamed)
+        tap("교실", "저장")
+        compose.onNodeWithText("이 휴대폰에만 저장합니다", substring = true).assertExists()
+    }
+
+    @Test
+    fun `구조도로 만들지 않은 사진도 묻고 지운다`() {
+        open(SetupState(List(2) { CapturedPhoto("build/none-$it.jpg", FloatArray(9), 70f) }, room = RoomName("예시대학교", "공학관", "302호"), rooms = rooms))
+        tap("저장한 교실", "공학관 301호")
+        shoot("rooms-ask-photos")
+        tap("사진 지우고 계속")
+        assertEquals(first.layout, setup.layout)
+        assertTrue(setup.photos.isEmpty())
+    }
+
+    @Test
+    fun `감독을 시작하기 전에 교실을 바꾼다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
+        shoot("connection-room")
+        tap("공학관 301호", "공학관 세미나실 2")
+        assertEquals(rooms[1].name, setup.room)
+        compose.onNodeWithText("감독 시작").assertExists()
+    }
+
+    @Test
+    fun `저장한 교실이 없으면 만들기가 먼저 나온다`() {
+        open(SetupState())
+        compose.onNodeWithText("교실 사진으로 만들기").assertExists()
+        compose.onNodeWithText("저장한 교실").assertDoesNotExist()
+        tap("사진 없이 이대로 만들기")
+        compose.onNodeWithText("저장").assertExists()
+        tap("이름 없는 교실")
+        shoot("rooms-empty")
+    }
+
+    @Test
+    fun `감독 화면에 구조도의 이름이 보인다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms), Samples.alert)
+        compose.onNodeWithText("공학관 301호 구조도, 48석").assertExists()
+        shoot("monitor-room")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny() {
+        open(changed)
+        tap("교실")
+        shoot("tiny-room-changed")
+        tap("공학관 301호")
+        shoot("tiny-rooms-list")
+    }
+
+    @Test
+    fun big() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        open(changed)
+        tap("교실")
+        shoot("big-room-changed")
+        tap("공학관 301호")
+        shoot("big-rooms-list")
+        tap("공학관 세미나실 2")
+        shoot("big-rooms-ask")
+    }
+}

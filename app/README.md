@@ -23,10 +23,12 @@ gradle -p app :mobile:installRelease      # 발표용. 화면이 더 부드럽�
 - **USB:** `adb reverse tcp:8000 tcp:8000`을 실행하고 앱에 `localhost`를 넣는다. 서버를 밖에 열지 않아도 된다.
 - **같은 와이파이:** 서버를 `--host 0.0.0.0`으로 켜고 PC의 주소를 넣는다. 인증이 없어서 같은 네트워크의 누구나 볼 수 있다.
 
+서버에 연결하면 저장해 둔 교실 구조도를 다른 감독관과 나눠 쓴다. 서버를 `--demo` 없이 켜야 껐다 켜도 교실이 남는다. 서버가 없어도 이 휴대폰에는 저장된다.
+
 실제 서버와 붙여 보는 시험은 서버를 `--demo`로 켜고 주소를 줄 때만 돈다.
 
 ```bash
-RF_SERVER=localhost:8000 gradle -p app :mobile:testDebugUnitTest --tests '*TeamServerTest'
+RF_SERVER=localhost:8000 gradle -p app :mobile:testDebugUnitTest --tests '*TeamServerTest' --tests '*RoomSharingTest'
 ```
 
 ## 구조

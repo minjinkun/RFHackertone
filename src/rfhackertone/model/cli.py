@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-from .candidates import CANDIDATE_NAMES
+from .candidates import AVAILABLE_CANDIDATES, CANDIDATE_NAMES
 from .dataset import load_jsonl, read_jsonl
 from .delivery import live_frames, send_frames
 from .evaluation import assess, compare_candidates
@@ -32,6 +32,7 @@ def _train(args: argparse.Namespace) -> int:
         records,
         calibration_fraction=args.calibration_fraction,
         random_state=args.random_state,
+        stride_seconds=args.stride_seconds,
     )
     registry.save(args.output)
     for key in registry.channel_keys:
@@ -219,7 +220,8 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("input", help="canonical feature JSONL")
     train.add_argument("output", help="model artifact path")
     train.add_argument("--model-version")
-    train.add_argument("--candidate", choices=CANDIDATE_NAMES, default="ensemble")
+    train.add_argument("--stride-seconds", type=float, default=1.0)
+    train.add_argument("--candidate", choices=AVAILABLE_CANDIDATES, default="ensemble")
     train.add_argument("--baseline", choices=BASELINES, default="pooled")
     train.add_argument("--calibration-fraction", type=float, default=0.25)
     train.add_argument("--random-state", type=int, default=42)
@@ -261,7 +263,7 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument(
         "--candidates",
         nargs="+",
-        choices=CANDIDATE_NAMES,
+        choices=AVAILABLE_CANDIDATES,
         default=CANDIDATE_NAMES,
     )
     evaluate.add_argument("--baselines", nargs="+", choices=BASELINES, default=["pooled"])

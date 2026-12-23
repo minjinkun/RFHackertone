@@ -17,6 +17,7 @@ object Icons {
     val Back = icon("M20,12 H5 M11,5 l-7,7 l7,7")
     val Close = icon("M6,6 L18,18 M18,6 L6,18")
     val Next = icon("M9,5 l7,7 l-7,7")
+    val Down = icon("M6,9 l6,6 l6,-6")
     val Plus = icon("M12,5 V19 M5,12 H19")
     val Minus = icon("M5,12 H19")
     val Undo = icon("M8,5 L4,9 l4,4 M4,9 h10 a5.5,5.5 0 0 1 0,11 h-4")

@@ -55,7 +55,15 @@ data class SetupState(
     val working: Boolean = false,
     val layout: ClassroomLayout? = null,
     val error: String? = null,
-)
+    /** 지금 준비하는 교실. 이름을 정하지 않았으면 null. */
+    val room: RoomName? = null,
+    /** 저장해 둔 교실. 최근에 쓴 것이 앞이다. */
+    val rooms: List<SavedRoom> = emptyList(),
+    val sharing: RoomSharing = RoomSharing.OFF,
+) {
+    /** 지금 구조도가 저장해 둔 것과 다른지. 이름을 정하지 않은 구조도도 저장하지 않은 것이다. */
+    val unsaved get() = layout != null && rooms.named(room)?.layout != layout
+}
 
 /** 화면이 부르는 동작. */
 interface AppActions {
@@ -70,6 +78,21 @@ interface AppActions {
 
     /** 손으로 고친 구조도를 저장한다. */
     fun editLayout(layout: ClassroomLayout)
+
+    /**
+     * 교실을 고른다. 저장해 둔 교실이면 구조도를 불러오고, 처음 보는 이름이면 구조도를 비워 새로 만들게 한다.
+     * 찍어 둔 사진과 저장하지 않은 구조도는 사라진다.
+     */
+    fun chooseRoom(name: RoomName)
+
+    /** 지금 구조도를 이 이름으로 저장한다. 같은 이름이 있으면 바꾼다. 서버에 연결돼 있으면 서버에도 저장한다. */
+    fun saveRoom(name: RoomName)
+
+    /** 저장해 둔 교실을 이 휴대폰에서 지운다. 화면에 떠 있는 구조도와 서버에 있는 것은 그대로 둔다. */
+    fun deleteRoom(name: RoomName)
+
+    /** 다른 감독관이 저장한 교실을 다시 받아 온다. 교실을 고르는 화면을 열 때 부른다. 서버가 없으면 아무 일도 없다. */
+    fun refreshRooms()
 
     fun review(eventId: String, action: ReviewAction)
     fun useExample()

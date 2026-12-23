@@ -4,7 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -28,8 +28,8 @@ fun RecordScreen(monitor: MonitorState, onEvent: (String) -> Unit, modifier: Mod
             Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 12.dp),
         )
         LazyColumn {
-            itemsIndexed(events, key = { _, e -> e.eventId }) { i, e ->
-                EventRow(i, e, monitor.places[e.eventId], { onEvent(e.eventId) }, "${clockTime(e.startedAt)}부터 ${lengthOf(e.durationSeconds.toLong())}")
+            items(events, key = { it.eventId }) { e ->
+                EventRow(e, monitor.places[e.eventId], { onEvent(e.eventId) }, "${clockTime(e.startedAt)}부터 ${lengthOf(e.durationSeconds.toLong())}")
             }
         }
     }

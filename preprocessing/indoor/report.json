@@ -1,0 +1,250 @@
+{
+  "albacete": {
+    "OTHER_FLOOR": 25200,
+    "SAME_FLOOR": 25200
+  },
+  "bbil": {
+    "experiment1": {
+      "interpolated_positions": {
+        "test": 5110,
+        "train": 22237,
+        "valid": 3598
+      },
+      "trials": 121
+    },
+    "experiment2": {
+      "interpolated_positions": {
+        "test": 3194,
+        "train": 13238,
+        "valid": 2686
+      },
+      "trials": 110
+    }
+  },
+  "campus": {
+    "freeObs": {
+      "ap": 10,
+      "other_side": 0,
+      "same_side": 0,
+      "scans": 239931
+    },
+    "highObs": {
+      "ap": 10,
+      "other_side": 475933,
+      "same_side": 1078597,
+      "scans": 195453
+    },
+    "lowObs": {
+      "ap": 12,
+      "other_side": 0,
+      "same_side": 0,
+      "scans": 32141
+    },
+    "mediumObs": {
+      "ap": 16,
+      "other_side": 0,
+      "same_side": 0,
+      "scans": 140698
+    }
+  },
+  "jaen": {
+    "observations": 31978,
+    "observed_windows": {
+      "OTHER_ROOM": 13276,
+      "SAME_ROOM": 2038,
+      "UNKNOWN": 6204
+    }
+  },
+  "known_infrastructure": {
+    "entrance": 10742,
+    "house1": 119660,
+    "house2": 908717,
+    "house3": 1269406,
+    "house4": 188168,
+    "library-located": 2028,
+    "library-unlocated": 12481
+  },
+  "shib": {
+    "1-1": {
+      "packets": 4002,
+      "rows": 4002
+    },
+    "10-1": {
+      "packets": 3706,
+      "rows": 3706
+    },
+    "10-2": {
+      "packets": 3733,
+      "rows": 3733
+    },
+    "10-3": {
+      "packets": 2817,
+      "rows": 3635
+    },
+    "2-1": {
+      "packets": 3534,
+      "rows": 3534
+    },
+    "2-2": {
+      "packets": 4018,
+      "rows": 4018
+    },
+    "3-1": {
+      "packets": 3133,
+      "rows": 3133
+    },
+    "4-1": {
+      "packets": 2986,
+      "rows": 2986
+    },
+    "4-2": {
+      "packets": 3589,
+      "rows": 3589
+    },
+    "5-1": {
+      "packets": 3764,
+      "rows": 3764
+    },
+    "6-1": {
+      "packets": 3539,
+      "rows": 3539
+    },
+    "7-1": {
+      "packets": 3791,
+      "rows": 3791
+    },
+    "8-1": {
+      "packets": 3692,
+      "rows": 3692
+    },
+    "9-1": {
+      "packets": 4697,
+      "rows": 4697
+    },
+    "9-2": {
+      "packets": 4279,
+      "rows": 4279
+    },
+    "freeliving": {
+      "packets": 37409,
+      "rows": 37409
+    }
+  },
+  "source_files": 71,
+  "uex": {
+    "1": {
+      "control": 23520,
+      "dropped": 721106,
+      "miss_if_slot1_only": 528982,
+      "no_reading": 67592,
+      "registered": 721106,
+      "rows": 812218,
+      "wrong_drop": 0
+    },
+    "2": {
+      "control": 25400,
+      "dropped": 843935,
+      "miss_if_slot1_only": 613888,
+      "no_reading": 92949,
+      "registered": 843935,
+      "rows": 962284,
+      "wrong_drop": 0
+    },
+    "3": {
+      "control": 3853,
+      "dropped": 110922,
+      "miss_if_slot1_only": 90092,
+      "no_reading": 43499,
+      "registered": 110922,
+      "rows": 158274,
+      "wrong_drop": 0
+    }
+  },
+  "victoria": {
+    "ECS1stFloorBLE": {
+      "by_truth": {
+        "INSIDE_ZONE": {
+          "HOLD_BOUNDARY": 173
+        },
+        "OUTSIDE_ZONE": {
+          "HOLD_BOUNDARY": 100
+        }
+      },
+      "overlap_removed": 0,
+      "raw_rows": 100142,
+      "test_blocks": 273,
+      "test_p95_m": 6.879,
+      "test_positions": 21,
+      "train_blocks": 1425,
+      "train_p95_m": 5.998
+    },
+    "ECS5thFloorBLE": {
+      "by_truth": {
+        "INSIDE_ZONE": {
+          "HOLD_BOUNDARY": 91,
+          "KEEP": 420
+        },
+        "OUTSIDE_ZONE": {
+          "DROP_OUTSIDE": 311,
+          "HOLD_BOUNDARY": 43,
+          "KEEP": 3
+        }
+      },
+      "overlap_removed": 89,
+      "raw_rows": 111625,
+      "test_blocks": 868,
+      "test_p95_m": 4.104,
+      "test_positions": 103,
+      "train_blocks": 729,
+      "train_p95_m": 3.508
+    },
+    "EOW3rdFloorBLE": {
+      "by_truth": {
+        "INSIDE_ZONE": {
+          "DROP_OUTSIDE": 6,
+          "HOLD_BOUNDARY": 152,
+          "KEEP": 855
+        },
+        "OUTSIDE_ZONE": {
+          "DROP_OUTSIDE": 435,
+          "HOLD_BOUNDARY": 120
+        }
+      },
+      "overlap_removed": 216,
+      "raw_rows": 224232,
+      "test_blocks": 1568,
+      "test_p95_m": 3.505,
+      "test_positions": 72,
+      "train_blocks": 1395,
+      "train_p95_m": 2.439
+    },
+    "EOW4thFloorBLE": {
+      "by_truth": {
+        "INSIDE_ZONE": {
+          "HOLD_BOUNDARY": 68,
+          "KEEP": 322
+        },
+        "OUTSIDE_ZONE": {
+          "DROP_OUTSIDE": 417,
+          "HOLD_BOUNDARY": 66
+        }
+      },
+      "overlap_removed": 166,
+      "raw_rows": 168615,
+      "test_blocks": 873,
+      "test_p95_m": 4.681,
+      "test_positions": 40,
+      "train_blocks": 938,
+      "train_p95_m": 4.086
+    }
+  },
+  "window_labels": {
+    "dev/ANOMALY": 2695,
+    "dev/NORMAL": 8085,
+    "dev/UNKNOWN": 364,
+    "test/ANOMALY": 5457,
+    "test/NORMAL": 16371,
+    "train/ANOMALY": 4292,
+    "train/NORMAL": 12876
+  }
+}
