@@ -26,6 +26,7 @@ enum class ScanBlock {
     /** ARCore를 지원하지 않는 휴대폰이다. */
     UNSUPPORTED,
     CAMERA_BUSY,
+    MODEL_UNAVAILABLE,
 }
 
 data class DeskScanState(

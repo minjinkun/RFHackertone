@@ -1,8 +1,8 @@
 # 감독관용 안드로이드 앱
 
-교실 사진으로 책상 구조도를 만들고, 시험 중 확인할 곳을 구조도에 표시한다. 서버가 없어도 `contracts/examples/`를 재생해 볼 수 있다.
+실시간 스캔이나 교실 사진으로 책상 구조도를 만들고, 시험 중 확인할 곳을 구조도에 표시한다. 서버가 없어도 `contracts/examples/`를 재생해 볼 수 있다.
 
-[B와 D의 역할 분담](../docs/ROOM_ROUTING.md)을 먼저 확인한다. B는 촬영부터 구조도와 감독관 동선 계산까지 맡는다. D는 카메라 화면, 구조도 수정과 경로 표시를 포함한 UI 전체를 맡는다. 인수 시점에는 `MainActivity.kt`가 `NoCamera`와 `NoRecognizer`를 사용한다. 실제 구현 연결과 동선 기능은 [작업 목록](../TASKS.md)에서 진행 상황을 확인한다.
+[B와 D의 역할 분담](../docs/ROOM_ROUTING.md)을 먼저 확인한다. B는 촬영부터 구조도와 감독관 동선 계산까지 맡는다. D는 카메라 화면, 구조도 수정과 경로 표시를 포함한 UI 전체를 맡는다. 진행 상황은 [작업 목록](../TASKS.md)에서 확인한다.
 
 ## 빌드
 
@@ -14,7 +14,18 @@ gradle -p app :mobile:installDebug        # 개발용
 gradle -p app :mobile:installRelease      # 발표용. 화면이 더 부드럽다
 ```
 
-책상을 찾는 모델은 변환본에 라이선스 표시가 없어 저장소에 넣지 않았다. [onnx-community/dfine_s_obj365-ONNX](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)의 `onnx/model.onnx`를 `app/mobile/src/main/assets/dfine_s_obj365.onnx`로 넣는다. 없으면 사진 인식만 안 되고, 줄과 칸을 직접 정해서 쓸 수 있다.
+책상을 찾는 모델은 변환본에 라이선스 표시가 없어 저장소에 넣지 않았다. [onnx-community/dfine_s_obj365-ONNX](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)의 `onnx/model.onnx`를 `app/mobile/src/main/assets/dfine_s_obj365.onnx`로 넣는다. 실시간 스캔과 사진 인식 모두 이 파일이 필요하다. 파일이 없으면 줄과 칸을 직접 정한다.
+
+## 실시간 책상 스캔
+
+1. 교실을 새로 만들고 **실시간 책상 스캔**을 누른다. 기존 구조도를 편집할 때는 **AR 스캔**을 누른다. 처음에는 카메라 권한을 허용하고, 안내가 뜨면 AR용 Google Play 서비스를 설치한다.
+2. 교탁에서 휴대폰을 가로로 들고 앞줄을 비춘다. 책상 모서리가 보이도록 천천히 좌우로 움직인다. 추적이 끊기면 잠시 멈추고 방금 본 위치를 다시 비춘다.
+3. **구조도 검토하기**를 누르면 편집 화면에 새 배치가 열린다. 빠진 책상과 통로를 확인한 뒤 저장한다. 새 배치에 센서 좌표를 표시하려면 두 기준점을 다시 입력한다.
+4. AR을 쓸 수 없으면 **사진으로 만들기**를 누른다. 카메라를 쓰기 어려우면 스캔을 닫고 **직접 만들기**를 누른다.
+
+기존 회전 보정은 제자리에서 카메라를 돌릴 때 표시를 옮긴다. 옆으로 걸으면 가까운 책상이 먼 책상보다 더 크게 움직여 보인다. 실시간 스캔은 방 안의 책상 위치를 기억하고, [ARCore가 제공하는 각 프레임의 카메라 위치와 방향](https://developers.google.com/ar/reference/java/com/google/ar/core/Camera)으로 책상 표시를 다시 그린다. 일반 앱의 스캔 화면은 녹화하지 않는다.
+
+실기기에서 비교할 때는 같은 교실과 휴대폰으로 제자리 회전과 옆걸음을 따로 시험한다. 앞줄과 뒷줄 책상 모서리에서 표시가 얼마나 어긋나는지, 멈춘 뒤 제자리로 돌아오는 데 얼마나 걸리는지, 같은 책상을 두 번 세는지 확인한다. `RoomProjectionTest`는 정확한 카메라 위치와 가상 책상을 입력하므로 실제 추적 오차나 지연 시간은 측정하지 않는다.
 
 ## 서버 연결
 

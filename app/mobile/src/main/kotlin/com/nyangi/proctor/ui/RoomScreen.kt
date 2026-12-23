@@ -53,7 +53,7 @@ private val COUNTS = 1..20
 
 /** 구조도가 아직 없을 때. 사진으로 만들거나 줄과 칸만 정해서 시작한다. */
 @Composable
-fun RoomStartScreen(setup: SetupState, onRooms: () -> Unit, onCamera: () -> Unit, onCreate: (Int, Int) -> Unit, modifier: Modifier = Modifier) {
+fun RoomStartScreen(setup: SetupState, onRooms: () -> Unit, onCamera: () -> Unit, onCreate: (Int, Int) -> Unit, modifier: Modifier = Modifier, onScan: (() -> Unit)? = null) {
     var rows by rememberSaveable { mutableIntStateOf(3) }
     var cols by rememberSaveable { mutableIntStateOf(4) }
     Column(modifier.fillMaxSize()) {
@@ -63,14 +63,22 @@ fun RoomStartScreen(setup: SetupState, onRooms: () -> Unit, onCamera: () -> Unit
         setup.error?.let { Band(it, null) }
         if (setup.room != null) Sentence("이 강의실은 아직 구조도가 없습니다", Modifier.padding(horizontal = EdgePadding), style = MaterialTheme.typography.titleMedium)
         Sentence(
-            if (setup.room == null) "시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다." else "사진을 찍으면 책상을 찾습니다. 고친 뒤 이 이름으로 저장합니다.",
+            if (setup.room == null) "시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다." else "책상을 찾은 뒤 배치를 확인하고 이 이름으로 저장하세요.",
             Modifier.padding(horizontal = EdgePadding),
         )
         Counts(rows, cols, { r, c -> rows = r; cols = c }, Modifier.padding(top = 12.dp))
         SeatMap(gridLayout(rows, cols), emptyList(), Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
         Column(Modifier.padding(horizontal = EdgePadding, vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
-            SideButton("사진 없이 이대로 만들기", { onCreate(rows, cols) }, Modifier.fillMaxWidth())
-            MainButton("교실 사진으로 만들기", onCamera, Modifier.fillMaxWidth())
+            if (onScan != null) {
+                MainButton("실시간 책상 스캔", onScan, Modifier.fillMaxWidth(), enabled = !setup.working)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SideButton("교실 사진으로 만들기", onCamera, Modifier.weight(1f))
+                    SideButton("직접 만들기", { onCreate(rows, cols) }, Modifier.weight(1f))
+                }
+            } else {
+                SideButton("사진 없이 이대로 만들기", { onCreate(rows, cols) }, Modifier.fillMaxWidth())
+                MainButton("교실 사진으로 만들기", onCamera, Modifier.fillMaxWidth())
+            }
         }
     }
 }
@@ -99,6 +107,7 @@ fun RoomEditScreen(
     onCounts: (Int, Int) -> Unit,
     onEdit: (ClassroomLayout) -> Unit,
     onCamera: () -> Unit,
+    onScan: (() -> Unit)? = null,
     onScale: () -> Unit,
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
@@ -112,7 +121,7 @@ fun RoomEditScreen(
         onEdit(next)
     }
     Column(modifier.fillMaxSize()) {
-        RoomHeader(layout, setup, onRooms, onSave, onCamera)
+        RoomHeader(layout, setup, onRooms, onSave, onCamera, onScan)
         if (setup.working) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Bright, trackColor = Cell)
         setup.error?.let { Band(it, null) }
         Counts(layout.rows, layout.cols, { r, c -> before += layout; onCounts(r, c) })
@@ -157,7 +166,7 @@ fun RoomEditScreen(
 
 /** 어느 교실의 구조도인지와 저장했는지. 저장할 것이 있을 때만 저장 버튼이 나온다. */
 @Composable
-private fun RoomHeader(layout: ClassroomLayout, setup: SetupState, onRooms: () -> Unit, onSave: () -> Unit, onCamera: () -> Unit) {
+private fun RoomHeader(layout: ClassroomLayout, setup: SetupState, onRooms: () -> Unit, onSave: () -> Unit, onCamera: () -> Unit, onScan: (() -> Unit)?) {
     Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f).clickable(onClickLabel = "다른 교실 고르기", onClick = onRooms).padding(start = EdgePadding, top = 8.dp, bottom = 8.dp, end = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -173,6 +182,7 @@ private fun RoomHeader(layout: ClassroomLayout, setup: SetupState, onRooms: () -
             Hint(savedState(layout, setup))
         }
         if (setup.unsaved) SideButton("저장", onSave)
+        if (onScan != null) TextButton(onScan, enabled = !setup.working) { Text("AR 스캔") }
         IconButton(onCamera, Modifier.size(48.dp)) { Icon(Icons.Camera, "교실 사진 찍기") }
     }
 }
