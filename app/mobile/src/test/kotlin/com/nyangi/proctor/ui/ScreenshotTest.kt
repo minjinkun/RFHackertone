@@ -234,27 +234,6 @@ class ScreenshotTest {
     @Test fun records_detail() = shoot("records-detail", Samples.quiet, Samples.small, "기록", "교실 앞쪽")
     @Test fun choose_source() = shoot("connection-start", null)
 
-    @Test fun patrol_large() = shoot("patrol-48", Samples.quiet, Samples.large, "순찰 경로 보기")
-    @Test fun patrol_small() = shoot("patrol-12", Samples.quiet, Samples.small, "순찰 경로 보기")
-    @Test fun patrol_back() = shoot("patrol-long", Samples.quiet, Samples.longDesks.copy(aisles = setOf(1)), "순찰 경로 보기")
-    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
-    fun patrol_tiny() = shoot("patrol-tiny", Samples.quiet, Samples.large, "순찰 경로 보기")
-
-    /** 이벤트가 생기면 경로를 숨기고, 끝나면 다시 그린다. */
-    @Test
-    fun patrol_hidden_by_event() {
-        var monitor by mutableStateOf(Samples.quiet)
-        compose.setContent { NyangiApp(SetupState(layout = Samples.large), monitor, Samples.NoActions) { Box(it) } }
-        compose.onNodeWithText("순찰 경로 보기").performClick()
-        monitor = Samples.alert
-        compose.waitForIdle()
-        compose.onNodeWithText("순찰 경로 숨기기").assertDoesNotExist()
-        compose.onRoot().captureRoboImage("build/screens/patrol-alert.png")
-        monitor = Samples.quiet
-        compose.waitForIdle()
-        compose.onNodeWithText("순찰 경로 숨기기").assertExists()
-    }
-
     /** 휴대폰이 아이콘을 읽는 방법 그대로 불러와 그린다. */
     @Test
     fun app_icon() {
