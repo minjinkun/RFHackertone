@@ -80,7 +80,7 @@ scanner.vibrateWhenStrong(context, deviceKey, -35.0)   // 기준을 바꿀 때
 
 ### USB로 꽂은 ESP32 보드
 
-ESP32-S3에 `firmware/hotspot_alarm`을 넣고 폰과 USB-C로 이으면, 폰이 전원을 주면서 핫스팟 하나의 세기를 초당 수십 번 받는다. 2.4GHz만 된다.
+ESP32-S3에 `firmware/hotspot_alarm`을 넣고 폰과 USB-C로 이으면, 폰이 전원을 주면서 핫스팟 하나의 세기를 초당 수십 번 받는다. 2.4GHz만 된다. `BoardTarget`의 `band`를 `BLE`로 하면 핫스팟 대신 가장 세게 들리는 저전력 블루투스 기기의 세기를 받는다. 한 번에 한 대역만 듣고, 바꿀 때 보드가 다시 켜진다.
 
 ```kotlin
 val board = HotspotBoard(context, BoardTarget("ms1234", alertDbm = -35))
@@ -91,6 +91,8 @@ board.state.collect { state -> }             // BoardState.Hearing이면 rssiDbm
 board.target = BoardTarget("다른 핫스팟", -40)   // 연결 중에도 바꿀 수 있다
 ```
 
+- BLE의 값은 순간마다 다른 기기의 것일 수 있어 위치 계산에 쓰지 않는다. 클래식 블루투스만 쓰는 이어폰은 들리지 않는다. 안 들려도 없다는 뜻이 아니다.
+- 휴대폰 자신도 BLE를 낸다. `skipNearby()`로 지금 들리는 기기를 뺀다. 주소를 바꾸는 기기는 다시 들릴 수 있다.
 - 폰이 처음 한 번 USB 사용을 허용할지 묻는다. 거절했으면 `askPermission()`으로 다시 묻는다.
 - `Hearing.heardMsAgo`가 1초를 넘으면 지금 값으로 보여주지 않는다.
 - 보드와 폰은 같은 자리에서도 세기를 다르게 잴 수 있다. 한 번의 위치 계산에 보드 값과 폰 값을 섞지 않는다. 앱의 "핫스팟 위치 찾기"는 보드 값만 쓴다.
@@ -102,7 +104,7 @@ board.target = BoardTarget("다른 핫스팟", -40)   // 연결 중에도 바꿀
 |---|---|
 | 보드 → 폰 | `{"state":"ok","rssi":-42,"ago":20,"t":51234,"ch":6,"alarm":false,"ssid":"ms1234","limit":-35}` |
 | 보드 → 폰, 못 찾을 때 | `{"state":"searching","ssid":"ms1234","limit":-35}` |
-| 폰 → 보드 | `T-35`는 경보 기준, `Sms1234`는 핫스팟 이름 |
+| 폰 → 보드 | `T-35`는 경보 기준, `Sms1234`는 핫스팟 이름, `B0`/`B1`은 핫스팟/블루투스, `X`는 지금 들리는 블루투스 기기 빼기, `Y`는 되돌리기 |
 
 ### 실측 자료로 계산한 오차
 
