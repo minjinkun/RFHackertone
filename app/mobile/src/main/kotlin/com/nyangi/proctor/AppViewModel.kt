@@ -31,6 +31,7 @@ import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.BoardWatch
+import com.nyangi.proctor.data.suggestedBoardCue
 import com.nyangi.proctor.data.CheckMemory
 import com.nyangi.proctor.data.ExampleSource
 import com.nyangi.proctor.data.Feed
@@ -537,6 +538,14 @@ class AppViewModel(
             launch(Dispatchers.Main.immediate) {
                 next.feed.map { it.connection == Connection.LIVE }.distinctUntilChanged().collect { live ->
                     if (live) refreshRooms() else if (_setup.value.sharing == RoomSharing.ON) _setup.update { it.copy(sharing = RoomSharing.FAILED) }
+                }
+            }
+            // 서버(HackRF)에서 활성 이벤트의 대역/채널 힌트가 오면 USB ESP32 대역을 자동으로 맞춘다.
+            board?.let { panel ->
+                launch(Dispatchers.Main.immediate) {
+                    next.feed.map { feed ->
+                        if (feed.mode == SourceMode.SERVER) feed.snapshot?.activeEvents.orEmpty().suggestedBoardCue() else null
+                    }.distinctUntilChanged().collect(panel::followCue)
                 }
             }
             phoneLocation?.let { phone -> launch { phone.results.collect(next::locate) } }
