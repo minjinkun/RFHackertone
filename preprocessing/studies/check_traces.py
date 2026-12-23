@@ -5,6 +5,7 @@ import hashlib
 import io
 import sys
 from collections import defaultdict
+from itertools import pairwise
 from pathlib import Path
 from statistics import median, quantiles
 from zipfile import ZipFile
@@ -36,9 +37,7 @@ def sample(data, start):
     segment = [(t - start, k, r) for t, k, r in data if start <= t < start + 120_000]
     if segment != sorted(segment, key=lambda x: x[0]):
         raise ValueError("Clock reversal in study segment")
-    windows = [
-        any(s <= t < s + 2_000 for t, _, _ in segment) for s in range(0, 119_000, 1_000)
-    ]
+    windows = [any(s <= t < s + 2_000 for t, _, _ in segment) for s in range(0, 119_000, 1_000)]
     print(start, "ms:", len(segment), "observations,", sum(windows), "/", len(windows), "nonempty")
     return segment
 
@@ -55,17 +54,32 @@ def first_minute(segment):
     center = median(strongest)
     scale = max(3, 1.4826 * median(abs(v - center) for v in strongest))
     suspect = [i + 1 for i, v in enumerate(strongest) if abs(v - center) > 3 * scale]
-    print("block medians (strongest per block)", strongest, "center", center, "flagged", suspect)
+    return strongest, center, suspect
 
 
 def check_room(path):
-    data = [(int(r["ts"]), r["mac"], int(r["rssi"])) for r in rows(path, ROOM, "user1.csv")]
-    sample(data, 0)
-    dense = sample(data, 80_275_655)
-    first_minute(dense)
-    fixture = [(t, "sim", -50) for t in range(22_000, 27_000, 200)]
-    first_minute(sorted(dense + fixture))
-    first_minute(sorted(dense + [(t, "sim", -50) for t in range(0, 60_000, 200)]))
+    # Take consecutive observations only. Never sort across a reset of the source clock.
+    for user in range(1, 5):
+        data = [
+            (int(r["ts"]), r["mac"], int(r["rssi"])) for r in rows(path, ROOM, f"user{user}.csv")
+        ]
+        resets = sum(a[0] > b[0] for a, b in pairwise(data))
+        print(f"user{user}: {len(data)} readings, {resets} time reversals")
+        if user == 1:
+            sample(data, 0)
+            print("dense reference", first_minute(sample(data, 80_275_655)))
+        segment = []
+        start = previous = data[0][0]
+        for t, key, rssi in data:
+            if t < previous or t >= start + 60_000:
+                if len({dt // 1000 for dt, _, _ in segment}) == 60:
+                    values, center, suspect = first_minute(segment)
+                    if any(values[i - 1] > center for i in suspect):
+                        print(start, values, center, suspect)
+                        break
+                start, segment = t, []
+            segment.append((t - start, key, rssi))
+            previous = t
 
 
 if __name__ == "__main__":
