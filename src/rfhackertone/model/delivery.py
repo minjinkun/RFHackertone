@@ -26,12 +26,14 @@ MESSAGES = "/internal/v1/messages"
 def live_frames(registry: ChannelModelRegistry, rows: Iterable[FeatureRecord]) -> Iterator[Frame]:
     """Keep the detectors and hysteresis alive across successive input timestamps."""
     engine = EventPipeline(registry.policy)
+    history = {}
     for _, records in groupby(rows, attrgetter("timestamp")):
         batch = list(records)
         if len({r.session_id for r in batch}) != 1:
             raise ValueError("send requires one session")
         windows = sorted(
-            (w for w, _ in registry.score_batch(batch)), key=attrgetter("band_name", "sensor_id")
+            (w for w, _ in registry.score_batch(batch, history=history)),
+            key=attrgetter("band_name", "sensor_id"),
         )
         for _, channel in groupby(windows, attrgetter("band_name")):
             yield engine.update(list(channel))

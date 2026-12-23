@@ -1,0 +1,72 @@
+{
+  "source": "LOG-a-TEC, SensorLab, Jo\u017eef Stefan Institute, CC BY-NC-SA 4.0",
+  "source_url": "https://log-a-tec.eu/dataset-files/ws_traffic_20170606.zip",
+  "export_sha256": "e74ffbb3de4271c54f53f1b07bd69743271d26bc953e1ae809bc04e0237c1858",
+  "origin_replay_utc": "2000-01-09T00:00:00+00:00",
+  "end_hours": {
+    "train": 12,
+    "calibration": 16,
+    "validation": 20,
+    "test": 24
+  },
+  "windows": {
+    "train": 39926,
+    "calibration": 13323,
+    "validation": 13346,
+    "test": 13633,
+    "purged": 3
+  },
+  "assumption": "Unlabeled background replay for training and calibration only.",
+  "ground_truth": "UNKNOWN",
+  "false_positive_rate": null,
+  "recall": null,
+  "alert_budget_per_observed_hour": 1.0,
+  "seed": 42,
+  "sklearn": "1.10.0",
+  "numpy": "2.5.5",
+  "methods": {
+    "lstm": {
+      "policy": {
+        "observe": 0.9199999999999999,
+        "watch": 0.95,
+        "alert": 0.965,
+        "release": 0.8699999999999999,
+        "release_windows": 8,
+        "require_multiple": false,
+        "tolerance_seconds": 2.0,
+        "stride_seconds": 1.0
+      },
+      "validation": {
+        "observed_hours": 3.707222222222222,
+        "above_threshold_windows": 565,
+        "alert_entries": 3,
+        "alerts_per_observed_hour": 0.8092312303311854,
+        "seconds_in_alert": 45.0
+      },
+      "budget_met": true,
+      "sequence_steps": 12,
+      "torch": "2.16.0+cpu",
+      "epoch_loss": [
+        0.22484152127182902,
+        0.1560818002173569,
+        0.14189512098052903,
+        0.13747834186467847,
+        0.13325511080175617,
+        0.12331468798304132,
+        0.1168183879289062,
+        0.1127180157531892,
+        0.10924000889533138,
+        0.10686294383838289,
+        0.10404694954694073,
+        0.10187389528319035
+      ],
+      "test": {
+        "observed_hours": 3.7869444444444444,
+        "above_threshold_windows": 506,
+        "alert_entries": 1,
+        "alerts_per_observed_hour": 0.2640651360668965,
+        "seconds_in_alert": 5.0
+      }
+    }
+  }
+}

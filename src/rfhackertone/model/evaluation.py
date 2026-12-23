@@ -326,7 +326,10 @@ def compare_candidates(
                 candidate=name, baseline=baseline, model_version=f"rf-{name}-{baseline}-0.2.0"
             )
             registry.fit(
-                training, calibration_fraction=calibration_fraction, random_state=random_state
+                training,
+                calibration_fraction=calibration_fraction,
+                random_state=random_state,
+                stride_seconds=stride_seconds,
             )
             for result in _compare_policies(
                 registry,
