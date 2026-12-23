@@ -51,6 +51,7 @@ python -m pip install -e ".[dev]"
 
 rf-model train collected-features.jsonl artifacts/model.joblib
 rf-model score artifacts/model.joblib validation-features.jsonl
+rf-model evaluate collected-features.jsonl --output artifacts/evaluation.json
 ```
 
 센서·대역별 학습 20개와 보정 10개 윈도우는 코드 실행을 위한 최솟값일 뿐이다. 실제 성능은 C가 수집한 정상·통제된 이상 데이터로 따로 평가한다.
