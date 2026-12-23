@@ -21,6 +21,9 @@ from .thresholds import policy_from_alert_threshold
 
 ARTIFACT_VERSION = "2.0"
 BASELINES = {"pooled": None, "empty": "BASELINE_EMPTY", "pre_exam": "BASELINE_PRE_EXAM"}
+_FEATURE_INDEX = {name: i for i, name in enumerate(FEATURE_NAMES)}
+_DELTA_IDX = _FEATURE_INDEX["rssi_delta_db"]
+_MAX_RSSI_IDX = _FEATURE_INDEX["max_rssi_dbm"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -187,7 +190,7 @@ class ChannelModelRegistry:
             explanations = self.detectors[key].explain(values)
             for r, explanation in zip(rows, explanations, strict=True):
                 name = explanation.strongest_features[0]
-                index = FEATURE_NAMES.index(name)
+                index = _FEATURE_INDEX[name]
                 change = None
                 if (
                     self.detect_repeats
@@ -196,8 +199,8 @@ class ChannelModelRegistry:
                 ):
                     change = PowerChange(
                         r.timestamp,
-                        float(r.features[FEATURE_NAMES.index("rssi_delta_db")]),
-                        float(r.features[FEATURE_NAMES.index("max_rssi_dbm")]),
+                        float(r.features[_DELTA_IDX]),
+                        float(r.features[_MAX_RSSI_IDX]),
                     )
                 window = ScoredWindow(
                     r.timestamp,

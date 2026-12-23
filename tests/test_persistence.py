@@ -1,14 +1,12 @@
 """Opt-in sustained occupancy scoring and legacy policy compatibility."""
 
-import os
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from rfhackertone.model.candidates import PersistenceDetector
-from rfhackertone.model.dataset import FEATURE_NAMES, load_jsonl
+from rfhackertone.model.dataset import FEATURE_NAMES, FeatureRecord
 from rfhackertone.model.delivery import live_frames
 from rfhackertone.model.pipeline import EventPipeline, ScoredWindow
 from rfhackertone.model.registry import ChannelModelRegistry
@@ -47,10 +45,28 @@ def test_duty_checks_ratio_order_and_empty_mask():
         PersistenceDetector.duty(matrix)
 
 
-@pytest.mark.skipif(not os.getenv("RF_ADAPTIVE_DIR"), reason="unpack C's logatec-v2.zip")
-def test_measured_persistence_training_and_replay(tmp_path):
-    folder = Path(os.environ["RF_ADAPTIVE_DIR"])
-    data = load_jsonl(folder / "dev.jsonl")
+def test_persistence_training_save_load_and_live_replay(tmp_path):
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+
+    def make_record(idx: int, occ: float, active: float) -> FeatureRecord:
+        feats = [0.0] * len(FEATURE_NAMES)
+        feats[FEATURE_NAMES.index("occupancy_ratio")] = occ
+        feats[FEATURE_NAMES.index("active_bin_ratio")] = active
+        return FeatureRecord(
+            sample_id=f"s-{idx}",
+            timestamp=start + timedelta(seconds=idx),
+            sensor_id="sensor-adaptive-v2",
+            band_name="2.4ghz",
+            band_limits=(2400.0, 2484.0),
+            window_seconds=2.0,
+            features=tuple(feats),
+            session_id="sess-1",
+            phase="BASELINE_EMPTY",
+            scenario=None,
+            ground_truth="NORMAL",
+        )
+
+    data = [make_record(i, 0.05 + (i % 4) * 0.01, 0.5) for i in range(40)]
     registry = ChannelModelRegistry(candidate="persistence")
     with pytest.raises(ValueError, match="stride"):
         registry.fit(data, stride_seconds=2)
@@ -58,7 +74,7 @@ def test_measured_persistence_training_and_replay(tmp_path):
     registry.save(tmp_path / "pair.joblib")
     loaded = ChannelModelRegistry.load(tmp_path / "pair.joblib")
     assert loaded.policy.confirm_pair and loaded.policy.release_windows == 2
-    stream = load_jsonl(folder / "validation-context.jsonl")
+    stream = [make_record(50 + i, 0.06 + (i % 3) * 0.01, 0.5) for i in range(6)]
     offline = registry.score_batch(stream)
     live = live_frames(loaded, stream)
     for (w, _), frame in zip(offline, live, strict=True):

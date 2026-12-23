@@ -71,12 +71,13 @@ class CalibratedAnomalyDetector:
     def _components(self, values: ArrayLike) -> tuple[FloatArray, FloatArray, FloatArray]:
         matrix = self._matrix(values)
         median, scale = self._require_fitted()
-        robust_z = np.abs((matrix - median) / scale)
+        scaled = (matrix - median) / scale
+        robust_z = np.abs(scaled)
         robust_raw = np.quantile(robust_z, 0.9, axis=1)
         isolation_raw = (
             np.zeros(len(matrix))
             if self.ensemble_weight == 1
-            else -self._forest.score_samples((matrix - median) / scale)
+            else -self._forest.score_samples(scaled)
         )
         return robust_raw, isolation_raw, robust_z
 
@@ -102,7 +103,9 @@ class CalibratedAnomalyDetector:
         self._combined_calibration = np.sort(combined)
         return self
 
-    def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]:
+    def _score_details(
+        self, values: ArrayLike
+    ) -> tuple[FloatArray, FloatArray, FloatArray, FloatArray]:
         if (
             self._robust_calibration is None
             or self._isolation_calibration is None
@@ -114,6 +117,10 @@ class CalibratedAnomalyDetector:
         isolation_pct = self._percentiles(isolation_raw, self._isolation_calibration)
         combined = self.ensemble_weight * robust_pct + (1 - self.ensemble_weight) * isolation_pct
         scores = self._percentiles(combined, self._combined_calibration)
+        return scores, robust_pct, isolation_pct, robust_z
+
+    def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]:
+        scores, robust_pct, isolation_pct, robust_z = self._score_details(values)
 
         results: list[ScoreExplanation] = []
         limit = max(1, min(top_k, len(FEATURE_NAMES)))
@@ -132,7 +139,5 @@ class CalibratedAnomalyDetector:
         return results
 
     def score_samples(self, values: ArrayLike) -> FloatArray:
-        return np.asarray(
-            [explanation.anomaly_score for explanation in self.explain(values)],
-            dtype=np.float64,
-        )
+        scores, _, _, _ = self._score_details(values)
+        return scores

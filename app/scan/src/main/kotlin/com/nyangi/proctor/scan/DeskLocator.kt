@@ -71,35 +71,107 @@ private const val HEARING_LIMIT_DBM = -95.0
 /** 충분히 센데도 놓칠 확률 */
 private const val MISS_CHANCE = 0.1
 
-/** 1m에서의 세기와 감쇠 지수로 넣어 볼 값 */
-private val powers = (-85..-20 step 2).map(Int::toDouble)
-private val decays = listOf(1.6, 2.0, 2.4, 2.8, 3.2, 3.6)
+private const val LN10 = 2.302585092994046
+private const val TEN_OVER_LN10 = 10.0 / LN10
+private const val HALF_TAIL_PLUS_ONE = (TAIL + 1) / 2
+private const val HIT_CHANCE = 1.0 - MISS_CHANCE
 
-internal fun logLikelihood(x: Double, y: Double, stops: List<StopReading>): Double {
-    val distances = stops.map { hypot(hypot(it.x - x, it.y - y), HEIGHT_GAP_M) }
-    val logs = ArrayList<Double>(powers.size * decays.size)
-    for (n in decays) {
-        val loss = distances.map { 10 * n * log10(it) }
-        val spread = distances.map { hypot(NOISE_DB, 10 / ln(10.0) * n * STANDING_ERROR_M / it) }
-        for (power in powers) {
-            var sum = 0.0
-            for (i in stops.indices) {
-                val expected = power - loss[i]
-                val heard = stops[i].rssiDbm
-                sum += if (heard == null) {
-                    // 로지스틱으로 근사한 정규분포의 누적확률
-                    val tooWeak = 1 / (1 + exp(-1.7 * (HEARING_LIMIT_DBM - expected) / spread[i]))
-                    ln(MISS_CHANCE + (1 - MISS_CHANCE) * tooWeak)
-                } else {
-                    val z = (heard - expected) / spread[i]
-                    -ln(spread[i]) - (TAIL + 1) / 2 * ln(1 + z * z / TAIL)
-                }
-            }
-            logs += sum
+/** 1m에서의 세기와 감쇠 지수로 넣어 볼 값 */
+private val powers = (-85..-20 step 2).map(Int::toDouble).toDoubleArray()
+private val decays = doubleArrayOf(1.6, 2.0, 2.4, 2.8, 3.2, 3.6)
+
+internal val LIKELIHOOD_SCRATCH_SIZE = powers.size * decays.size
+
+internal class PointGeometry(
+    val loss: Array<DoubleArray>,
+    val invSpread: Array<DoubleArray>,
+    val logSpread: Array<DoubleArray>,
+)
+
+internal fun pointGeometry(x: Double, y: Double, stopXs: DoubleArray, stopYs: DoubleArray): PointGeometry {
+    val count = stopXs.size
+    val distances = DoubleArray(count) { i -> hypot(hypot(stopXs[i] - x, stopYs[i] - y), HEIGHT_GAP_M) }
+    val loss = Array(decays.size) { d ->
+        val n = decays[d]
+        DoubleArray(count) { i -> 10.0 * n * log10(distances[i]) }
+    }
+    val invSpread = Array(decays.size) { DoubleArray(count) }
+    val logSpread = Array(decays.size) { DoubleArray(count) }
+    for (d in decays.indices) {
+        val factor = TEN_OVER_LN10 * decays[d] * STANDING_ERROR_M
+        val inv = invSpread[d]
+        val logS = logSpread[d]
+        for (i in 0 until count) {
+            val s = hypot(NOISE_DB, factor / distances[i])
+            inv[i] = 1.0 / s
+            logS[i] = ln(s)
         }
     }
-    val best = logs.max()
-    return best + ln(logs.sumOf { exp(it - best) } / logs.size)
+    return PointGeometry(loss, invSpread, logSpread)
+}
+
+internal fun logLikelihood(geom: PointGeometry, rssi: DoubleArray, logs: DoubleArray): Double {
+    var idx = 0
+    var best = Double.NEGATIVE_INFINITY
+    val stopCount = rssi.size
+    for (d in decays.indices) {
+        val loss = geom.loss[d]
+        val invSpread = geom.invSpread[d]
+        val logSpread = geom.logSpread[d]
+        for (p in powers.indices) {
+            val power = powers[p]
+            var sum = 0.0
+            for (i in 0 until stopCount) {
+                val expected = power - loss[i]
+                val heard = rssi[i]
+                sum += if (heard.isNaN()) {
+                    // 로지스틱으로 근사한 정규분포의 누적확률
+                    val tooWeak = 1.0 / (1.0 + exp(-1.7 * (HEARING_LIMIT_DBM - expected) * invSpread[i]))
+                    ln(MISS_CHANCE + HIT_CHANCE * tooWeak)
+                } else {
+                    val z = (heard - expected) * invSpread[i]
+                    -logSpread[i] - HALF_TAIL_PLUS_ONE * ln(1.0 + z * z / TAIL)
+                }
+            }
+            logs[idx++] = sum
+            if (sum > best) best = sum
+        }
+    }
+    var sumExp = 0.0
+    for (k in 0 until idx) sumExp += exp(logs[k] - best)
+    return best + ln(sumExp / idx)
+}
+
+internal fun logLikelihood(x: Double, y: Double, stops: List<StopReading>): Double {
+    val count = stops.size
+    val stopXs = DoubleArray(count) { stops[it].x }
+    val stopYs = DoubleArray(count) { stops[it].y }
+    val rssi = DoubleArray(count) { stops[it].rssiDbm ?: Double.NaN }
+    return logLikelihood(pointGeometry(x, y, stopXs, stopYs), rssi, DoubleArray(LIKELIHOOD_SCRATCH_SIZE))
+}
+
+internal fun locateDeskWithGrid(
+    desks: List<DeskSpot>,
+    deskGeoms: List<PointGeometry>,
+    outsideLogs: DoubleArray,
+    deskPrior: Double,
+    rssi: DoubleArray,
+    scratch: DoubleArray,
+): DeskEstimate? {
+    if (desks.isEmpty()) return null
+    val inRoom = DoubleArray(desks.size) { logLikelihood(deskGeoms[it], rssi, scratch) + deskPrior }
+    var best = Double.NEGATIVE_INFINITY
+    for (v in inRoom) if (v > best) best = v
+    for (v in outsideLogs) if (v > best) best = v
+    var insideSum = 0.0
+    for (v in inRoom) insideSum += exp(v - best)
+    var awaySum = 0.0
+    for (v in outsideLogs) awaySum += exp(v - best)
+    val total = insideSum + awaySum
+    return DeskEstimate(
+        desks.indices.map { i -> DeskChance(desks[i], exp(inRoom[i] - best) / total) }.sortedByDescending { it.chance },
+        awaySum / total,
+    )
 }
 
 internal fun outsideSpots(desks: List<DeskSpot>, stops: List<StopReading>): List<Pair<Double, Double>> {

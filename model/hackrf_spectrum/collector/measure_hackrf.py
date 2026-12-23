@@ -10,9 +10,11 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import queue
 import secrets
 import statistics
 import subprocess
+import threading
 import time
 import zipfile
 from dataclasses import dataclass
@@ -90,30 +92,44 @@ def freq_to_wifi_ch_label(mhz: int) -> str:
     return f"{mhz}MHz"
 
 
+def parse_spectrum_line(
+    line: str,
+    bins: list[list[float]],
+    fstart: int,
+    n_bins: int,
+    bin_mhz: int,
+    step_hz: int,
+) -> bool:
+    if not line.strip():
+        return False
+    parts = line.split(",")
+    if len(parts) < 7:
+        return False
+    first_hz = int(parts[2].strip())
+    last_hz = int(parts[3].strip())
+    step = float(parts[4].strip())
+    values = parts[6:]
+    if abs(step - step_hz) > 1.0 or (last_hz - first_hz) != len(values) * step_hz:
+        raise ValueError(f"HackRF 주파수 구간 불일치: {first_hz}-{last_hz} step={step}")
+    start_mhz = first_hz // 1_000_000
+    added = False
+    for k, raw_val in enumerate(values):
+        cur_mhz = start_mhz + k * bin_mhz
+        idx = (cur_mhz - fstart) // bin_mhz
+        if 0 <= idx < n_bins:
+            val = float(raw_val)
+            if math.isfinite(val):
+                bins[idx].append(val)
+                added = True
+    return added
+
+
 def parse_spectrum(text: str, fstart: int, fend: int, bin_mhz: int) -> list[list[float]]:
     n_bins = (fend - fstart) // bin_mhz
     bins: list[list[float]] = [[] for _ in range(n_bins)]
     step_hz = bin_mhz * 1_000_000
     for line in text.splitlines():
-        if not line.strip():
-            continue
-        parts = line.split(",")
-        if len(parts) < 7:
-            continue
-        first_hz = int(parts[2].strip())
-        last_hz = int(parts[3].strip())
-        step = float(parts[4].strip())
-        values = parts[6:]
-        if abs(step - step_hz) > 1.0 or (last_hz - first_hz) != len(values) * step_hz:
-            raise ValueError(f"HackRF 주파수 구간 불일치: {first_hz}-{last_hz} step={step}")
-        start_mhz = first_hz // 1_000_000
-        for k, raw_val in enumerate(values):
-            cur_mhz = start_mhz + k * bin_mhz
-            idx = (cur_mhz - fstart) // bin_mhz
-            if 0 <= idx < n_bins:
-                val = float(raw_val)
-                if math.isfinite(val):
-                    bins[idx].append(val)
+        parse_spectrum_line(line, bins, fstart, n_bins, bin_mhz, step_hz)
     missing = [i for i, b in enumerate(bins) if not b]
     if missing:
         raise ValueError(f"HackRF 대역 일부가 비었어요 ({len(missing)}/{n_bins} 빈 누락).")
@@ -199,7 +215,109 @@ def summarize_bins(bins: list[list[float]], preset: BandPreset, batches: int) ->
     }
 
 
-def acquire_window(preset: BandPreset, end: float, lna_db: int, vga_db: int, amp: bool) -> dict[str, object]:
+class SweepStream:
+    """Keep a single hackrf_sweep process running across windows instead of respawning every second."""
+
+    def __init__(self, preset: BandPreset, lna_db: int, vga_db: int, amp: bool) -> None:
+        self.preset = preset
+        self.lna_db = lna_db
+        self.vga_db = vga_db
+        self.amp = amp
+        self._proc: subprocess.Popen[bytes] | None = None
+        self._lines: queue.Queue[str | None] = queue.Queue()
+        self._stderr: list[str] = []
+        self._reader: threading.Thread | None = None
+
+    def __enter__(self) -> SweepStream:
+        cmd = [
+            str(SWEEP),
+            "-f",
+            f"{self.preset.fstart}:{self.preset.fend}",
+            "-w",
+            str(self.preset.bin_mhz * 1_000_000),
+            "-l",
+            str(self.lna_db),
+            "-g",
+            str(self.vga_db),
+        ]
+        if self.amp:
+            cmd.extend(["-a", "1"])
+        self._proc = subprocess.Popen(
+            cmd,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        assert self._proc.stdout is not None and self._proc.stderr is not None
+
+        def _read_stdout(pipe: object) -> None:
+            for raw in pipe:  # type: ignore[attr-defined]
+                self._lines.put(raw.decode("ascii", errors="ignore"))
+            self._lines.put(None)
+
+        def _read_stderr(pipe: object) -> None:
+            for raw in pipe:  # type: ignore[attr-defined]
+                self._stderr.append(raw.decode("utf-8", errors="replace").strip())
+
+        self._reader = threading.Thread(target=_read_stdout, args=(self._proc.stdout,), daemon=True)
+        self._reader.start()
+        threading.Thread(target=_read_stderr, args=(self._proc.stderr,), daemon=True).start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._proc is None:
+            return
+        if self._proc.poll() is None:
+            self._proc.terminate()
+            try:
+                self._proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                self._proc.kill()
+                self._proc.wait(timeout=2)
+        self._proc = None
+
+    def collect_until(self, end: float) -> dict[str, object]:
+        n_bins = (self.preset.fend - self.preset.fstart) // self.preset.bin_mhz
+        bins: list[list[float]] = [[] for _ in range(n_bins)]
+        step_hz = self.preset.bin_mhz * 1_000_000
+        lines_read = 0
+        while True:
+            remain = end - time.monotonic()
+            if remain <= 0 and lines_read > 0 and all(bins):
+                break
+            timeout = max(0.05, min(remain, 0.5)) if remain > 0 else 2.0
+            try:
+                line = self._lines.get(timeout=timeout)
+            except queue.Empty:
+                if remain <= 0:
+                    break
+                continue
+            if line is None:
+                err = "\n".join(self._stderr[-5:]).strip()
+                raise RuntimeError(
+                    "HackRF 스트림이 예기치 않게 종료되었습니다."
+                    + (f"\n{err}" if err else "")
+                )
+            if parse_spectrum_line(line, bins, self.preset.fstart, n_bins, self.preset.bin_mhz, step_hz):
+                lines_read += 1
+        missing = [i for i, b in enumerate(bins) if not b]
+        if missing:
+            raise ValueError(f"HackRF 대역 일부가 비었어요 ({len(missing)}/{n_bins} 빈 누락).")
+        sweeps = min(len(b) for b in bins)
+        batches = max(1, sweeps // max(1, self.preset.sweeps_per_batch))
+        return summarize_bins(bins, self.preset, batches)
+
+
+def acquire_window(
+    preset: BandPreset,
+    end: float,
+    lna_db: int,
+    vga_db: int,
+    amp: bool,
+    stream: SweepStream | None = None,
+) -> dict[str, object]:
+    if stream is not None:
+        return stream.collect_until(end)
     n_bins = (preset.fend - preset.fstart) // preset.bin_mhz
     bins: list[list[float]] = [[] for _ in range(n_bins)]
     batches = 0
@@ -337,40 +455,44 @@ def record_session(args: argparse.Namespace, preset: BandPreset) -> None:
             first = utc + timedelta(seconds=start - clock)
             segment = {"started_at": first.isoformat()}
             n_win = seconds // args.window
-            for i in range(n_win):
-                end = start + (i + 1) * args.window
-                band = acquire_window(preset, end, args.lna, args.vga, args.amp)
-                ts = (first + timedelta(seconds=i * args.window)).isoformat()
-                row = {
-                    "timestamp": ts,
-                    "session_id": sid,
-                    "zone_id": args.zone,
-                    "phase": phase,
-                    "scenario": args.scenario,
-                    "window_id": count,
-                    "window_seconds": args.window,
-                    "wifi_scan_count": 0,
-                    **band,
-                }
-                with (folder / "spectrum.jsonl").open("a", encoding="utf-8") as fp:
+            with (
+                SweepStream(preset, args.lna, args.vga, args.amp) as stream,
+                (folder / "spectrum.jsonl").open("a", encoding="utf-8") as fp,
+            ):
+                for i in range(n_win):
+                    end = start + (i + 1) * args.window
+                    band = acquire_window(preset, end, args.lna, args.vga, args.amp, stream=stream)
+                    ts = (first + timedelta(seconds=i * args.window)).isoformat()
+                    row = {
+                        "timestamp": ts,
+                        "session_id": sid,
+                        "zone_id": args.zone,
+                        "phase": phase,
+                        "scenario": args.scenario,
+                        "window_id": count,
+                        "window_seconds": args.window,
+                        "wifi_scan_count": 0,
+                        **band,
+                    }
                     fp.write(encode(row) + "\n")
+                    fp.flush()
 
-                if phase == OFF_PHASE:
-                    off_windows_means.append(band["mean_relative_db"])  # type: ignore[arg-type]
+                    if phase == OFF_PHASE:
+                        off_windows_means.append(band["mean_relative_db"])  # type: ignore[arg-type]
 
-                if i == 0:
-                    if phase == ON_PHASE:
-                        manifest["hotspot_on_at"] = segment["started_at"]
-                    manifest["phases"].append({"phase": phase, "segments": [segment]})  # type: ignore[union-attr]
-                segment["ended_at"] = (first + timedelta(seconds=(i + 1) * args.window)).isoformat()
-                count += 1
+                    if i == 0:
+                        if phase == ON_PHASE:
+                            manifest["hotspot_on_at"] = segment["started_at"]
+                        manifest["phases"].append({"phase": phase, "segments": [segment]})  # type: ignore[union-attr]
+                    segment["ended_at"] = (first + timedelta(seconds=(i + 1) * args.window)).isoformat()
+                    count += 1
 
-                live_txt = describe_live_delta(band, baseline_mean, preset)
-                print(
-                    f"[{phase:11s}] {(i + 1) * args.window:3d}/{seconds:3d}초 | "
-                    f"{band['batches']}묶음 | {live_txt}",
-                    flush=True,
-                )
+                    live_txt = describe_live_delta(band, baseline_mean, preset)
+                    print(
+                        f"[{phase:11s}] {(i + 1) * args.window:3d}/{seconds:3d}초 | "
+                        f"{band['batches']}묶음 | {live_txt}",
+                        flush=True,
+                    )
         manifest["completed"] = True
     finally:
         if count > 0:
@@ -487,7 +609,7 @@ if __name__ == "__main__":
         main()
     except (KeyboardInterrupt, EOFError):
         print("\n측정을 중단했습니다.")
-        raise SystemExit(130)
+        raise SystemExit(130) from None
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(f"측정 실패: {exc}")
-        raise SystemExit(1)
+        raise SystemExit(1) from None

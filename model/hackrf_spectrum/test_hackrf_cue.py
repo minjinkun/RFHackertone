@@ -49,3 +49,27 @@ def test_real_v2_connected_bt_detected_as_wideband_fhss() -> None:
     assert not any(r.is_alert for r in off_res)
     assert any(r.is_alert for r in on_res)
     assert any(r.signal_class == "WIDEBAND_FHSS_CANDIDATE" for r in on_res)
+
+
+def test_score_windows_batch_matches_single_window_and_streaming_parser() -> None:
+    import sys
+
+    sys.path.insert(0, str(BASE / "collector"))
+    from measure_hackrf import parse_spectrum, parse_spectrum_line
+
+    sess = load_zip_file(next(V2_DIR.glob("*corner-active-01*.zip")))
+    off_rows = [r for r in sess.rows if r["phase"] == "HOTSPOT_OFF"]
+    det_single = SpectralCueDetector(use_v2_features=True)
+    det_batch = SpectralCueDetector(use_v2_features=True)
+    det_single.fit_baseline(off_rows[:8])
+    det_batch.fit_baseline(off_rows[:8])
+
+    single = [det_single.score_window(r) for r in sess.rows]
+    batch = det_batch.score_windows(sess.rows)
+    assert batch == single
+
+    line = "2026-12-23,17:39:51,2400000000,2404000000,1000000,20,-60.0,-61.0,-62.0,-63.0"
+    bins: list[list[float]] = [[] for _ in range(4)]
+    assert parse_spectrum_line(line, bins, 2400, 4, 1, 1_000_000) is True
+    assert bins == [[-60.0], [-61.0], [-62.0], [-63.0]]
+    assert parse_spectrum(line, 2400, 2404, 1) == bins

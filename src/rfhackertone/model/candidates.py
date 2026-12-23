@@ -22,6 +22,9 @@ CANDIDATE_NAMES = (
 )
 AVAILABLE_CANDIDATES = (*CANDIDATE_NAMES, "lstm", "persistence")
 FIXED_LIMITS = {"mean_rssi_dbm": -50.0, "occupancy_ratio": 0.70, "burst_count": 15}
+_OCCUPANCY_IDX = FEATURE_NAMES.index("occupancy_ratio")
+_ACTIVE_IDX = FEATURE_NAMES.index("active_bin_ratio")
+_FIXED_CHECKS = tuple((FEATURE_NAMES.index(name), limit) for name, limit in FIXED_LIMITS.items())
 
 
 class CandidateDetector(Protocol):
@@ -38,8 +41,8 @@ class PersistenceDetector:
     @staticmethod
     def duty(values: ArrayLike) -> FloatArray:
         matrix = CalibratedAnomalyDetector._matrix(values)
-        occupied = matrix[:, FEATURE_NAMES.index("occupancy_ratio")]
-        active = matrix[:, FEATURE_NAMES.index("active_bin_ratio")]
+        occupied = matrix[:, _OCCUPANCY_IDX]
+        active = matrix[:, _ACTIVE_IDX]
         if np.any((occupied < 0) | (occupied > active) | (active > 1)):
             raise ValueError("expected 0 <= occupancy_ratio <= active_bin_ratio <= 1")
         # An empty measured mask has no active time.
@@ -74,9 +77,7 @@ class FixedRule:
 
     def _triggers(self, values: ArrayLike) -> NDArray[np.bool_]:
         matrix = CalibratedAnomalyDetector._matrix(values)
-        return np.column_stack(
-            [matrix[:, FEATURE_NAMES.index(name)] > limit for name, limit in FIXED_LIMITS.items()]
-        )
+        return np.column_stack([matrix[:, idx] > limit for idx, limit in _FIXED_CHECKS])
 
     def score_samples(self, values: ArrayLike) -> FloatArray:
         return self._triggers(values).any(axis=1).astype(float)
@@ -166,12 +167,17 @@ class CalibratedNoveltyDetector:
         self._calibration = np.sort(self._raw_scores(calibrate))
         return self
 
-    def _raw_scores(self, values: ArrayLike) -> FloatArray:
+    def _scaled(self, values: ArrayLike) -> FloatArray:
         if self._median is None or self._scale is None or self._estimator is None:
             raise RuntimeError("detector is not fitted")
-        matrix = self._matrix(values)
-        scaled = (matrix - self._median) / self._scale
+        return (self._matrix(values) - self._median) / self._scale
+
+    def _raw_scores_from_scaled(self, scaled: FloatArray) -> FloatArray:
+        assert self._estimator is not None
         return np.asarray(-self._estimator.score_samples(scaled), dtype=np.float64)
+
+    def _raw_scores(self, values: ArrayLike) -> FloatArray:
+        return self._raw_scores_from_scaled(self._scaled(values))
 
     def score_samples(self, values: ArrayLike) -> FloatArray:
         if self._calibration is None:
@@ -179,12 +185,16 @@ class CalibratedNoveltyDetector:
         return percentiles(self._raw_scores(values), self._calibration)
 
     def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]:
-        scores = self.score_samples(values)
-        deviations = np.abs((self._matrix(values) - self._median) / self._scale)
+        if self._calibration is None:
+            raise RuntimeError("detector is not fitted")
+        scaled = self._scaled(values)
+        scores = percentiles(self._raw_scores_from_scaled(scaled), self._calibration)
+        deviations = np.abs(scaled)
+        limit = max(1, top_k)
         return [
             ScoreExplanation(
                 float(score),
-                tuple(FEATURE_NAMES[i] for i in np.argsort(row)[::-1][: max(1, top_k)]),
+                tuple(FEATURE_NAMES[i] for i in np.argsort(row)[::-1][:limit]),
                 None,
                 None,
             )
