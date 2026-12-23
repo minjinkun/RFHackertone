@@ -1,6 +1,7 @@
 """Experimental room-side decision for a HackRF spectrum window."""
 
 from collections.abc import Mapping, Sequence
+from concurrent.futures import Executor
 from typing import Literal
 
 import numpy as np
@@ -81,3 +82,10 @@ class RoomBoundary:
         ):
             return "INSIDE"
         return "INSIDE" if fitted_knn().predict([pair])[0] else "OUTSIDE"
+
+    def score_with(self, detector, row: dict, worker: Executor):
+        """Share one sweep. The stateful anomaly detector stays on the caller's thread."""
+        pending = worker.submit(self.classify, row)
+        cue = detector.score_window(row)
+        side = pending.result()
+        return cue, side if cue.is_alert else None

@@ -1,8 +1,8 @@
 """Native Windows desktop dashboard (Tkinter / PyInstaller PE-ready) for HackRF Pro.
 
-Displays live 2.4 GHz 84-bin spectrum, p95+occupancy ML anomaly score timeline,
-Wi-Fi channel 1..13 probabilities, and automatic handoff status to the team's
-main B backend -> supervisor Android phone (USB ESP32-S3).
+Shares each 10 s sweep between anomaly detection and Wi-Fi room classification.
+Outside alerts stay on the monitor. The backend forwards inside alerts and
+independent FHSS cues to the supervisor Android phone (USB ESP32-S3).
 
 Zero external HTTP dependencies (uses Python stdlib `urllib.request`) so it runs
 directly on Windows Python 3.13 (`numpy`, `scikit-learn`, `tkinter`) and bundles
@@ -24,6 +24,7 @@ import time
 import urllib.error
 import urllib.request
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -41,6 +42,8 @@ COLLECTOR_DIR = THIS_DIR / "collector"
 for extra in (THIS_DIR, COLLECTOR_DIR, BUNDLE_DIR, BUNDLE_DIR / "collector"):
     if extra.is_dir() and str(extra) not in sys.path:
         sys.path.insert(0, str(extra))
+if not getattr(sys, "frozen", False) and str(REPO_ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT / "src"))
 
 import measure_hackrf  # noqa: E402
 from hackrf_cue_model import (  # noqa: E402
@@ -50,6 +53,8 @@ from hackrf_cue_model import (  # noqa: E402
     load_zip_file,
 )
 from measure_hackrf import BAND_BY_NAME, SweepStream  # noqa: E402
+
+from rfhackertone.location.hackrf import RoomBoundary, Side  # noqa: E402
 
 MODEL_VERSION = "rf-hackrf-v2-p95-occ-ml"
 SNAPSHOT_PATH = "/api/v1/dashboard/snapshot"
@@ -349,6 +354,16 @@ def _build_evidence(
     return evidence
 
 
+def _window_state(cue: CueResult, side: Side | None, event_source: str) -> str:
+    if side == "OUTSIDE":
+        return "NORMAL"
+    if cue.is_alert or cue.signal_class == "WIDEBAND_FHSS_CANDIDATE":
+        return "ALERT"
+    # The derive server starts a mobile event for *any* non-NORMAL prediction,
+    # including the first threshold crossing before the detector confirms an alert.
+    return "OBSERVE" if event_source == "model" and cue.score > cue.threshold else "NORMAL"
+
+
 class StdlibBackendPublisher:
     """Zero-dependency HTTP publisher from desktop app to B backend (model or derive mode)."""
 
@@ -373,6 +388,8 @@ class StdlibBackendPublisher:
         self.event_source = "model"
         self.active_session: dict[str, Any] | None = None
         self.active_event: dict[str, Any] | None = None
+        self.outside_active = False
+        self._derived_band: str | None = None
         self.totals: Counter[str] = Counter()
 
     def ensure_started(self, started_at: str) -> None:
@@ -415,40 +432,56 @@ class StdlibBackendPublisher:
         row: dict[str, Any],
         cue: CueResult,
         *,
+        side: Side | None = None,
         base_p95: np.ndarray | None = None,
         base_occ: np.ndarray | None = None,
     ) -> str:
         now = _utc_iso(str(row["timestamp"]))
         self.ensure_started(now)
         disp_score = _display_score(cue.score, cue.threshold)
-        alert_now = cue.is_alert or cue.signal_class == "WIDEBAND_FHSS_CANDIDATE"
-        rf_state = "ALERT" if alert_now else ("OBSERVE" if cue.score > cue.threshold else "NORMAL")
+        rf_state = _window_state(cue, side, self.event_source)
         pred_band = (
             "BLE"
-            if self.event_source != "model" and cue.signal_class == "WIDEBAND_FHSS_CANDIDATE"
+            if self.event_source == "derive"
+            and rf_state == "ALERT"
+            and cue.signal_class == "WIDEBAND_FHSS_CANDIDATE"
             else self.band_name
         )
+        prediction = {
+            "sensor_id": self.sensor_id,
+            "band_name": pred_band,
+            "timestamp": now,
+            "anomaly_score": disp_score,
+            "state": rf_state,
+            "model_version": MODEL_VERSION,
+            "strongest_features": [f"room_{side.lower()}"] if side else [],
+        }
+        batch = [prediction]
+        if self._derived_band and self._derived_band != pred_band:
+            # Derive tracks each band separately. Close the old band without inventing a score.
+            batch.insert(
+                0,
+                dict(
+                    prediction,
+                    band_name=self._derived_band,
+                    state="NORMAL",
+                    anomaly_score=None,
+                    strongest_features=[],
+                ),
+            )
         _, _, counts = _http_json(
             self.base_url,
             "POST",
             PREDICTIONS_PATH,
-            [
-                {
-                    "sensor_id": self.sensor_id,
-                    "band_name": pred_band,
-                    "timestamp": now,
-                    "anomaly_score": disp_score,
-                    "state": rf_state,
-                    "model_version": MODEL_VERSION,
-                }
-            ],
+            batch,
             token=self.token,
         )
-        self.totals["predictions"] += 1
+        self.totals["predictions"] += len(batch)
         if isinstance(counts, dict):
             self.totals.update(counts)
 
         if self.event_source != "model":
+            self._derived_band = pred_band if rf_state == "ALERT" else None
             return rf_state
 
         if rf_state == "ALERT":
@@ -489,6 +522,11 @@ class StdlibBackendPublisher:
                 ),
                 "evidence": _build_evidence(row, cue, base_p95, base_occ),
             }
+            if side == "INSIDE":
+                event_payload["explanation"] = (
+                    "시험장 내부 추정 (INSIDE) · " + event_payload["explanation"]
+                )
+                event_payload["reason_codes"].append("ROOM_INSIDE")
             _http_json(
                 self.base_url,
                 "POST",
@@ -507,7 +545,12 @@ class StdlibBackendPublisher:
             self.totals["event_upsert"] += 1
             self.active_event = event_payload
         elif self.active_event is not None:
-            self._close_event(now, "이상 신호가 기준선 아래로 내려가 추적을 종료했습니다.")
+            reason = (
+                "시험장 외부 신호로 추정되어 추적을 종료했습니다."
+                if side == "OUTSIDE"
+                else "이상 신호가 기준선 아래로 내려가 추적을 종료했습니다."
+            )
+            self._close_event(now, reason)
         return rf_state
 
     def _close_event(self, end_ts: str, reason: str, tag: str = "event_closed") -> None:
@@ -552,6 +595,44 @@ class StdlibBackendPublisher:
             finished = dict(self.active_session, status="FINISHED")
             _http_json(self.base_url, "PUT", SESSION_PATH, {"session": finished}, token=self.token)
             self.active_session = finished
+
+
+def process_window(
+    row: dict[str, Any],
+    det: SpectralCueDetector,
+    boundary: RoomBoundary | None,
+    worker: ThreadPoolExecutor,
+    pub: StdlibBackendPublisher,
+) -> dict[str, Any]:
+    """One live or replay window, one anomaly update, one server request for scores."""
+    if boundary is None:
+        cue, side = det.score_window(row), None
+    else:
+        cue, side = boundary.score_with(det, row, worker)
+        # The detector holds ALERT for one quiet window. A fading outside signal can
+        # look like weak Wi-Fi or FHSS in that window. Don't open a new event for it.
+        if pub.outside_active and cue.is_alert and cue.score <= cue.threshold:
+            side = "OUTSIDE"
+        elif cue.signal_class != "NARROWBAND_WIFI_CANDIDATE":
+            side = None
+    pub.outside_active = side == "OUTSIDE"
+
+    try:
+        state = pub.publish_window(
+            row, cue, side=side, base_p95=det._base_p95, base_occ=det._base_occ
+        )
+        status = "서버 전송 성공"
+    except RuntimeError as exc:
+        state = _window_state(cue, side, pub.event_source)
+        status = f"서버 전송 실패: {exc}"
+    return {
+        "type": "window",
+        "row": row,
+        "cue": cue,
+        "side": side,
+        "rf_state": state,
+        "send_status": status,
+    }
 
 
 # --- Tkinter Native Dashboard UI ---------------------------------------------
@@ -775,6 +856,8 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
             sensor_id=cfg.sensor_id,
             mode="REPLAY" if mode == "replay" else "LIVE",
         )
+        worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="room-side")
+        boundary = None
         try:
             if mode == "replay":
                 demo_zip = find_demo_zip()
@@ -784,6 +867,7 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                 sess = load_zip_file(demo_zip)
                 off_rows = [r for r in sess.rows if r["phase"] == "HOTSPOT_OFF"]
                 det.fit_baseline(off_rows[:8])
+                boundary = RoomBoundary(off_rows[:8], CHANNEL_MASKS)
                 ui_queue.put({
                     "type": "baseline_ready",
                     "threshold": det.threshold,
@@ -794,20 +878,7 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                     if stop_event.is_set():
                         break
                     row_copy = dict(row, timestamp=_utc_iso())
-                    cue = det.score_window(row_copy)
-                    send_status = "서버 전송 성공"
-                    try:
-                        rf_state = pub.publish_window(row_copy, cue, base_p95=det._base_p95, base_occ=det._base_occ)
-                    except RuntimeError as exc:
-                        rf_state = "ALERT" if (cue.is_alert or cue.signal_class == "WIDEBAND_FHSS_CANDIDATE") else "NORMAL"
-                        send_status = f"서버 전송 실패: {exc}"
-                    ui_queue.put({
-                        "type": "window",
-                        "row": row_copy,
-                        "cue": cue,
-                        "rf_state": rf_state,
-                        "send_status": send_status,
-                    })
+                    ui_queue.put(process_window(row_copy, det, boundary, worker, pub))
                     time.sleep(1.0)
             else:
                 sweep_path = find_hackrf_sweep()
@@ -849,6 +920,13 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                             })
                             if len(baseline_rows) >= cfg.baseline_windows:
                                 det.fit_baseline(baseline_rows)
+                                if cfg.window_s == 10:
+                                    boundary = RoomBoundary(baseline_rows, CHANNEL_MASKS)
+                                else:
+                                    ui_queue.put({
+                                        "type": "log",
+                                        "text": "안팎 분류는 10초 창에서만 지원됩니다. 기존 이상 탐지를 유지합니다.",
+                                    })
                                 ui_queue.put({
                                     "type": "baseline_ready",
                                     "threshold": det.threshold,
@@ -856,23 +934,11 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                                     "text": f"정상 기준선 확정 (임계값={det.threshold:.2f}) — 실시간 이상 탐지 시작!",
                                 })
                             continue
-                        cue = det.score_window(row)
-                        send_status = "메인 서버 -> 감독관 폰 전송됨"
-                        try:
-                            rf_state = pub.publish_window(row, cue, base_p95=det._base_p95, base_occ=det._base_occ)
-                        except RuntimeError as exc:
-                            rf_state = "ALERT" if (cue.is_alert or cue.signal_class == "WIDEBAND_FHSS_CANDIDATE") else "NORMAL"
-                            send_status = f"서버 전송 실패: {exc}"
-                        ui_queue.put({
-                            "type": "window",
-                            "row": row,
-                            "cue": cue,
-                            "rf_state": rf_state,
-                            "send_status": send_status,
-                        })
+                        ui_queue.put(process_window(row, det, boundary, worker, pub))
         except Exception as exc:
             ui_queue.put({"type": "error", "text": str(exc)})
         finally:
+            worker.shutdown()
             with contextlib.suppress(Exception):
                 pub.finish()
             ui_queue.put({"type": "stopped"})
@@ -1081,23 +1147,33 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                 row = ev["row"]
                 cue: CueResult = ev["cue"]
                 rf_state: str = ev["rf_state"]
+                side: Side | None = ev["side"]
                 state_data["cur_p95"] = row.get("p95_relative_db")
                 state_data["scores"].append((cue.score, rf_state == "ALERT"))
                 state_data["probs"] = cue.channel_probs
                 state_data["top_ch"] = cue.top_channel
-                if rf_state == "ALERT":
+                if side == "OUTSIDE":
+                    banner.configure(bg="#172554")
+                    banner_title.configure(
+                        bg="#172554", fg=CYAN,
+                        text=f"시험장 외부 추정 (OUTSIDE) · 2.4GHz ch{cue.top_channel} · 모바일 경고 제외",
+                    )
+                    banner_sub.configure(bg="#172554", text=f"점수 {cue.score:.2f} / 임계값 {cue.threshold:.2f} | {ev['send_status']}")
+                    cue_lbl.configure(fg=CYAN, text="외부 신호 · ESP32 탐색 요청 없음")
+                elif rf_state == "ALERT":
                     is_fhss = cue.signal_class == "WIDEBAND_FHSS_CANDIDATE"
                     banner.configure(bg="#450a0a")
                     if is_fhss:
                         banner_title.configure(bg="#450a0a", fg="#fca5a5", text="이상 신호 감지! 2.4GHz 광대역 FHSS (블루투스 패턴)")
-                        cue_lbl.configure(fg=AMBER, text=f"ESP32 자동 전환: BLE (B1) | {ev['send_status']}")
+                        cue_lbl.configure(fg=AMBER, text=f"BLE 탐색 제안 (B1) | {ev['send_status']}")
                     else:
+                        label = "시험장 내부 추정 (INSIDE)" if side == "INSIDE" else "이상 신호 감지"
                         banner_title.configure(
                             bg="#450a0a",
                             fg="#fca5a5",
-                            text=f"이상 신호 감지! 2.4GHz ch{cue.top_channel} (확률 {cue.top_channel_prob * 100:.0f}%)",
+                            text=f"{label} · 2.4GHz ch{cue.top_channel} (확률 {cue.top_channel_prob * 100:.0f}%)",
                         )
-                        cue_lbl.configure(fg=RED, text=f"ESP32 자동 전환: Wi-Fi 핫스팟 (B0 · ch{cue.top_channel}) | {ev['send_status']}")
+                        cue_lbl.configure(fg=RED, text=f"Wi-Fi 탐색 제안 (B0 · ch{cue.top_channel}) | {ev['send_status']}")
                     banner_sub.configure(bg="#450a0a", text=f"점수 {cue.score:.2f} / 임계값 {cue.threshold:.2f} | {ev['send_status']}")
                 else:
                     banner.configure(bg="#052e16")
@@ -1105,7 +1181,7 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                     banner_sub.configure(bg="#052e16", text=f"점수 {cue.score:.2f} / 임계값 {cue.threshold:.2f} | {ev['send_status']}")
                     cue_lbl.configure(fg=CYAN, text=f"ESP32 대기 (최근 최유력 ch{cue.top_channel}) | {ev['send_status']}")
                 append_log(
-                    f"[{rf_state}] score={cue.score:.2f}/{cue.threshold:.2f} ch{cue.top_channel}({cue.top_channel_prob * 100:.0f}%) | {ev['send_status']}"
+                    f"[{side or rf_state}] score={cue.score:.2f}/{cue.threshold:.2f} ch{cue.top_channel}({cue.top_channel_prob * 100:.0f}%) | {ev['send_status']}"
                 )
                 dirty = True
             elif kind == "error":

@@ -20,7 +20,7 @@ if "%BIN_DIR%"=="" if exist "%USERPROFILE%\Downloads\RF_Measure\bin\hackrf_sweep
 set "ADD_BIN="
 if not "%BIN_DIR%"=="" (
   echo [정보] HackRF 바이너리 번들 포함: %BIN_DIR%
-  set "ADD_BIN=--add-data %BIN_DIR%;bin"
+  set ADD_BIN=--add-data "%BIN_DIR%;bin"
 ) else (
   echo [주의] hackrf_sweep.exe를 찾지 못해 실행 시 자동 탐색 모드로 빌드합니다.
 )
@@ -31,7 +31,7 @@ if exist "server.txt" (
   set "ADD_SERVER=--add-data server.txt;."
 ) else (
   echo [안내] server.txt가 없습니다. 서버 주소 무입력 자동 연결을 원하면
-  echo        이 폴더에 server.txt를 만들고 1줄: 서버URL, 2줄: 토큰(선택)을 적은 뒤 다시 빌드하세요.
+  echo        이 폴더의 server.txt 첫 줄에 서버 URL을 적고 다시 빌드하세요. 토큰은 선택 사항입니다.
 )
 
 echo.
@@ -44,6 +44,7 @@ python -m PyInstaller ^
   --name RFHackertone_Monitor ^
   --paths . ^
   --paths collector ^
+  --paths "..\..\src" ^
   --add-data "measured_v2;measured_v2" ^
   %ADD_BIN% ^
   %ADD_SERVER% ^
