@@ -181,7 +181,10 @@ fun NyangiApp(
             // 앱이 꺼졌다 켜지면 재던 값은 남지 않으므로 감독 화면으로 돌아간다.
             SURVEY -> if (survey == null || layout == null) LaunchedEffect(Unit) { delay(1_000); close() } else {
                 Column(whole) {
-                    SurveyScreen(layout, survey, waiting, actions::measureStop, actions::recheckSurvey, { actions.endSurvey(); close() }, close, Modifier.weight(1f))
+                    val end = { actions.endSurvey(); close() }
+                    val walk = survey.walk
+                    if (walk != null) WalkScreen(layout, survey, walk, waiting, actions::startWalk, actions::finishWalk, actions::prepareWalk, actions::recheckSurvey, end, close, Modifier.weight(1f))
+                    else SurveyScreen(layout, survey, waiting, actions::measureStop, actions::recheckSurvey, end, close, Modifier.weight(1f), onWalk = { actions.prepareWalk() })
                     if (board != null) BoardBar(board) { page = BOARD_FROM_SURVEY }
                 }
             }

@@ -1,6 +1,7 @@
 package com.nyangi.proctor
 
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.core.content.edit
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -19,6 +20,8 @@ import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.SurveyState
+import com.nyangi.proctor.core.WalkPhase
+import com.nyangi.proctor.core.WalkState
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
@@ -42,9 +45,17 @@ import com.nyangi.proctor.data.Summary
 import com.nyangi.proctor.data.SystemInfo
 import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.exampleScale
+import com.nyangi.proctor.data.Heard
+import com.nyangi.proctor.data.StepSource
+import com.nyangi.proctor.data.WalkRecord
 import com.nyangi.proctor.data.findDevices
+import com.nyangi.proctor.data.locate
+import com.nyangi.proctor.data.toJson
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
+import com.nyangi.proctor.route.Step
+import com.nyangi.proctor.route.WalkPath
+import com.nyangi.proctor.route.walkStops
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
 import java.io.File
@@ -55,6 +66,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -77,6 +89,9 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 
+/** 지나갈 곳에 이만큼(m) 다가가면 지난 것으로 본다. */
+private const val NEAR_M = .7
+
 class AppViewModel(
     private val saved: SharedPreferences,
     val camera: PhotoCamera,
@@ -87,6 +102,9 @@ class AppViewModel(
     private val meter: SignalMeter? = null,
     /** 화면에 보여 줄 ESP32 감시. 보통 [meter]와 같은 것이다. */
     val board: BoardWatch? = null,
+    private val stepping: StepSource? = null,
+    /** 걸으면서 잰 기록을 이름과 함께 남긴다. */
+    private val keepWalk: (String, String) -> Unit = { _, _ -> },
     /** 앱에 처음부터 들어 있는 강의실. */
     private val known: List<SavedRoom> = emptyList(),
     /** 앱에 넣어 둔 서버 주소. 있으면 주소를 묻지 않고 바로 연결한다. */
@@ -272,6 +290,7 @@ class AppViewModel(
     private var surveying: Job? = null
     private var scanning: Job? = null
     private var measuring: Job? = null
+    private var walkPath: WalkPath? = null
 
     override fun startSurvey(stops: List<GridPoint>) {
         endSurvey()
@@ -309,6 +328,67 @@ class AppViewModel(
             _survey.update { it?.copy(measured = soFar.keys, measuring = null, startedAt = null, devices = devices) }
         }
     }
+
+    override fun prepareWalk(backOpen: Boolean) {
+        val layout = _setup.value.layout ?: return
+        val stops = layout.walkStops(backOpen) ?: return
+        if (stepping?.available != true) return _survey.update { it?.copy(error = "이 휴대폰에는 걸음을 셀 센서가 없습니다. 번호마다 멈춰서 재 주세요.") }
+        val path = WalkPath(layout, stops)
+        if (path.points.size < 2) return _survey.update { it?.copy(error = "이 구조도에서는 걸을 길을 만들 수 없습니다. 통로를 확인해 주세요.") }
+        startSurvey(stops)
+        walkPath = path
+        _survey.update { it?.copy(walk = WalkState(path.points, path.meters, backOpen)) }
+    }
+
+    override fun startWalk() {
+        val now = _survey.value ?: return
+        val (meter, stepping, path) = Triple(meter ?: return, stepping ?: return, walkPath ?: return)
+        if (now.walk?.phase != WalkPhase.READY || now.problem != null) return
+        val layout = _setup.value.layout ?: return
+        val steps = mutableListOf<Step>()
+        val heard = mutableListOf<Heard>()
+        val startMs = SystemClock.elapsedRealtime()
+        val name = "walk-${clock()}"
+        _survey.update { it?.copy(walk = it.walk?.copy(phase = WalkPhase.WALKING, position = path.points.first()), measured = setOf(0), error = null) }
+
+        suspend fun work(finished: Boolean) {
+            val record = WalkRecord(startMs, steps.toList(), heard.toList())
+            val result = withContext(Dispatchers.Default) {
+                layout.locate(path, record, finished, clock(), meter::reading).also { keepWalk(name, record.toJson(layout, path, it)) }
+            }
+            val walked = result.track.meters.lastOrNull() ?: 0.0
+            _survey.update { s ->
+                s?.copy(
+                    devices = result.devices, error = result.error,
+                    measured = if (finished) s.stops.indices.toSet() else path.stopMeters.indices.filter { path.stopMeters[it] <= walked + NEAR_M }.toSet(),
+                    walk = s.walk?.copy(
+                        phase = if (finished) WalkPhase.DONE else s.walk.phase,
+                        position = path.pointAt(walked), walkedM = walked, steps = record.steps.size, spots = result.spots,
+                    ),
+                )
+            }
+        }
+        measuring = viewModelScope.launch {
+            val listening = listOf(
+                launch { stepping.steps.collect { steps += it } },
+                launch { meter.heard.collect { heard += it } },
+            )
+            val following = launch {
+                while (true) {
+                    delay(1_000)
+                    work(finished = false)
+                }
+            }
+            _survey.first { it?.walk?.phase != WalkPhase.WALKING }
+            following.cancelAndJoin()
+            // 마지막 걸음과 신호는 조금 늦게 온다.
+            delay(300)
+            listening.forEach { it.cancel() }
+            work(finished = true)
+        }
+    }
+
+    override fun finishWalk() = _survey.update { s -> if (s?.walk?.phase == WalkPhase.WALKING) s.copy(walk = s.walk.copy(phase = WalkPhase.WORKING)) else s }
 
     override fun endSurvey() {
         measuring?.cancel()

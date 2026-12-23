@@ -83,6 +83,8 @@ data class Walk(
     val current: Int? = null,
     /** 재는 중이면 지점마다 잰 것, 지금, 남은 것을 다르게 그린다. */
     val surveying: Boolean = false,
+    /** 걸으면서 재는 동안 감독관이 있는 자리. */
+    val here: GridPoint? = null,
 )
 
 /** 급한 것이 나중에 그려져 위로 오게 뒤에서부터 늘어놓는다. */
@@ -151,6 +153,7 @@ fun SeatMap(
                 val seats = desks.flatMap { d -> List(d.seats) { g.seat(d, it).center } }
                 drawStops(plan, plan.stops.map(g::walk), spots.mapNotNull { it.place.center?.let(g::point) }, seats, text)
             }
+            walk?.here?.let(g::walk)?.let { drawCircle(Night, 9.dp.toPx(), it); drawCircle(Bright, 6.dp.toPx(), it) }
             for (spot in spots) drawEstimate(g, spot)
             // 범위의 선과 십자가 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
             for (desk in desks) drawNames(g, desk, text, name(desk), spots.mapNotNull { it.place.center?.let(g::point) }, spot(desk))

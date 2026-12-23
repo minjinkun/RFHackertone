@@ -2,6 +2,7 @@ package com.nyangi.proctor.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -25,12 +26,14 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 /** 0.1초마다 하나씩 20초 */
 const val BOARD_HISTORY = 200
+private const val MEDIAN_MS = 250
 private const val MEASURE_TICKS = SurveyState.SECONDS * 10
 
 /** 한 거리에서 잰 세기(dBm). [low]와 [high] 사이에 가운데 80%가 들어간다. */
@@ -129,10 +132,19 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
         return ZoneMeasurement(
             zoneId, startedAt, MEASURE_TICKS * 100L, 0,
             if (found == null) SignalKind.entries.toSet() else setOf(SignalKind.BLE),
-            listOfNotNull(found?.let {
-                DeviceReading(keys.keyOf(SignalKind.WIFI_AP, ssid), SignalKind.WIFI_AP, ssid, it.median.toDouble(), heard.filterNotNull().max(), heard.count { rssi -> rssi != null }, emptyList())
-            }),
+            listOfNotNull(found?.let { reading(heard.filterNotNull()) }),
         )
+    }
+
+    override fun reading(rssiDbm: List<Int>): DeviceReading? {
+        val ssid = target.ssid
+        val median = strengthOf(rssiDbm)?.median ?: return null
+        return DeviceReading(keys.keyOf(SignalKind.WIFI_AP, ssid), SignalKind.WIFI_AP, ssid, median.toDouble(), rssiDbm.max(), rssiDbm.size, emptyList())
+    }
+
+    /** 보드 값은 0.25초의 가운데값이라 그 가운데쯤의 시각으로 본다. */
+    override val heard = board.state.mapNotNull { state ->
+        state.now?.takeIf { it.ssid == null || it.ssid == target.ssid }?.let { Heard(SystemClock.elapsedRealtime() - it.heardMsAgo - MEDIAN_MS / 2, it.rssiDbm) }
     }
 
     override fun aim(target: BoardTarget) {

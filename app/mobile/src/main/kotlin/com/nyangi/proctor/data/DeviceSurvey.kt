@@ -12,11 +12,13 @@ import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.place.placeOf
 import com.nyangi.proctor.route.metersOf
 import com.nyangi.proctor.scan.DeskSpot
+import com.nyangi.proctor.scan.DeviceReading
 import com.nyangi.proctor.scan.PositionM
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
 import com.nyangi.proctor.scan.locateDevices
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** 신호를 재는 장치. [BoardWatch]가 ESP32로 재고, 시험에서는 가짜로 바꾼다. */
 interface SignalMeter {
@@ -27,6 +29,12 @@ interface SignalMeter {
 
     /** [SurveyState.SECONDS]초 동안 잰다. 제대로 못 들었으면 [ZoneMeasurement.unmeasured]에 모든 신호가 들어 있다. */
     suspend fun measure(zoneId: String): ZoneMeasurement
+
+    /** 걷는 동안 이어서 듣는 세기. */
+    val heard: Flow<Heard> get() = emptyFlow()
+
+    /** 한 구간에서 들은 세기를 하나로 묶는다. */
+    fun reading(rssiDbm: List<Int>): DeviceReading? = null
 }
 
 /** 기기 하나마다 계산이 길어서 세게 들린 것만 구한다. */

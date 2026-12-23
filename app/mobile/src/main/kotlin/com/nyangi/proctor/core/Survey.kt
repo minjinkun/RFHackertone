@@ -13,6 +13,24 @@ enum class MeterProblem {
     NO_HOTSPOT,
 }
 
+enum class WalkPhase { READY, WALKING, /** 걸은 길 전체로 다시 계산하는 중 */ WORKING, DONE }
+
+/** 멈추지 않고 걸으며 재는 일. 지나갈 곳은 [SurveyState.stops], 지나온 곳은 [SurveyState.measured]다. */
+data class WalkState(
+    /** 꺾이는 곳까지 모두 든 길. */
+    val route: List<GridPoint>,
+    val meters: Double,
+    /** 맨 뒷줄 뒤로 지나갈 수 있는지. */
+    val backOpen: Boolean = true,
+    val phase: WalkPhase = WalkPhase.READY,
+    /** 걸음으로 어림한 감독관의 자리. */
+    val position: GridPoint? = null,
+    val walkedM: Double = 0.0,
+    val steps: Int = 0,
+    /** 신호를 들은 구간의 수. */
+    val spots: Int = 0,
+)
+
 /** ESP32를 꽂은 휴대폰을 들고 정해진 지점을 돌며 핫스팟의 위치를 찾는 일의 진행 상태. */
 data class SurveyState(
     /** 잴 지점. 측정 경로의 번호 순서와 같다. */
@@ -28,6 +46,8 @@ data class SurveyState(
     val problem: MeterProblem? = null,
     /** 방금 실패한 이유. 다시 재면 사라진다. */
     val error: String? = null,
+    /** 멈춰서 재는 동안에는 null. */
+    val walk: WalkState? = null,
 ) {
     /** 다음에 갈 지점. 모두 쟀으면 null. */
     val next get() = stops.indices.firstOrNull { it !in measured }

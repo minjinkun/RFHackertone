@@ -25,6 +25,10 @@ import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SurveyState
+import com.nyangi.proctor.core.WalkPhase
+import com.nyangi.proctor.core.WalkState
+import com.nyangi.proctor.route.WalkPath
+import com.nyangi.proctor.route.walkStops
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -51,6 +55,40 @@ class SurveyTest {
         override fun measureStop(stop: Int) { calls += "measure $stop"; survey = survey?.copy(measuring = stop, startedAt = Samples.now) }
         override fun recheckSurvey() { calls += "recheck" }
         override fun endSurvey() { calls += "end"; survey = null }
+        override fun prepareWalk(backOpen: Boolean) { calls += "walk $backOpen"; survey = walking(WalkPhase.READY, backOpen) }
+        override fun startWalk() { calls += "go"; survey = walking(WalkPhase.WALKING) }
+        override fun finishWalk() { calls += "finish"; survey = walking(WalkPhase.DONE) }
+    }
+
+    private fun walking(phase: WalkPhase, backOpen: Boolean = true): SurveyState {
+        val path = WalkPath(Samples.large, Samples.large.walkStops(backOpen)!!)
+        val found = if (phase == WalkPhase.READY) emptyList() else Samples.survey.devices.take(1)
+        val passed = when (phase) { WalkPhase.READY -> emptySet(); WalkPhase.WALKING -> setOf(0); else -> path.stops.indices.toSet() }
+        return SurveyState(path.stops, passed, devices = found, walk = WalkState(path.points, path.meters, backOpen, phase, path.pointAt(5.0), 5.0, 9, 4))
+    }
+
+    @Test
+    fun `걸으면서 재기는 시작과 종료만 누른다`() {
+        survey = SurveyState(Samples.survey.stops)
+        openApp(Samples.alert)
+        compose.onNodeWithText("재기 0/6").performClick()
+        compose.onNodeWithText("걸으면서 재기").performClick()
+        shoot("walk-ready")
+        compose.onNodeWithText("뒤가 막힘").performClick()
+        shoot("walk-ready-back")
+        compose.onNodeWithText("뒤가 뚫림").performClick()
+        compose.onNodeWithText("측정 시작").performClick()
+        compose.onNodeWithText("아직 임시 위치입니다", substring = true).assertExists()
+        shoot("walk-walking")
+        survey = survey!!.copy(problem = MeterProblem.NO_HOTSPOT)
+        compose.onNodeWithText("지금 핫스팟이 들리지 않습니다", substring = true).assertExists()
+        survey = survey!!.copy(problem = null)
+        compose.onNodeWithText("측정 종료").performClick()
+        shoot("walk-done")
+        assertEquals(listOf("walk true", "walk false", "walk true", "go", "finish"), calls)
+        survey = survey!!.copy(problem = MeterProblem.UNPLUGGED, walk = survey!!.walk!!.copy(phase = WalkPhase.READY))
+        compose.onNodeWithText("ESP32를 꽂아 주세요").assertExists()
+        compose.onNodeWithText("측정 시작").assertDoesNotExist()
     }
 
     @OptIn(ExperimentalRoborazziApi::class)
