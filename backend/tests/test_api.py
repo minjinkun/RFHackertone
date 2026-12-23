@@ -67,6 +67,24 @@ def predict(client, state="NORMAL", offset=0.0, **extra):
     assert response.status_code == 200, response.text
 
 
+def test_dashboard_root_and_assets_served_when_built(tmp_path):
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text("<!doctype html><title>RF Dashboard</title>", encoding="utf-8")
+    (dist / "assets" / "app.js").write_text("console.log('ok')", encoding="utf-8")
+    settings = Settings(db_path=str(tmp_path / "rf.sqlite3"), dashboard_dir=str(dist))
+    with serve(settings) as c:
+        root = c.get("/")
+        assert root.status_code == 200
+        assert "RF Dashboard" in root.text
+        asset = c.get("/assets/app.js")
+        assert asset.status_code == 200
+        assert "console.log('ok')" in asset.text
+        missing = c.get("/nope")
+        assert missing.status_code == 404
+        assert missing.json()["error"]["code"] == "NOT_FOUND"
+
+
 def test_snapshot_contract_and_headers(client):
     response = client.get(SNAPSHOT_URL)
     check(SNAPSHOT, response.json(), "snapshot")

@@ -21,6 +21,7 @@ class Settings:
     # model: A가 보내는 event_upsert, event_closed만 기록한다.
     event_source: str = "derive"
     ingest_token: str | None = None
+    dashboard_dir: str | None = None
     cors_origins: tuple[str, ...] = ()
     heartbeat_s: float = 5.0
     # 이 시간 동안 센서 데이터가 없으면 STALE, OFFLINE으로 바꾼다.
@@ -57,6 +58,7 @@ class Settings:
             demo=demo,
             event_source="model" if demo else env.get("RF_EVENT_SOURCE", "derive"),
             ingest_token=env.get("RF_INGEST_TOKEN") or None,
+            dashboard_dir=env.get("RF_DASHBOARD_DIR") or None,
             cors_origins=tuple(o.strip() for o in origins.split(",") if o.strip()),
             sensor_stale_s=float(env.get("RF_SENSOR_STALE_S", "5")),
             sensor_offline_s=float(env.get("RF_SENSOR_OFFLINE_S", "30")),
