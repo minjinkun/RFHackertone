@@ -13,6 +13,7 @@ import com.nyangi.proctor.core.LocationResult
 import com.nyangi.proctor.core.LocationSource
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.PhotoCamera
+import com.nyangi.proctor.core.Pin
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SavedRoom
@@ -44,6 +45,7 @@ import com.nyangi.proctor.data.exampleScale
 import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
+import com.nyangi.proctor.place.withPins
 import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
@@ -102,6 +104,9 @@ class AppViewModel(
     val setup: StateFlow<SetupState> = _setup.asStateFlow()
 
     private val source = MutableStateFlow<MonitorSource?>(null)
+
+    /** 이벤트마다 직접 재어 붙인 자리. 예시를 보는 동안 붙인 것은 저장하지 않는다. */
+    private val pins = MutableStateFlow(emptyList<Pin>())
     private var receiving: Job? = null
     private var taking: Job? = null
     private var finding: Job? = null
@@ -112,7 +117,9 @@ class AppViewModel(
     val monitor: StateFlow<MonitorState?> = source.flatMapLatest { source ->
         if (source == null) return@flatMapLatest flowOf(null)
         val layout = setup.map { it.layout }.distinctUntilChanged()
-        combine(source.feed, layout, everySecond) { feed, room, _ -> feed.toState(room, clock()) }
+        combine(source.feed, layout, pins, everySecond) { feed, room, pins, _ ->
+            feed.toState(room, clock()).run { copy(places = places.withPins(pins, room, snapshot)) }
+        }
     }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
     init {
@@ -321,7 +328,23 @@ class AppViewModel(
         surveying?.cancel()
     }
 
+    override fun pinDevice(eventId: String, key: String) {
+        val layout = _setup.value.layout ?: return
+        val place = _survey.value?.devices?.find { it.key == key }?.place?.takeIf { it.center != null } ?: return
+        val offset = source.value?.feed?.value?.clockOffset ?: 0
+        val pin = Pin(eventId, place.copy(measuredAt = place.measuredAt?.plus(offset), pinned = true), layout, clock() + offset)
+        changePins { pins -> (pins.filter { it.eventId != eventId } + pin).takeLast(MAX_PINS) }
+    }
+
+    override fun unpin(eventId: String) = changePins { pins -> pins.filter { it.eventId != eventId } }
+
+    private fun changePins(change: (List<Pin>) -> List<Pin>) {
+        val now = pins.updateAndGet(change)
+        if (source.value?.feed?.value?.mode == SourceMode.SERVER) saved.edit { putString(PINS, Json.encodeToString(now)) }
+    }
+
     override fun useExample() {
+        pins.value = emptyList()
         saved.edit { remove(SERVER) }
         shareWith(null)
         receive(ExampleSource(readExample, clock))
@@ -334,6 +357,7 @@ class AppViewModel(
     /** 주소를 저장하지 않고 연결만 한다. 넣어 둔 주소를 저장하면 앱을 새 주소로 바꿔 깔아도 옛 주소로 간다. */
     private fun connect(address: String): Boolean {
         val url = serverUrl(address)
+        pins.value = saved.read<List<Pin>>(PINS).orEmpty()
         shareWith(url)
         receive(if (url == null) NoSource("서버 주소를 확인해 주세요. 예: 192.168.0.10:8000", clock()) else ServerSource(url, clock = clock))
         return url != null
@@ -370,7 +394,9 @@ class AppViewModel(
         const val ROOMS = "rooms"
         const val DELETED = "deleted"
         const val SERVER = "server"
+        const val PINS = "pins"
         const val MAX_PHOTOS = 6
+        const val MAX_PINS = 50
         const val MAX_COUNT = 20
     }
 }
