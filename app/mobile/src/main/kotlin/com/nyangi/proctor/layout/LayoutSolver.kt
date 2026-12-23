@@ -1,5 +1,7 @@
 package com.nyangi.proctor.layout
 
+import java.util.Optional
+import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.ln
@@ -52,19 +54,43 @@ object LayoutSolver {
     /** 보통 책상의 fuzz. 책상을 많이 놓을수록 이득이나 손해가 되지 않게 뺀다. */
     private const val USUAL_FUZZ = -7.0
 
+    /** 상자를 흔드는 정도. 초점거리로 나눈 값이고, 모델이 상자를 잡을 때의 오차쯤이다. */
+    private const val SHAKE = 0.002
+
     private const val IMPOSSIBLE = 1e9
 
     /**
      * rows나 cols가 null이면 그쪽 수는 스스로 정한다. 보이는 것보다 많이 주면 모자란 만큼을 빈 줄이나 빈 칸으로 채운다.
      * 책상이 모자라 풀 수 없으면 null을 돌려준다.
-     * 계산하는 동안 checkpoint를 자주 부른다. 그만두려면 거기서 예외를 던진다.
+     * 계산하는 동안 checkpoint를 자주, 여러 스레드에서 부른다. 그만두려면 거기서 예외를 던진다.
+     *
+     * 상자가 몇 픽셀만 달라도 칸 하나를 놓칠 때가 있다. 그래서 상자를 조금씩 흔들며 [tries]번 풀고
+     * 나머지와 가장 많이 일치하는 답을 고른다.
      */
     fun solve(
         poses: List<PhotoPose>,
         sightings: List<Sighting>,
         rows: Int?,
         cols: Int?,
+        tries: Int = 7,
         checkpoint: () -> Unit = {},
+    ): LayoutSolution? {
+        val random = Random(1)
+        fun shake() = random.nextGaussian() * SHAKE
+        val shaken = List(tries) { i ->
+            if (i == 0) sightings else sightings.map { it.copy(left = it.left + shake(), right = it.right + shake(), top = it.top + shake()) }
+        }
+        val answers = shaken.parallelStream().map { Optional.ofNullable(solveOnce(poses, it, rows, cols, checkpoint)) }.toArray()
+            .mapNotNull { (it as Optional<*>).orElse(null) as LayoutSolution? }
+        return answers.maxByOrNull { a -> answers.sumOf { b -> a.cells.indices.count { a.cells[it] != null && a.cells[it] == b.cells[it] } } }
+    }
+
+    private fun solveOnce(
+        poses: List<PhotoPose>,
+        sightings: List<Sighting>,
+        rows: Int?,
+        cols: Int?,
+        checkpoint: () -> Unit,
     ): LayoutSolution? {
         require((rows ?: 1) > 0 && (cols ?: 1) > 0) { "줄과 칸은 1 이상이어야 한다" }
         if (sightings.count { it.cut == Cut.NONE } < 4 || sightings.size < max(rows ?: 1, cols ?: 1)) return null
