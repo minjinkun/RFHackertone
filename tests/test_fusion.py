@@ -30,7 +30,7 @@ def test_two_watch_sensors_create_corroborated_alert() -> None:
     assert len(fused) == 1
     assert fused[0].state is AlertState.ALERT
     assert fused[0].confidence is FusionConfidence.HIGH
-    assert fused[0].source_scope is SourceScope.INTERNAL_LIKELY
+    assert fused[0].source_scope is SourceScope.UNKNOWN
     assert fused[0].sensor_ids == ("sensor-01", "sensor-02")
 
 

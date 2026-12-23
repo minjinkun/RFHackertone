@@ -6,7 +6,7 @@ import json
 import math
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +46,8 @@ class FeatureRecord:
     phase: str
     scenario: str | None
     ground_truth: str
+    window_seconds: float = 2.0
+    band_limits: tuple[float, float] | None = None
 
     @property
     def channel_key(self) -> tuple[str, str]:
@@ -66,10 +68,12 @@ def _parse_timestamp(value: Any) -> datetime:
         raise FeatureValidationError("timestamp must be ISO 8601") from exc
     if parsed.tzinfo is None:
         raise FeatureValidationError("timestamp must include a timezone")
-    return parsed
+    return parsed.astimezone(UTC)
 
 
 def parse_record(raw: Mapping[str, Any]) -> FeatureRecord:
+    if not isinstance(raw, Mapping):
+        raise FeatureValidationError("record must be an object")
     if raw.get("schema_version") != "1.0":
         raise FeatureValidationError("unsupported schema_version")
 
@@ -82,6 +86,30 @@ def parse_record(raw: Mapping[str, Any]) -> FeatureRecord:
         raise FeatureValidationError("collection must be an object")
     if not isinstance(features, Mapping):
         raise FeatureValidationError("features must be an object")
+
+    for obj, keys, label in (
+        (
+            raw,
+            {
+                "schema_version",
+                "sample_id",
+                "timestamp",
+                "sensor_id",
+                "window_seconds",
+                "band",
+                "features",
+                "collection",
+            },
+            "record",
+        ),
+        (features, set(FEATURE_NAMES), "features"),
+        (band, {"name", "start_mhz", "end_mhz"}, "band"),
+        (collection, {"session_id", "phase", "scenario", "ground_truth"}, "collection"),
+    ):
+        if obj.keys() != keys:
+            raise FeatureValidationError(
+                f"{label}: missing or unexpected fields {keys ^ obj.keys()}"
+            )
 
     window_seconds = raw.get("window_seconds")
     if (
@@ -99,7 +127,7 @@ def parse_record(raw: Mapping[str, Any]) -> FeatureRecord:
         for value in (start_mhz, end_mhz)
     ):
         raise FeatureValidationError("band frequencies must be numeric")
-    if not 0 <= float(start_mhz) < float(end_mhz):
+    if not 0 <= float(start_mhz) < float(end_mhz) < math.inf:
         raise FeatureValidationError("band.start_mhz must be lower than band.end_mhz")
 
     values: list[float] = []
@@ -140,12 +168,15 @@ def parse_record(raw: Mapping[str, Any]) -> FeatureRecord:
         phase=phase,
         scenario=scenario,
         ground_truth=ground_truth,
+        window_seconds=float(window_seconds),
+        band_limits=(float(start_mhz), float(end_mhz)),
     )
 
 
 def load_jsonl(path: str | Path) -> list[FeatureRecord]:
     records: list[FeatureRecord] = []
     seen_ids: set[str] = set()
+    observed = set()
     source = Path(path)
     for line_number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
@@ -153,13 +184,17 @@ def load_jsonl(path: str | Path) -> list[FeatureRecord]:
         try:
             raw = json.loads(line)
             record = parse_record(raw)
-        except (json.JSONDecodeError, FeatureValidationError) as exc:
+        except (json.JSONDecodeError, FeatureValidationError, OverflowError) as exc:
             raise FeatureValidationError(f"{source}:{line_number}: {exc}") from exc
         if record.sample_id in seen_ids:
             raise FeatureValidationError(
                 f"{source}:{line_number}: duplicate sample_id {record.sample_id}"
             )
         seen_ids.add(record.sample_id)
+        key = (record.session_id, record.channel_key, record.timestamp)
+        if key in observed:
+            raise FeatureValidationError(f"{source}:{line_number}: duplicate channel timestamp")
+        observed.add(key)
         records.append(record)
     return records
 
