@@ -40,7 +40,7 @@ fun SensorScreen(monitor: MonitorState, modifier: Modifier = Modifier) {
             items(sensors, key = { it.sensorId }) { SensorBlock(it, monitor) }
             if (sensors.isNotEmpty()) item {
                 Hint(
-                    "점수는 0~1이고 평소와 얼마나 다른지를 나타냅니다. 막대는 최근 1분이며, 분홍 막대는 서버가 평소와 다르다고 본 때입니다.",
+                    "점수는 0~1이고 평소와 다를수록 큽니다. 막대는 최근 1분이고, 분홍은 서버가 평소와 다르다고 본 때입니다.",
                     Modifier.padding(EdgePadding),
                 )
             }
@@ -63,7 +63,8 @@ private fun SensorBlock(sensor: Sensor, monitor: MonitorState) {
             Column(horizontalAlignment = Alignment.End) {
                 val word = if (monitor.connection == Connection.LOST) "끊기기 전 ${sensor.status.word}" else sensor.status.word
                 if (online) Text(word, style = MaterialTheme.typography.labelLarge) else Tag(word)
-                Hint(sensor.lastSeenAt?.let { "${clockTime(it)} (${ago(monitor.now, it.toEpochMilli())})" } ?: "수신 시각 $NO_VALUE")
+                // 받고 있으면 방금 받은 것이다. 끊긴 것만 언제까지였는지 쓴다.
+                if (!online) Hint(sensor.lastSeenAt?.let { "${clockTime(it)} (${ago(monitor.now, it.toEpochMilli())})" } ?: "수신 시각 $NO_VALUE")
             }
         }
         for (band in sensor.bands) {

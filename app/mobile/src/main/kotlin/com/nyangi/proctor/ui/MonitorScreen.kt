@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
@@ -114,18 +116,25 @@ fun MonitorScreen(
         val missed = monitor.missed
         // 하나면 바로 그 이벤트를, 여럿이면 놓친 것부터 늘어놓은 기록을 연다.
         val openMissed = { missed.singleOrNull()?.let { onEvent(it.eventId) } ?: onRecords() }
+        val others = events - setOfNotNull(lead)
+        // 구조도는 늘 같은 자리에 같은 크기로 둔다. 경고가 뜨는 순간 B3이 옮겨 가면 익힌 자리가 소용없다.
+        // 자리를 모르는 신호는 센서 막대가 먼저이므로 구조도가 남는 자리를 쓴다.
+        val fixed = layout != null && (!unknown || measuring)
+        val scale = LocalDensity.current.fontScale
+        val lines = linesUnder(maxWidth)
+        // 다른 이벤트의 한 줄 반. 더 있다는 것이 보여야 한다. 끊긴 뒤에는 새로 늘지 않으므로 있는 만큼만 비운다.
+        val below = if (!live && others.isEmpty()) 48.dp * scale else if (short) 56.dp else if (scale > 1.15f) 84.dp * scale else 120.dp * scale
+        // 확인할 이벤트가 있을 때 나오는 것들. 없을 때도 이만큼은 비워 두어야 높이가 같다.
+        val around = 52.dp + topHeight(maxWidth, lines) + 13.dp + (if (short) 0.dp else 28.dp * scale) + 48.dp + 82.dp + below +
+            if (live && monitor.error == null) 0.dp else 82.dp * scale
+        val mapSize = if (!fixed) Modifier else Modifier.height(layout.mapHeight(maxWidth - 24.dp, maxHeight - around))
         Column {
             Header(monitor, onConnection)
             ConnectionBand(monitor)
             Flash(lead?.eventId.takeIf { live }, flashed) {
-                if (lead != null) LeadReadout(lead, monitor, group.size) { onEvent(lead.eventId) } else RestReadout(events, monitor)
+                if (lead != null) LeadReadout(lead, monitor, group.size, lines) { onEvent(lead.eventId) } else RestReadout(events, monitor, lines)
             }
-            // 지금 확인할 것이 있으면 놓친 것은 맨 아래로 내려간다.
-            if (lead == null && missed.isNotEmpty() && !measuring) {
-                Notice(missedWord(missed.size), now = false, openMissed, detail = "확인하기 전에 끝났습니다")
-            } else {
-                HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
-            }
+            HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
             // 자리를 모를 때가 직접 재러 갈 때다. 경로를 보는 동안에는 막대 대신 구조도를 보여 준다.
             if (unknown && !measuring) {
                 val lanes = if (placeless && lead.sensorIds.size > 1) Modifier.weight(1f) else Modifier.height((lead.sensorIds.size * 76).coerceIn(110, 228).dp)
@@ -135,12 +144,12 @@ fun MonitorScreen(
                 layout == null -> NoLayout(onRoom, Modifier.weight(1f))
                 !placeless || lead.sensorIds.size == 1 || measuring -> {
                     // 위의 시험실 이름은 서버가 보낸 것이고, 이것은 이 휴대폰에 저장한 구조도의 이름이다.
-                    // 짧은 화면에서 확인할 곳이 있으면 구조도가 먼저다.
-                    if (!short || lead == null) Hint("${room?.short ?: "이름 없는"} 구조도, ${layout.seats().size}석", Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
+                    // 짧은 화면에서는 구조도가 먼저다.
+                    if (!short) Hint("${room?.short ?: "이름 없는"} 구조도, ${layout.seats().size}석", Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
                     SeatMap(
                         layout,
                         monitor.spots(),
-                        Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                        (if (fixed) Modifier else Modifier.weight(1f)).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp).then(mapSize),
                         live = live && monitor.lastReceivedAt != null && !placeless,
                         zoomable = true,
                         walk = measure?.let { Walk(it.stops, it.route) },
@@ -148,6 +157,7 @@ fun MonitorScreen(
                     )
                 }
             }
+            val canWalk = layout != null && layout.desks.any { it.found }
             // 재러 가기로 했으면 그 일만 남긴다. 숨기면 확인함이 다시 나온다.
             if (measuring) {
                 MeasureText(choice, target?.label, Modifier.padding(horizontal = EdgePadding))
@@ -156,16 +166,17 @@ fun MonitorScreen(
                     SideButton("숨기기", { measuring = false }, Modifier.weight(1f).heightIn(min = 58.dp))
                 }
             } else Row(
-                Modifier.padding(start = EdgePadding, end = 8.dp, bottom = if (lead == null) 8.dp else 0.dp),
+                Modifier.padding(start = EdgePadding, end = if (canWalk) 8.dp else EdgePadding),
                 Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,
             ) {
-                if (unknown) {
-                    Hint("걸어 다니며 잴 곳", Modifier.weight(1f))
+                // 센서 막대가 이미 위에 있거나 받은 것이 없으면 비운다.
+                if (unknown || monitor.lastReceivedAt == null) {
+                    Spacer(Modifier.weight(1f))
                 } else {
                     RecentBars(lead, monitor, Modifier.weight(1f).height(if (short) 28.dp else 40.dp))
                 }
-                if (layout != null && layout.desks.any { it.found }) TextButton({ if (survey != null) onSurvey(null) else measuring = true }, Modifier.heightIn(min = 48.dp)) {
+                if (canWalk) TextButton({ if (survey != null) onSurvey(null) else measuring = true }, Modifier.heightIn(min = 48.dp)) {
                     Text(if (survey != null) "재기 ${survey.measured.size}/${survey.stops.size}" else "측정 경로", style = MaterialTheme.typography.labelLarge)
                 }
             }
@@ -194,12 +205,14 @@ fun MonitorScreen(
                     SideButton("자세히", { onEvent(lead.eventId) }, Modifier.weight(1f).heightIn(min = 58.dp))
                 }
             }
+            // 구조도 아래에서만 늘고 준다.
+            if (others.isNotEmpty()) EventRows(others, monitor, if (fixed) Modifier.weight(1f) else Modifier.heightIn(max = if (short) 92.dp else 168.dp), onEvent)
+            else if (fixed) Spacer(Modifier.weight(1f))
             // 지금 확인할 이벤트가 있으면 그 일만 남긴다.
             if (lead == null && !measuring) CheckEntry(check, monitor, onCheck)
             if (monitor.lastReceivedAt == null) SideButton("연결 설정", onConnection, Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 12.dp))
-            EventRows(events - setOfNotNull(lead), monitor, if (short) 92.dp else 168.dp, onEvent)
-            // 짧은 화면에서는 구조도가 먼저라 빼고, 기록 탭에 붙은 수로 알린다.
-            if (lead != null && missed.isNotEmpty() && !measuring && !short) Notice(missedWord(missed.size), now = false, openMissed)
+            // 진행 중인 다른 이벤트가 있거나 짧은 화면에 확인할 것이 있으면 빼고, 기록 탭에 붙은 수로 알린다.
+            if (missed.isNotEmpty() && !measuring && others.isEmpty() && !(short && lead != null)) Notice(missedWord(missed.size), now = false, openMissed)
         }
     }
 }
@@ -229,43 +242,46 @@ private fun Flash(key: String?, last: MutableState<String?>, content: @Composabl
 
 /** 지금 확인할 이벤트. 어디를, 얼마나. */
 @Composable
-private fun LeadReadout(event: RfEvent, monitor: MonitorState, together: Int, onOpen: () -> Unit) {
+private fun LeadReadout(event: RfEvent, monitor: MonitorState, together: Int, lines: Int, onOpen: () -> Unit) {
     val place = monitor.places[event.eventId]
     val live = monitor.connection != Connection.LOST
     Column(Modifier.fillMaxWidth().clickable(onClickLabel = "자세히 보기", onClick = onOpen).padding(top = 6.dp, bottom = 12.dp)) {
         ReadoutRow(event.readout(place), event.headline(place), event.durationSeconds.toLong(), now = live)
         val source = if (together > 1) "같은 곳에서 신호 ${together}건" else bandWord(event.bandName)
-        StateLine(event.state, "${event.state.word}, $source, ${positionLine(event, place, monitor)}")
+        // 지금 위치면 큰 글자와 구조도가 이미 말한다. 모르거나 지난 것일 때만 쓴다.
+        val where = positionLine(event, place, monitor).takeIf { place == null || event.isPlaceUnknown(place) || !monitor.isCurrent(place) }
+        StateLine(event.state, listOfNotNull(event.state.word, source, where).joinToString(", "), lines)
     }
 }
 
 @Composable
-private fun StateLine(state: RfState?, text: String) =
-    Row(Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp), Arrangement.spacedBy(10.dp)) {
+private fun StateLine(state: RfState?, text: String, lines: Int) =
+    Row(Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp).heightIn(min = linesHeight(lines)), Arrangement.spacedBy(10.dp)) {
         if (state != null) Level(state, Modifier.padding(top = 2.dp))
         Hint(text)
     }
 
 /** 지금 확인할 것이 없을 때. */
 @Composable
-private fun RestReadout(events: List<RfEvent>, monitor: MonitorState) {
+private fun RestReadout(events: List<RfEvent>, monitor: MonitorState, lines: Int) {
     val received = monitor.lastReceivedAt
     val (readout, detail) = when {
-        received == null -> Readout("대기 중") to "아직 받은 신호가 없습니다"
+        // 왜 받지 못했는지는 위의 띠가 말한다.
+        received == null -> Readout("대기 중") to ""
         events.isNotEmpty() -> Readout("${events.size}건", "진행 중", "모두 확인함") to "신호가 사라지면 기록으로 옮깁니다"
         monitor.connection == Connection.LOST -> Readout("끊김") to "끊길 때 진행 중이던 이벤트는 없었습니다"
         // 감지하고 있지 않을 때 "평소"라고 하면 이상이 없는 것으로 읽힌다.
-        monitor.snapshot.session.status == SessionStatus.PREPARING -> Readout("시작 전") to "서버에 연결됐습니다. 시험이 시작되면 신호를 살핍니다"
+        monitor.snapshot.session.status == SessionStatus.PREPARING -> Readout("시작 전") to "시험이 시작되면 신호를 살핍니다"
         monitor.snapshot.session.status == SessionStatus.FINISHED -> Readout("종료") to "시험이 끝나 신호를 살피지 않습니다"
         monitor.snapshot.model.status == ModelStatus.WARMING -> Readout("준비 중") to "모델이 준비되면 신호를 살핍니다"
-        monitor.snapshot.model.status != ModelStatus.READY -> Readout("멈춤") to "모델이 꺼져 신호를 살피지 못합니다. 서버를 확인해 주세요"
-        monitor.snapshot.session.mode == SessionMode.BASELINE -> Readout("측정 중") to "평소 신호를 재고 있습니다. 시험이 시작되면 이 신호와 비교합니다"
+        monitor.snapshot.model.status != ModelStatus.READY -> Readout("멈춤") to "모델이 꺼졌습니다. 서버를 확인해 주세요"
+        monitor.snapshot.session.mode == SessionMode.BASELINE -> Readout("재는 중") to "시험이 시작되면 견줄 평소 신호를 재고 있습니다"
         // 놓친 신호가 있을 수 있어 "없다"고 하지 않는다.
-        else -> Readout("평소") to (if (monitor.missed.isEmpty()) "" else "지금은 ") + "평소와 다른 신호를 찾지 못했습니다. ${ago(monitor.now, received)}에 받았습니다"
+        else -> Readout("평소") to (if (monitor.missed.isEmpty()) "" else "지금은 ") + "평소와 다른 신호를 찾지 못했습니다"
     }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp)) {
         ReadoutRow(readout, listOf(readout.big, readout.side, readout.request).filter(String::isNotEmpty).joinToString(" "), seconds = null, now = false)
-        StateLine(null, detail)
+        StateLine(null, detail, lines)
     }
 }
 
@@ -333,7 +349,7 @@ private fun Header(monitor: MonitorState, onConnection: () -> Unit) {
     }
 }
 
-/** 정상인 것은 흐리게, 아닌 것은 밝고 굵게 쓴다. 정상인 서버는 시작 전에만 말한다. */
+/** 정상이면 한마디만 하고, 아니면 문제인 것만 밝고 굵게 쓴다. */
 private fun MonitorState.statusText() = buildAnnotatedString {
     val (server, serverOk) = serverWord()
     val model = snapshot.model.status
@@ -343,9 +359,10 @@ private fun MonitorState.statusText() = buildAnnotatedString {
         // 아직 받은 것이 없으면 모델과 센서는 꺼진 것이 아니라 모르는 것이다.
         if (lastReceivedAt != null) {
             if (sum.totalSensorCount == 0) add("센서 없음" to false)
-            else add("센서 ${sum.onlineSensorCount}/${sum.totalSensorCount}" to (sum.onlineSensorCount == sum.totalSensorCount))
-            add(model.word to (model == ModelStatus.READY))
+            else if (sum.onlineSensorCount != sum.totalSensorCount) add("센서 ${sum.onlineSensorCount}/${sum.totalSensorCount}" to false)
+            if (model != ModelStatus.READY) add(model.word to false)
         }
+        if (isEmpty()) add("모두 연결됨" to true)
     }
     parts.forEachIndexed { i, (word, ok) ->
         if (i > 0) append(", ")
@@ -358,16 +375,17 @@ fun ConnectionBand(monitor: MonitorState) {
     val received = monitor.lastReceivedAt?.let { "마지막 수신 ${clockTime(it)} (${ago(monitor.now, it)})" }
     when (monitor.connection) {
         Connection.LOST -> if (received == null) {
-            Band("서버에 연결하지 못했습니다", monitor.error)
+            // 오류 문구의 첫 문장은 제목과 같은 말이다.
+            Band("서버에 연결하지 못했습니다", monitor.error?.removePrefix("서버에 연결할 수 없습니다. "))
         } else {
             Band("서버와 끊겼습니다. 지금 상태가 아닙니다", listOfNotNull(received, monitor.error).joinToString("\n"))
         }
-        Connection.CONNECTING -> Band("서버에 연결하는 중입니다", received ?: "아직 받은 데이터가 없습니다")
+        Connection.CONNECTING -> Band("서버에 연결하는 중입니다", received)
         Connection.LIVE -> monitor.error?.let { Band(it, null) }
     }
 }
 
-/** 위치를 얼마나 믿을 수 있는지 한 줄로. */
+/** 위치를 얼마나 믿을 수 있는지 한 줄로. 추적과 품질은 자세한 화면의 표에만 쓴다. */
 fun positionLine(event: RfEvent, place: Place?, monitor: MonitorState): String {
     if (place?.pinned == true) {
         val at = place.measuredAt ?: return "직접 잰 자리"
@@ -382,16 +400,12 @@ fun positionLine(event: RfEvent, place: Place?, monitor: MonitorState): String {
     if (!monitor.isCurrent(place)) {
         return time?.let { "${clockTime(it)}에 확인한 위치" } ?: "지난 위치"
     }
-    return listOfNotNull(
-        place.tracking?.word,
-        place.quality?.let { "위치 품질 ${scoreWord(it.toDouble())}" },
-    ).ifEmpty { listOf(if (place.center == null) "칠한 좌석 가운데 하나일 수 있습니다" else "추정 위치입니다") }.joinToString(", ")
+    return if (place.center == null) "칠한 좌석 가운데 하나일 수 있습니다" else "추정 위치입니다"
 }
 
 @Composable
-private fun EventRows(events: List<RfEvent>, monitor: MonitorState, maxHeight: Dp, onEvent: (String) -> Unit) {
-    if (events.isEmpty()) return
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
+private fun EventRows(events: List<RfEvent>, monitor: MonitorState, modifier: Modifier, onEvent: (String) -> Unit) {
+    LazyColumn(modifier.fillMaxWidth()) {
         items(events, key = { it.eventId }) { e -> EventRow(e, monitor.places[e.eventId], { onEvent(e.eventId) }) }
     }
 }

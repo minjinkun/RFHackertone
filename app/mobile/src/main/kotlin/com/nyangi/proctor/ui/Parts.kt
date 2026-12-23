@@ -40,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +53,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.nyangi.proctor.data.RfState
@@ -89,11 +91,23 @@ fun Tag(text: String) = Text(
 /** 두 줄이 넘을 수 있는 글. 읽어 주는 기능에는 원래 글자를 그대로 넘긴다. */
 @Composable
 fun Sentence(text: String, modifier: Modifier = Modifier, color: Color = Color.Unspecified, style: TextStyle = LocalTextStyle.current) =
-    Text(text.wholeWords(), modifier.clearAndSetSemantics { this.text = AnnotatedString(text) }, color = color, style = style)
+    Text(text.wholeWords(), modifier.clearAndSetSemantics { if (text.isNotEmpty()) this.text = AnnotatedString(text) }, color = color, style = style)
 
 @Composable
 fun Hint(text: String, modifier: Modifier = Modifier, color: Color = Dim) =
     Sentence(text, modifier, color, MaterialTheme.typography.bodyMedium)
+
+/** 큰 글자 아래에 비워 둘 줄 수. 폭이 좁거나 글자가 크면 한 줄이 두 줄이 되므로 처음부터 두 줄을 비운다. */
+@Composable
+fun linesUnder(width: Dp) = if (width < 380.dp || LocalDensity.current.fontScale > 1.15f) 2 else 1
+
+/** 흐린 글자 [lines]줄의 높이. 글자마다 줄 높이가 조금씩 달라서 넉넉히 잡는다. */
+@Composable
+fun linesHeight(lines: Int) = with(LocalDensity.current) { if (fontScale > 1.15f) 14.sp.toDp() * 1.9f else 23.sp.toDp() } * lines
+
+/** 큰 글자와 그 아래 [lines]줄의 높이. */
+@Composable
+fun topHeight(width: Dp, lines: Int) = 26.dp + readoutHeight(width - EdgePadding * 2) + linesHeight(lines)
 
 @Composable
 fun SectionTitle(text: String, modifier: Modifier = Modifier, top: Dp = 28.dp) = Text(

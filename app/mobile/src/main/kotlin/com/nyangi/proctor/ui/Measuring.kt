@@ -6,8 +6,10 @@ import android.net.Uri
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -66,11 +68,12 @@ fun elapsedSeconds(measuring: Boolean, startedAt: Long?, clock: () -> Long): Lon
     return if (measuring && startedAt != null) ((now - startedAt) / 1000).coerceAtLeast(0) else 0
 }
 
-/** 큰 글자 아래의 선. 재는 동안에는 최소 시간까지 차오른다. */
+/** 큰 글자 아래의 선. 재는 동안에는 최소 시간까지 차오른다. 굵기가 달라져도 아래의 구조도가 밀리지 않게 높이는 같다. */
 @Composable
-fun MeasureLine(measuring: Boolean, elapsed: Long) =
+fun MeasureLine(measuring: Boolean, elapsed: Long) = Box(Modifier.fillMaxWidth().height(4.dp)) {
     if (measuring) LinearProgressIndicator({ elapsed / SurveyState.LEAST_SECONDS.toFloat() }, Modifier.fillMaxWidth(), color = Bright, trackColor = Cell, gapSize = 0.dp, drawStopIndicator = {})
     else HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
+}
 
 /** 풀어야 할 문제와 푸는 버튼. 설정에 다녀오면 저절로 다시 확인한다. */
 @Composable

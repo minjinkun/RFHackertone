@@ -141,6 +141,21 @@ class SurveyTest {
     }
 
     @Test
+    fun `지점을 옮기고 목록과 알림이 나와도 구조도는 움직이지 않는다`() {
+        val start = SurveyState(Samples.survey.stops)
+        open(start)
+        val places = listOf(start, start.copy(measuring = 0, startedAt = Samples.now), Samples.survey, Samples.survey.copy(measured = start.stops.indices.toSet())).flatMap { state ->
+            listOf(null, one).map { events ->
+                survey = state
+                monitor = events
+                compose.waitForIdle()
+                compose.onNode(hasContentDescription("책상 구조도", substring = true)).fetchSemanticsNode().boundsInRoot
+            }
+        }
+        assertEquals(places.toString(), 1, places.toSet().size)
+    }
+
+    @Test
     fun `세 곳을 재면 가장 센 기기가 골라져 있고 다른 기기를 고를 수 있다`() {
         open(Samples.survey)
         compose.onNode(hasContentDescription("고른 기기는 B3 부근", substring = true)).assertExists()

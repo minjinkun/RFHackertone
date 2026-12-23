@@ -106,6 +106,9 @@ class CheckScreenTest {
         open(Samples.checkDone.copy(spots = 1))
         compose.onNodeWithText("교실 가운데 이어서 재기").assertExists()
         compose.onNodeWithContentDescription("앞 쟀음").assertExists()
+        // 갈 곳이 남아 있으면 목록은 아직 보여 주지 않는다.
+        compose.onNodeWithText("지금까지 신호 5개를 기억했습니다").assertExists()
+        compose.onNodeWithText("예시 핫스팟").assertDoesNotExist()
         shoot("check-second")
         check = check.copy(spots = 2)
         compose.onNodeWithText("교실 뒤 마지막으로 재기").assertExists()
@@ -259,7 +262,7 @@ class CheckScreenTest {
     @Test
     fun `시험 중에는 조용히 두고 확인할 이벤트가 있으면 감춘다`() {
         openApp(Samples.allChecked)
-        compose.onNodeWithText("하지 않았습니다. 지금도 할 수 있습니다").assertExists()
+        compose.onNodeWithText("하지 않았습니다").assertExists()
         shoot("monitor-check-running")
         monitor = Samples.alert
         compose.onNodeWithText("시험 전 점검").assertDoesNotExist()

@@ -45,11 +45,11 @@ fun ConnectionScreen(
     Column(modifier.fillMaxSize().imePadding()) {
         TopBar(if (monitor == null) "감독 시작" else "연결", onBack) { monitor?.sourceTag()?.let { Tag(it) } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            if (setup != null && (setup.layout != null || setup.rooms.isNotEmpty())) LineRow(Modifier.clickable(onClickLabel = "다른 교실 고르기", onClick = onRooms)) {
+            if (setup != null && (setup.layout != null || setup.rooms.isNotEmpty())) LineRow(Modifier.clickable(onClickLabel = "다른 강의실 고르기", onClick = onRooms)) {
                 setup.layout?.let { LayoutThumb(it, Modifier.size(60.dp, 46.dp)) }
                 Column(Modifier.weight(1f)) {
-                    Sentence(setup.layout?.let { setup.room?.short ?: "이름 없는 교실" } ?: "교실을 고르지 않았습니다", style = MaterialTheme.typography.titleMedium)
-                    Hint(setup.layout?.summary() ?: "저장한 교실 ${setup.rooms.size}곳")
+                    Sentence(setup.layout?.let { setup.room?.short ?: "이름 없는 강의실" } ?: "강의실을 고르지 않았습니다", style = MaterialTheme.typography.titleMedium)
+                    Hint(setup.layout?.summary() ?: "저장한 강의실 ${setup.rooms.size}곳")
                 }
                 Text(if (setup.layout == null) "고르기" else "바꾸기", style = MaterialTheme.typography.labelLarge)
             }

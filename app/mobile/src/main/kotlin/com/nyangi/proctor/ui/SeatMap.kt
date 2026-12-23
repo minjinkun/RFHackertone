@@ -101,6 +101,13 @@ fun MonitorState.spots(events: List<RfEvent> = snapshot.activeEvents) = events.b
 private val podiumHeight = 32.dp
 private val maxPitch = 104.dp
 
+/**
+ * 폭이 [width]인 구조도의 높이. 화면에 무엇이 더 나오든 같아야 감독관이 익힌 자리가 옮겨 가지 않는다.
+ * [room]은 그 화면에서 가장 많은 것이 나올 때도 구조도에 줄 수 있는 높이다.
+ */
+fun ClassroomLayout.mapHeight(width: Dp, room: Dp) =
+    (rowsHeight(width.value, maxPitch.value).dp + podiumHeight * 1.35f).coerceAtMost(room).coerceAtLeast(120.dp)
+
 /** 측정 경로를 그릴 때 책상 바깥에 비워 두는 폭. */
 private val walkRoom = 24.dp
 

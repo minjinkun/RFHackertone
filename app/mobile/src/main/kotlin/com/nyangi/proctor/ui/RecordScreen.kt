@@ -20,7 +20,7 @@ fun RecordScreen(monitor: MonitorState, onEvent: (String) -> Unit, modifier: Mod
         TopBar("기록") { monitor.sourceTag()?.let { Tag(it) } }
         ConnectionBand(monitor)
         if (events.isEmpty()) {
-            Hint("끝난 이벤트가 아직 없습니다. 평소와 다른 신호가 사라지면 여기에 남습니다.", Modifier.padding(EdgePadding))
+            Hint("끝난 이벤트가 여기에 남습니다", Modifier.padding(EdgePadding))
             return@Column
         }
         val missed = monitor.missed.mapTo(HashSet()) { it.eventId }
@@ -32,7 +32,7 @@ fun RecordScreen(monitor: MonitorState, onEvent: (String) -> Unit, modifier: Mod
         LazyColumn {
             if (first.isNotEmpty()) item {
                 SectionTitle(missedWord(first.size), top = 8.dp)
-                Hint("확인하기 전에 끝났습니다. 눌러서 살펴보고 표시해 주세요", Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 4.dp))
+                Hint("확인하기 전에 끝난 이벤트입니다", Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 4.dp))
             }
             rows(first)
             if (first.isNotEmpty() && rest.isNotEmpty()) item { SectionTitle("표시한 이벤트 ${rest.size}건") }

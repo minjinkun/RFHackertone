@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -37,12 +38,12 @@ import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.data.Evidence
 import com.nyangi.proctor.data.ModelStatus
-import com.nyangi.proctor.data.SessionInfo
-import com.nyangi.proctor.data.SessionStatus
-import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.data.SessionInfo
+import com.nyangi.proctor.data.SessionStatus
+import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.knownRooms
 import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
@@ -101,6 +102,37 @@ class ScreenshotTest {
         shown = shown.copy(connection = Connection.LOST, snapshot = empty)
         compose.onNodeWithText("서버 끊김, 센서 없음, 모델 꺼짐").assertExists()
     }
+
+    /** 경고가 뜨거나 목록이 늘어도 감독관이 익힌 자리는 옮겨 가지 않는다. */
+    private fun mapStays(layout: ClassroomLayout) {
+        val zone = Samples.zoneOnly
+        val states = mapOf(
+            "평소" to Samples.allChecked, "놓친 이벤트" to Samples.missed, "경고" to Samples.alert, "구역만" to zone, "여러 건" to Samples.busy,
+            "놓친 위치" to Samples.trackingLost, "붙인 자리" to pinnedLead, "시작 전" to Samples.quiet.run { copy(mode = SourceMode.SERVER, snapshot = snapshot.copy(session = SessionInfo.NONE)) },
+            "모두 확인함" to Samples.busy.run { copy(snapshot = snapshot.copy(activeEvents = snapshot.activeEvents.map { it.copy(reviewStatus = ReviewStatus.ACKNOWLEDGED) })) },
+            "1분 넘음" to Samples.alert.run { copy(snapshot = snapshot.copy(activeEvents = snapshot.activeEvents.map { it.copy(durationSeconds = 95.0) })) },
+        )
+        var shown by mutableStateOf(Samples.allChecked)
+        compose.setContent { NyangiApp(SetupState(layout = layout), shown, Samples.NoActions) { Box(it) } }
+        val places = states.mapValues { (_, state) ->
+            shown = state
+            compose.waitForIdle()
+            compose.onNode(hasContentDescription("책상 구조도", substring = true)).fetchSemanticsNode().boundsInRoot
+        }
+        println("구조도의 자리: $places")
+        assertEquals(places.toString(), 1, places.values.toSet().size)
+        // 가장 많은 것이 나와도 누를 것이 밀려나지 않는다.
+        shown = Samples.busy
+        compose.onNodeWithText("자세히").assertIsDisplayed()
+        assertTrue(compose.onNodeWithText("자세히").fetchSemanticsNode().boundsInRoot.height >= 48)
+    }
+
+    @Test fun map_stays_large() = mapStays(Samples.large)
+    @Test fun map_stays_small() = mapStays(Samples.small)
+    @Test fun map_stays_b107() = mapStays(knownRooms[1].layout)
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi") fun map_stays_tiny() = mapStays(Samples.large)
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi") fun map_stays_narrow() = mapStays(Samples.large)
+    @Test fun map_stays_big_text() { RuntimeEnvironment.setFontScale(1.5f); mapStays(Samples.large) }
 
     /** 감지하고 있지 않은데 "평소"라고 하면 이상이 없는 것으로 읽힌다. */
     @Test
@@ -347,7 +379,7 @@ class ScreenshotTest {
         shoot("monitor-48-missed", Samples.missed, Samples.large)
         compose.onNodeWithContentDescription("놓친 이벤트 3건", useUnmergedTree = true).assertExists()
         compose.onNodeWithText("놓친 이벤트 3건").performClick()
-        compose.onNodeWithText("확인하기 전에 끝났습니다", substring = true).assertExists()
+        compose.onNodeWithText("확인하기 전에 끝난 이벤트입니다").assertExists()
         compose.onRoot().captureRoboImage("build/screens/records-missed.png")
         // 기록을 보고 있으면 같은 수를 탭에 또 붙이지 않는다.
         compose.onNodeWithContentDescription("놓친 이벤트 3건", useUnmergedTree = true).assertDoesNotExist()
