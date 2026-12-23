@@ -94,6 +94,18 @@ interface AppActions {
     /** 다른 감독관이 저장한 교실을 다시 받아 온다. 교실을 고르는 화면을 열 때 부른다. 서버가 없으면 아무 일도 없다. */
     fun refreshRooms()
 
+    /** 이 지점들을 돌며 재기 시작한다. 처음부터 다시 한다. 권한이나 설정 문제는 SurveyState.problems로 알린다. */
+    fun startSurvey(stops: List<GridPoint>)
+
+    /** 지금 선 곳이 [stop]번 지점이라고 보고 잰다. 이미 잰 곳이면 새 값으로 바꾼다. */
+    fun measureStop(stop: Int)
+
+    /** 권한을 받거나 설정을 바꾼 뒤 다시 확인한다. */
+    fun recheckSurvey()
+
+    /** 측정을 끝내고 결과를 지운다. */
+    fun endSurvey()
+
     fun review(eventId: String, action: ReviewAction)
     fun useExample()
     fun useServer(address: String)
