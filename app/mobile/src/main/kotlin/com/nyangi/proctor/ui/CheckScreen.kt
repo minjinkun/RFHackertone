@@ -58,7 +58,7 @@ fun checkSpot(index: Int) = when (index) {
 }
 
 /** 시간이 지난 뒤 다시 재면 앞의 것이 지워지므로 이어서 재게 하지 않는다. 재는 데 걸리는 시간만큼 일찍 끊는다. */
-fun RoomCheck.canAdd(now: Long) = at != null && now - at in 0..RoomCheck.ADD_WITHIN_MS - SurveyState.MOST_SECONDS * 1000
+fun RoomCheck.canAdd(now: Long) = at != null && now - at in 0..RoomCheck.ADD_WITHIN_MS - RoomCheck.MOST_SECONDS * 1000
 
 /** 다음에 잴 곳. 다 쟀거나 이어서 잴 수 없으면 null. */
 fun RoomCheck.next(now: Long): Int? = when {

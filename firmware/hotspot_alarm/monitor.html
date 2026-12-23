@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><title>핫스팟 실시간 감지</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:flex;flex-direction:column;gap:18px;padding:28px 4vw;background:#0b1726;color:#eef4fa;font:20px/1.4 "Malgun Gothic",sans-serif;word-break:keep-all}
+body.on{background:#a51616}
+header,.row{display:flex;flex-wrap:wrap;gap:14px 24px;align-items:center}h1{font-size:28px;margin:0;flex:1}
+button,input{font:inherit;padding:8px 14px;border-radius:6px;border:1px solid #8fa3b8;background:#fff;color:#10223a}input[type=range]{flex:1;min-width:180px;padding:0}
+#v{font-size:clamp(90px,20vw,230px);line-height:1;font-weight:700;font-variant-numeric:tabular-nums}
+#s{font-size:clamp(26px,4vw,46px);font-weight:700}canvas{width:100%;height:32vh;display:block}#i{color:#c4d2e0}
+</style></head><body>
+<header><h1>핫스팟 실시간 감지</h1><button id="c">ESP32 연결</button></header>
+<div class="row"><div id="v">--</div><div><div id="s" role="status">연결 전</div><div id="i">USB로 꽂고 “ESP32 연결”을 누르세요.</div></div></div>
+<canvas id="g"></canvas>
+<div class="row"><label for="t">경보 기준 <b id="tv">-35</b> dBm</label><input id="t" type="range" min="-90" max="-10" value="-35">
+<label for="n">핫스팟 이름</label><input id="n" value="ms1234" maxlength="32"><button id="f">찾기</button></div>
+<div class="row" id="d"><span id="dm">핫스팟에서 그만큼 떨어뜨린 뒤 누르면 10초 잽니다.</span></div>
+<script>
+const $=i=>document.getElementById(i),SPAN=20000;let port,writer,audio,osc,pts=[],alarm=false,last=0,beats=[];
+const send=async s=>{if(writer)await writer.write(new TextEncoder().encode(s+'\n'))};
+function sound(on){if(!audio||on==!!osc)return;if(!on){osc.stop();osc=null;return}
+ osc=audio.createOscillator();const g=audio.createGain(),w=audio.createOscillator(),d=audio.createGain();osc.type='square';osc.frequency.value=1100;w.type='square';w.frequency.value=5;g.gain.value=.12;d.gain.value=.12;w.connect(d).connect(g.gain);osc.connect(g).connect(audio.destination);w.start();osc.start();osc.onended=()=>w.stop()}
+function show(on,text,info){alarm=on;document.body.className=on?'on':'';$('s').textContent=text;if(info!=null)$('i').textContent=info;sound(on)}
+function line(s){let m;try{m=JSON.parse(s)}catch{return}
+ last=performance.now();
+ if(m.state=='searching'){$('v').textContent='--';show(false,'핫스팟을 찾는 중','2.4GHz 채널을 모두 훑고 있습니다.');return}
+ if(m.state!='ok')return;
+ if(taking&&m.ago<1000)taking.v.push(m.rssi);pts.push([last,m.rssi]);while(pts.length&&last-pts[0][0]>SPAN)pts.shift();
+ beats.push([last,m.count]);while(last-beats[0][0]>3000)beats.shift();const dt=last-beats[0][0],r=dt>1000?((m.count-beats[0][1])/dt*1000).toFixed(1):'--';
+ $('v').textContent=m.rssi;show(m.alarm,m.alarm?'경보: 가까운 핫스팟 감지':'감지 중',`채널 ${m.ch}, 초당 ${r}번 수신, dBm`)}
+async function read(){let buf='';const d=new TextDecoder(),r=port.readable.getReader();
+ try{for(;;){const{value,done}=await r.read();if(done)break;buf+=d.decode(value,{stream:true});const a=buf.split('\n');buf=a.pop();a.forEach(line)}}catch{}
+ writer=null;rows();$('v').textContent='--';$('c').disabled=false;show(false,'연결이 끊겼습니다','USB를 확인하고 다시 연결하세요.')}
+$('c').onclick=async()=>{if(!navigator.serial){show(false,'이 브라우저에서는 안 됩니다','크롬이나 엣지로 여세요.');return}
+ audio??=new AudioContext();audio.resume();
+ try{port=await navigator.serial.requestPort();await port.open({baudRate:115200})}catch(e){show(false,'연결하지 못했습니다','Arduino 시리얼 모니터가 열려 있으면 닫으세요.');return}
+ $('c').disabled=true;writer=port.writable.getWriter();show(false,'신호를 기다리는 중','');read();rows();await send('T'+$('t').value);await send('S'+$('n').value)};
+$('t').oninput=()=>{$('tv').textContent=$('t').value};$('t').onchange=()=>send('T'+$('t').value);$('f').onclick=()=>$('n').value&&send('S'+$('n').value);
+// 거리마다 10초 재서 그 중앙값을 경보 기준으로 쓴다. 새로 고쳐도 남는다.
+let taking=null;const KEY=()=>'level:'+$('n').value,levels=()=>JSON.parse(localStorage[KEY()]||'{}');
+function limit(v){$('t').value=v;$('tv').textContent=v;send('T'+v)}
+function rows(){document.querySelectorAll('#d span.m').forEach(e=>e.remove());const l=levels();for(const m of[1,2,3,5,8]){const s=document.createElement('span'),a=document.createElement('button');s.className='m';a.textContent=`${m}m 재기`;a.disabled=!!taking||!writer;a.onclick=()=>take(m);s.append(a);
+ if(m in l){const b=document.createElement('button');b.textContent=`${l[m]} dBm부터 경보`;b.onclick=()=>limit(l[m]);s.append(' ',b)}$('d').append(s)}}
+function take(m){taking={m,v:[]};rows();$('dm').textContent=`${m}m 재는 중. 10초 동안 그대로 두세요.`;setTimeout(()=>{const v=taking.v.sort((a,b)=>a-b);taking=null;
+ if(v.length<50)$('dm').textContent='신호가 자주 끊겨 재지 못했습니다. 다시 재세요.';else{const l=levels();l[m]=v[v.length>>1];localStorage[KEY()]=JSON.stringify(l);$('dm').textContent=`${m}m: ${l[m]} dBm (${v[v.length*.1|0]}~${v[v.length*.9|0]})`}rows()},10000)}
+$('n').onchange=rows;rows();
+setInterval(()=>{if(writer&&last&&performance.now()-last>8000&&alarm)show(false,'값이 오지 않습니다','보드를 확인하세요.')},500);
+(function draw(){const c=$('g'),w=c.width=c.clientWidth*devicePixelRatio,h=c.height=c.clientHeight*devicePixelRatio,x=c.getContext('2d'),k=devicePixelRatio,now=performance.now(),X=t=>w-(now-t)/SPAN*w,Y=v=>h*(1-(v+95)/90),L=+$('t').value;
+ x.font=`${15*k}px "Malgun Gothic"`;x.lineWidth=k;for(let v=-90;v<=-10;v+=20){x.strokeStyle='#ffffff30';x.beginPath();x.moveTo(0,Y(v));x.lineTo(w,Y(v));x.stroke();x.fillStyle='#d5dfe9';x.fillText(v,4*k,Y(v)-4*k)}
+ x.strokeStyle='#ffd84a';x.setLineDash([8*k,6*k]);x.lineWidth=2*k;x.beginPath();x.moveTo(0,Y(L));x.lineTo(w,Y(L));x.stroke();x.setLineDash([]);
+ x.strokeStyle='#fff';x.lineWidth=4*k;x.lineJoin='round';x.beginPath();pts.forEach(([t,v],i)=>i&&t-pts[i-1][0]<1000?x.lineTo(X(t),Y(v)):x.moveTo(X(t),Y(v)));x.stroke();requestAnimationFrame(draw)})();
+</script></body></html>

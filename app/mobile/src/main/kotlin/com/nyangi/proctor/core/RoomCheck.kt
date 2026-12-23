@@ -48,6 +48,10 @@ data class RoomCheck(
     val done get() = spots > 0
 
     companion object {
+        /** 한 자리에서 적어도 이만큼(초) 듣는다. 느리면 [MOST_SECONDS]초까지 늘어난다. */
+        const val LEAST_SECONDS = 10
+        const val MOST_SECONDS = 25
+
         /** 앞, 가운데, 뒤에서 한 번씩. 교실에서 잰 자료로 계산하면 두 번보다 세 번이 원래 있던 공유기를 훨씬 덜 놓친다. */
         const val GOOD_SPOTS = 3
 

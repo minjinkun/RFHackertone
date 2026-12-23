@@ -29,7 +29,7 @@ fun Flow<List<LiveReading>>.strongerThan(deviceKey: String, thresholdDbm: Double
 suspend fun SignalScanner.vibrateWhenStrong(context: Context, deviceKey: String, thresholdDbm: Double = ALERT_DBM) =
     live().strongerThan(deviceKey, thresholdDbm).collect { if (it) vibrate(context) }
 
-private fun vibrate(context: Context) {
+internal fun vibrate(context: Context) {
     val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         context.getSystemService(VibratorManager::class.java).defaultVibrator
     } else {

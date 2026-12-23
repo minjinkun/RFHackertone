@@ -78,6 +78,32 @@ scanner.vibrateWhenStrong(context, deviceKey, -35.0)   // 기준을 바꿀 때
 
 **-10dBm은 매우 센 값이다.** 시연 준비 중 S26 Ultra로 들은 핫스팟은 가장 셀 때도 -26dBm이었다(거리는 재지 않았다). 이 기준으로는 거의 울리지 않는다. 시연할 기기로 재어 보고 정한다.
 
+### USB로 꽂은 ESP32 보드
+
+ESP32-S3에 `firmware/hotspot_alarm`을 넣고 폰과 USB-C로 이으면, 폰이 전원을 주면서 핫스팟 하나의 세기를 초당 수십 번 받는다. 2.4GHz만 된다.
+
+```kotlin
+val board = HotspotBoard(context, BoardTarget("ms1234", alertDbm = -35))
+launch { board.run() }                       // 화면이 켜져 있는 동안. 뽑았다 꽂으면 다시 잇는다
+launch { board.vibrateOnAlarm(context) }     // 기준을 넘을 때 진동
+launch { board.beepOnAlarm() }                // 기준을 넘는 동안 경보음. 폰의 알람 음량을 따른다
+board.state.collect { state -> }             // BoardState.Hearing이면 rssiDbm, alarm
+board.target = BoardTarget("다른 핫스팟", -40)   // 연결 중에도 바꿀 수 있다
+```
+
+- 폰이 처음 한 번 USB 사용을 허용할지 묻는다. 거절했으면 `askPermission()`으로 다시 묻는다.
+- `Hearing.heardMsAgo`가 1초를 넘으면 지금 값으로 보여주지 않는다.
+- 보드와 폰은 같은 자리에서도 세기를 다르게 잴 수 있다. 한 번의 위치 계산에 보드 값과 폰 값을 섞지 않는다. 앱의 "핫스팟 위치 찾기"는 보드 값만 쓴다.
+- Galaxy S26 Ultra와 ESP32-S3를 이어 거리별 세기와 경보를 확인했다. 여섯 곳을 재서 위치를 맞춰 본 적은 아직 없다.
+
+한 줄에 JSON 하나씩, 줄바꿈으로 끝난다.
+
+| 방향 | 내용 |
+|---|---|
+| 보드 → 폰 | `{"state":"ok","rssi":-42,"ago":20,"t":51234,"ch":6,"alarm":false,"ssid":"ms1234","limit":-35}` |
+| 보드 → 폰, 못 찾을 때 | `{"state":"searching","ssid":"ms1234","limit":-35}` |
+| 폰 → 보드 | `T-35`는 경보 기준, `Sms1234`는 핫스팟 이름 |
+
 ### 실측 자료로 계산한 오차
 
 공개 자료 [CampusRSSI](https://github.com/jinyi-yoon/CampusRSSI)의 약 10×10m 공간 네 곳, 공유기 48대의 Wi-Fi 세기로 480번 계산했다. 방 크기는 아는 것으로 했다. **교실에서 S26 Ultra로 잰 값이 아니다.**

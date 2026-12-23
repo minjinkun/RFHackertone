@@ -1,29 +1,49 @@
 package com.nyangi.proctor.data
 
-import android.content.Context
 import com.nyangi.proctor.core.Arrival
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.FoundDevice
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.MeterArea
+import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.RoomScale
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.place.placeOf
 import com.nyangi.proctor.route.metersOf
-import com.nyangi.proctor.scan.DeviceKeys
 import com.nyangi.proctor.scan.DeskSpot
+import com.nyangi.proctor.scan.DeviceReading
 import com.nyangi.proctor.scan.PositionM
 import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.SignalKind
-import com.nyangi.proctor.scan.SignalScanner
 import com.nyangi.proctor.scan.ZoneMeasurement
 import com.nyangi.proctor.scan.locateDevices
-import com.nyangi.proctor.scan.scanProblems
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
-/** 주변 신호를 재는 장치. 시험에서는 가짜로 바꾼다. */
+/** 신호를 재는 장치. [BoardWatch]가 ESP32로 재고, 시험에서는 가짜로 바꾼다. */
 interface SignalMeter {
+    val problem: Flow<MeterProblem?>
+
+    /** USB 사용을 거절했을 때 다시 묻는다. */
+    fun askPermission()
+
+    /** [SurveyState.SECONDS]초 동안 잰다. 제대로 못 들었으면 [ZoneMeasurement.unmeasured]에 모든 신호가 들어 있다. */
+    suspend fun measure(zoneId: String): ZoneMeasurement
+
+    /** 걷는 동안 이어서 듣는 세기. */
+    val heard: Flow<Heard> get() = emptyFlow()
+
+    /** 한 구간에서 들은 세기를 하나로 묶는다. */
+    fun reading(rssiDbm: List<Int>): DeviceReading? = null
+}
+
+/**
+ * 교실에서 들리는 신호를 모두 듣는 장치. 시험 전 점검에 쓴다.
+ * ESP32 보드는 이름을 정한 핫스팟 하나만 들으므로, 보드가 목록을 보낼 수 있게 되면 여기에 잇는다. 그때까지 앱은 점검을 내놓지 않는다.
+ */
+interface RoomListener {
     fun problems(): Set<ScanProblem>
 
     /** 재는 동안 계속 돌고 있어야 한다. */
@@ -32,20 +52,7 @@ interface SignalMeter {
     suspend fun measure(zoneId: String): ZoneMeasurement
 }
 
-/**
- * 휴대폰의 블루투스와 Wi-Fi로 잰다. 기기 주소는 비밀값으로 해시해서 남지 않는다. 비밀값은 [CheckMemory]가 정한다.
- * ESP32-S3로 바꿀 때도 같은 비밀값을 써야 시험 전에 점검한 기기를 알아본다.
- */
-class PhoneSignalMeter(private val context: Context, keys: DeviceKeys = DeviceKeys()) : SignalMeter {
-    private val scanner = SignalScanner(context, keys)
-    override fun problems() = scanProblems(context)
-    override suspend fun run() = scanner.run()
-    override suspend fun measure(zoneId: String) = scanner.measure(zoneId)
-}
-
-/**
- * 발표장에는 이어폰과 시계까지 수십 개가 들린다. 기기 하나마다 계산이 길어서 세게 들린 것만 구한다.
- */
+/** 기기 하나마다 계산이 길어서 세게 들린 것만 구한다. */
 private const val MOST_DEVICES = 12
 
 /** 교실 밖일 확률이 이보다 크면 구조도에 놓지 않는다. */

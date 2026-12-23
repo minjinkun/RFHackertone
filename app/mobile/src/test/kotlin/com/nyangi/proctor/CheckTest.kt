@@ -13,6 +13,7 @@ import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.data.CheckMemory
+import com.nyangi.proctor.data.RoomListener
 import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.example
 import com.nyangi.proctor.data.findDevices
@@ -30,6 +31,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
@@ -66,7 +68,7 @@ class CheckTest {
         return reading(key, power - 24 * log10(hypot(hypot(x - sx, y - sy), .5)), kind)
     }
 
-    private inner class FakeMeter : SignalMeter {
+    private inner class FakeListener : RoomListener {
         var trouble = emptySet<ScanProblem>()
         var running = 0
         var answer: suspend (String) -> ZoneMeasurement = { zone(emptyList()) }
@@ -77,7 +79,14 @@ class CheckTest {
         override suspend fun measure(zoneId: String) = answer(zoneId)
     }
 
-    private val meter = FakeMeter()
+    private val meter = FakeListener()
+
+    /** 위치를 찾을 때 재는 장치. 점검과 같은 비밀값을 쓰는 것으로 친다. */
+    private val board = object : SignalMeter {
+        override val problem = flowOf(null)
+        override fun askPermission() = Unit
+        override suspend fun measure(zoneId: String) = meter.answer(zoneId)
+    }
 
     private fun start() = AppViewModel(
         prefs,
@@ -89,7 +98,7 @@ class CheckTest {
         object : DeskRecognizer {
             override suspend fun recognize(photos: List<CapturedPhoto>, rows: Int?, cols: Int?): ClassroomLayout = error("모델 없음")
         },
-        ::example, meter = meter, clock = { time },
+        ::example, meter = board, listener = meter, clock = { time },
     )
 
     private fun AppViewModel.check(vararg devices: DeviceReading, unmeasured: Set<SignalKind> = emptySet()): RoomCheck {
@@ -234,11 +243,11 @@ class CheckTest {
         assertFalse(model.check.value.measuring || model.check.value.done)
         assertEquals(0, meter.running)
 
-        // 닫자마자 재기를 시작하거나 재기를 다시 시작해도 스캔이 겹치지 않는다.
-        model.startSurvey(stops)
-        model.startSurvey(stops)
-        assertEquals(1, meter.running)
+        // 닫자마자 다시 열거나 두 번 열어도 스캔이 겹치지 않고, 위치 재기는 다른 장치라 점검을 멈추지 않는다.
         model.openCheck()
+        model.openCheck()
+        assertEquals(1, meter.running)
+        model.startSurvey(stops)
         model.endSurvey()
         assertEquals("점검 화면이 아직 듣고 있다", 1, meter.running)
         model.closeCheck()

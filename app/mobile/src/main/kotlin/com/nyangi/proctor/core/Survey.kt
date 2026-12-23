@@ -1,8 +1,37 @@
 package com.nyangi.proctor.core
 
-import com.nyangi.proctor.scan.ScanProblem
+/** ESP32로 잴 수 없게 하는 문제. 하나만 있다. */
+enum class MeterProblem {
+    UNPLUGGED,
+    WRONG_PORT,
+    PERMISSION,
 
-/** 휴대폰을 들고 정해진 지점을 돌며 주변 기기의 위치를 찾는 일의 진행 상태. */
+    /** 꽂혀 있지만 값을 보내지 않는다. */
+    SILENT,
+
+    /** 감시할 핫스팟이 꺼져 있거나 5GHz다. */
+    NO_HOTSPOT,
+}
+
+enum class WalkPhase { READY, WALKING, /** 걸은 길 전체로 다시 계산하는 중 */ WORKING, DONE }
+
+/** 멈추지 않고 걸으며 재는 일. 지나갈 곳은 [SurveyState.stops], 지나온 곳은 [SurveyState.measured]다. */
+data class WalkState(
+    /** 꺾이는 곳까지 모두 든 길. */
+    val route: List<GridPoint>,
+    val meters: Double,
+    /** 맨 뒷줄 뒤로 지나갈 수 있는지. */
+    val backOpen: Boolean = true,
+    val phase: WalkPhase = WalkPhase.READY,
+    /** 걸음으로 어림한 감독관의 자리. */
+    val position: GridPoint? = null,
+    val walkedM: Double = 0.0,
+    val steps: Int = 0,
+    /** 신호를 들은 구간의 수. */
+    val spots: Int = 0,
+)
+
+/** ESP32를 꽂은 휴대폰을 들고 정해진 지점을 돌며 핫스팟의 위치를 찾는 일의 진행 상태. */
 data class SurveyState(
     /** 잴 지점. 측정 경로의 번호 순서와 같다. */
     val stops: List<GridPoint>,
@@ -14,21 +43,24 @@ data class SurveyState(
     val startedAt: Long? = null,
     /** 세 곳 이상 재면 채워진다. 시험 전 점검 뒤에 새로 나타난 것이 먼저고, 그 안에서는 세게 들린 순서다. */
     val devices: List<FoundDevice> = emptyList(),
-    /** 잴 수 없게 하거나 결과를 줄이는 문제. 권한은 화면에서 요청한다. */
-    val problems: Set<ScanProblem> = emptySet(),
+    val problem: MeterProblem? = null,
     /** 방금 실패한 이유. 다시 재면 사라진다. */
     val error: String? = null,
+    /** 멈춰서 재는 동안에는 null. */
+    val walk: WalkState? = null,
 ) {
     /** 다음에 갈 지점. 모두 쟀으면 null. */
     val next get() = stops.indices.firstOrNull { it !in measured }
 
     companion object {
-        /** 한 곳에서 적어도 이만큼(초) 잰다. Wi-Fi가 느리면 [MOST_SECONDS]초까지 늘어난다. */
-        const val LEAST_SECONDS = 10
-        const val MOST_SECONDS = 25
+        /** 한 곳에서 이만큼(초) 잰다. */
+        const val SECONDS = 10
 
         /** 이보다 적게 재면 위치를 구할 수 없다. */
         const val MIN_STOPS = 3
+
+        /** 걸을 자리가 있으면 이만큼 잰다. */
+        const val PLANNED_STOPS = 6
     }
 }
 
