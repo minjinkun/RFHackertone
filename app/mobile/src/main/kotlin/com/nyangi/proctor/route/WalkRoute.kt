@@ -3,6 +3,7 @@ package com.nyangi.proctor.route
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Desk
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.layout.problems
 import com.nyangi.proctor.place.toMeters
 import java.util.PriorityQueue
 import kotlin.math.abs
@@ -59,7 +60,7 @@ fun planRoute(request: RouteRequest): RouteResult {
     return RouteResult(request.layoutVersion, RouteStatus.READY, points.map { walk.nodes[it] }, meters)
 }
 
-val ClassroomLayout.isUsable get() = rows > 0 && cols > 0 && desks.any { it.found }
+val ClassroomLayout.isUsable get() = problems().isEmpty()
 
 /** 교탁 앞. 순찰과 측정을 시작하는 곳이다. */
 val ClassroomLayout.podiumPoint get() = GridPoint((cols - 1) / 2f, -OUTSIDE)

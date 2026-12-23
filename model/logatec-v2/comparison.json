@@ -1,0 +1,185 @@
+{
+  "candidate": "persistence",
+  "policy": {
+    "observe": 0.9109999999999999,
+    "watch": 0.941,
+    "alert": 0.956,
+    "release": 0.8609999999999999,
+    "release_windows": 2,
+    "require_multiple": false,
+    "tolerance_seconds": 2.0,
+    "stride_seconds": 1.0,
+    "confirm_pair": true
+  },
+  "credit": "SensorLab, Jožef Stefan Institute © 2019. Gale et al., Automatic Detection of Wireless Transmissions, IEEE Access 2020. https://log-a-tec.eu/datasets.html Derived windows, consensus labels and time splits. CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/",
+  "models": {
+    "lstm-v1": {
+      "validation": {
+        "split": "validation",
+        "model": "rf-lstm-v1",
+        "scored_windows": 490,
+        "window_roc_auc": 0.6610457516339869,
+        "window_average_precision": 0.3267129050696151,
+        "states_by_truth": {
+          "NORMAL": {
+            "NORMAL": 360,
+            "OBSERVE": 27,
+            "ALERT": 6,
+            "WATCH": 12
+          },
+          "ANOMALY": {
+            "NORMAL": 72,
+            "OBSERVE": 9,
+            "ALERT": 4
+          }
+        },
+        "alert_run_starts": {
+          "NORMAL": 1,
+          "ANOMALY": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "test": {
+        "split": "test",
+        "model": "rf-lstm-v1",
+        "scored_windows": 251,
+        "window_roc_auc": 0.5168828264758497,
+        "window_average_precision": 0.203871293397889,
+        "states_by_truth": {
+          "NORMAL": {
+            "NORMAL": 189,
+            "OBSERVE": 19
+          },
+          "ANOMALY": {
+            "NORMAL": 31,
+            "OBSERVE": 12
+          }
+        },
+        "alert_run_starts": {
+          "NORMAL": 0,
+          "ANOMALY": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "isolated_test": {
+        "detected": 0,
+        "episodes": 6,
+        "normal_alerts": 0
+      }
+    },
+    "lstm-v2": {
+      "validation": {
+        "split": "validation",
+        "model": "rf-lstm-v2",
+        "scored_windows": 490,
+        "window_roc_auc": 0.690079883805374,
+        "window_average_precision": 0.3399306129292639,
+        "states_by_truth": {
+          "NORMAL": {
+            "NORMAL": 356,
+            "OBSERVE": 28,
+            "ALERT": 6,
+            "WATCH": 15
+          },
+          "ANOMALY": {
+            "NORMAL": 72,
+            "OBSERVE": 9,
+            "ALERT": 4
+          }
+        },
+        "alert_run_starts": {
+          "NORMAL": 1,
+          "ANOMALY": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "test": {
+        "split": "test",
+        "model": "rf-lstm-v2",
+        "scored_windows": 251,
+        "window_roc_auc": 0.6190183363148478,
+        "window_average_precision": 0.23452544602758174,
+        "states_by_truth": {
+          "NORMAL": {
+            "NORMAL": 189,
+            "OBSERVE": 19
+          },
+          "ANOMALY": {
+            "NORMAL": 25,
+            "WATCH": 4,
+            "OBSERVE": 14
+          }
+        },
+        "alert_run_starts": {
+          "NORMAL": 0,
+          "ANOMALY": 0,
+          "UNKNOWN": 0
+        }
+      },
+      "isolated_test": {
+        "detected": 0,
+        "episodes": 6,
+        "normal_alerts": 0
+      }
+    },
+    "selected": {
+      "validation": {
+        "split": "validation",
+        "model": "rf-persistence-pooled-0.2.0",
+        "scored_windows": 490,
+        "window_roc_auc": 0.9220334059549745,
+        "window_average_precision": 0.6757416574484851,
+        "states_by_truth": {
+          "NORMAL": {
+            "NORMAL": 283,
+            "WATCH": 58,
+            "OBSERVE": 63,
+            "ALERT": 1
+          },
+          "ANOMALY": {
+            "WATCH": 30,
+            "ALERT": 34,
+            "OBSERVE": 9,
+            "NORMAL": 12
+          }
+        },
+        "alert_run_starts": {
+          "NORMAL": 0,
+          "ANOMALY": 9,
+          "UNKNOWN": 24
+        }
+      },
+      "test": {
+        "split": "test",
+        "model": "rf-persistence-pooled-0.2.0",
+        "scored_windows": 251,
+        "window_roc_auc": 0.851185152057245,
+        "window_average_precision": 0.47701757271314427,
+        "states_by_truth": {
+          "NORMAL": {
+            "NORMAL": 131,
+            "WATCH": 38,
+            "OBSERVE": 34,
+            "ALERT": 5
+          },
+          "ANOMALY": {
+            "NORMAL": 9,
+            "WATCH": 20,
+            "OBSERVE": 10,
+            "ALERT": 4
+          }
+        },
+        "alert_run_starts": {
+          "NORMAL": 1,
+          "ANOMALY": 1,
+          "UNKNOWN": 6
+        }
+      },
+      "isolated_test": {
+        "detected": 1,
+        "episodes": 6,
+        "normal_alerts": 0
+      }
+    }
+  }
+}

@@ -8,6 +8,7 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.DeskRecognizer
 import com.nyangi.proctor.core.PhotoCamera
+import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.RoomScale
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.data.example
@@ -117,5 +118,78 @@ class AppViewModelTest {
         assertTrue(wrong.error!!.startsWith("서버 주소를 확인해 주세요"))
         assertNull(wrong.lastReceivedAt)
         assertTrue(wrong.snapshot.sensors.isEmpty())
+    }
+
+    private val room301 = RoomName("예시대학교", "공학관", "301호")
+
+    @Test
+    fun `저장한 교실은 앱을 다시 켜도 이름만 고르면 불러온다`() {
+        val model = model()
+        model.setCounts(3, 4)
+        assertTrue(model.setup.value.unsaved)
+        val layout = model.setup.value.layout!!.copy(aisles = setOf(1), scale = RoomScale(1f, 1f, 7f, 5f))
+        model.editLayout(layout)
+        model.saveRoom(room301)
+        assertFalse(model.setup.value.unsaved)
+
+        model.chooseRoom(room301.copy(room = "302호"))
+        assertNull(model.setup.value.layout)
+        assertFalse(model.setup.value.unsaved)
+
+        val later = model()
+        assertEquals("302호", later.setup.value.room!!.room)
+        assertNull(later.setup.value.layout)
+        later.chooseRoom(RoomName(" 예시 대학교", "공학관 ", "301 호"))
+        assertEquals(room301, later.setup.value.room)
+        assertEquals(layout, later.setup.value.layout)
+    }
+
+    @Test
+    fun `교실을 바꾸면 앞 교실 사진으로 다시 찾지 않는다`() {
+        val model = model()
+        model.setCounts(3, 4)
+        model.saveRoom(room301)
+        model.chooseRoom(room301.copy(room = "302호"))
+        model.takePhoto()
+        model.findDesks()
+        asked.clear()
+        model.chooseRoom(room301)
+        assertTrue(model.setup.value.photos.isEmpty())
+        model.setCounts(3, 5)
+        assertTrue(asked.isEmpty())
+        assertTrue(model.setup.value.unsaved)
+        assertEquals(4, model.setup.value.rooms.single().layout.cols)
+    }
+
+    @Test
+    fun `같은 이름은 하나만 남고, 지워도 보던 구조도는 그대로다`() {
+        val model = model()
+        model.setCounts(3, 4)
+        model.saveRoom(room301)
+        model.saveRoom(room301.copy(room = "302호"))
+        model.setCounts(5, 6)
+        model.saveRoom(room301.copy(room = "301 호"))
+        assertEquals(listOf("301 호", "302호"), model.setup.value.rooms.map { it.name.room })
+        assertEquals(5, model.setup.value.rooms.first().layout.rows)
+
+        model.deleteRoom(room301)
+        assertEquals(listOf("302호"), model().setup.value.rooms.map { it.name.room })
+        assertEquals(5, model.setup.value.layout!!.rows)
+        assertTrue(model.setup.value.unsaved)
+    }
+
+    @Test
+    fun `빈 이름이나 빈 구조도는 저장하지 않고, 읽을 수 없는 저장값은 무시한다`() {
+        val model = model()
+        model.saveRoom(room301)
+        model.setCounts(3, 4)
+        model.saveRoom(room301.copy(building = " "))
+        model.chooseRoom(room301.copy(school = ""))
+        assertTrue(model.setup.value.rooms.isEmpty())
+        assertEquals(12, model.setup.value.layout!!.desks.size)
+
+        prefs.edit().putString("rooms", "깨진 값").putString("room", "{}").commit()
+        assertTrue(model().setup.value.rooms.isEmpty())
+        assertNull(model().setup.value.room)
     }
 }

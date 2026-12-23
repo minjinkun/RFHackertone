@@ -12,9 +12,14 @@ import com.nyangi.proctor.core.LocationResult
 import com.nyangi.proctor.core.LocationSource
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.PhotoCamera
+import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.RoomSharing
+import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.core.mergedWith
+import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.ExampleSource
 import com.nyangi.proctor.data.Feed
@@ -24,11 +29,10 @@ import com.nyangi.proctor.data.MonitorSource
 import com.nyangi.proctor.data.Problem
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.data.RoomShare
 import com.nyangi.proctor.data.SCHEMA_VERSION
 import com.nyangi.proctor.data.ServerSource
 import com.nyangi.proctor.data.SessionInfo
-import com.nyangi.proctor.data.SessionMode
-import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.data.Snapshot
 import com.nyangi.proctor.data.Summary
 import com.nyangi.proctor.data.SystemInfo
@@ -37,6 +41,7 @@ import com.nyangi.proctor.data.exampleScale
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
 import java.io.File
+import java.io.IOException
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -57,8 +62,11 @@ import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import okhttp3.HttpUrl
 
 class AppViewModel(
     private val saved: SharedPreferences,
@@ -70,13 +78,21 @@ class AppViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel(), AppActions {
 
-    private val _setup = MutableStateFlow(SetupState(layout = saved.getString(LAYOUT, null)?.let(::decodeLayout)))
+    private val _setup = MutableStateFlow(
+        SetupState(
+            layout = saved.getString(LAYOUT, null)?.let(::decodeLayout),
+            room = saved.read<RoomName>(ROOM),
+            rooms = saved.read<List<SavedRoom>>(ROOMS).orEmpty(),
+        ),
+    )
     val setup: StateFlow<SetupState> = _setup.asStateFlow()
 
     private val source = MutableStateFlow<MonitorSource?>(null)
     private var receiving: Job? = null
     private var taking: Job? = null
     private var finding: Job? = null
+    private var share: RoomShare? = null
+    private var syncing: Job? = null
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val monitor: StateFlow<MonitorState?> = source.flatMapLatest { source ->
@@ -144,6 +160,84 @@ class AppViewModel(
         }
     }
 
+    override fun chooseRoom(name: RoomName) {
+        if (!name.isComplete) return
+        finding?.cancel()
+        taking?.cancel()
+        // 사진을 남겨 두면 줄과 칸을 바꿀 때 앞 교실의 사진으로 다시 찾게 된다.
+        val photos = _setup.value.photos
+        _setup.update { it.copy(photos = emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) { photos.forEach { File(it.path).delete() } }
+
+        keep { now ->
+            val known = now.rooms.named(name)
+            now.copy(
+                room = known?.name ?: name.trimmed(),
+                layout = known?.layout,
+                rooms = listOfNotNull(known) + now.rooms.filterNot { it === known },
+                error = null,
+            )
+        }
+    }
+
+    override fun saveRoom(name: RoomName) {
+        val layout = _setup.value.layout
+        if (layout == null || !name.isComplete) return
+        keep { now ->
+            // 다른 휴대폰의 시계가 빨라도 방금 저장한 것이 더 새것이어야 한다.
+            val at = maxOf(clock(), (now.rooms.named(name)?.savedAt ?: 0) + 1)
+            val room = SavedRoom(name.trimmed(), layout, at)
+            now.copy(room = room.name, rooms = listOf(room) + now.rooms.filterNot { it.name.sameAs(name) }, error = null)
+        }
+        syncRooms(saving = name)
+    }
+
+    override fun deleteRoom(name: RoomName) {
+        val known = _setup.value.rooms.named(name) ?: return
+        keep { now -> now.copy(rooms = now.rooms - known) }
+        // 서버에는 지우는 기능이 없어서, 다음에 받아 올 때 되살아나지 않게 적어 둔다. 그 뒤에 새로 저장된 것은 다시 받는다.
+        val deleted = saved.read<List<DeletedRoom>>(DELETED).orEmpty().filterNot { it.name.sameAs(name) }
+        saved.edit { putString(DELETED, Json.encodeToString(deleted + DeletedRoom(known.name, maxOf(clock(), known.savedAt)))) }
+    }
+
+    override fun refreshRooms() = syncRooms(saving = null)
+
+    private fun syncRooms(saving: RoomName?) {
+        val server = share ?: return
+        syncing?.cancel()
+        syncing = viewModelScope.launch {
+            _setup.update { it.copy(sharing = RoomSharing.WORKING) }
+            try {
+                val shared = server.all()
+                val deleted = saved.read<List<DeletedRoom>>(DELETED).orEmpty()
+                keep { now ->
+                    val mine = now.rooms.map { room ->
+                        val other = shared.filter { it.name.sameAs(room.name) }.maxOfOrNull(SavedRoom::savedAt) ?: 0
+                        if (room.name.sameAs(saving) && other >= room.savedAt) room.copy(savedAt = other + 1) else room
+                    }
+                    val rooms = mine.mergedWith(shared.filterNot { room -> deleted.any { it.name.sameAs(room.name) && room.savedAt <= it.at } })
+                    // 고치던 구조도는 건드리지 않는다. 고친 것이 없으면 다른 감독관이 바꾼 것으로 보여 준다.
+                    now.copy(rooms = rooms, layout = if (now.unsaved) now.layout else rooms.named(now.room)?.layout ?: now.layout)
+                }
+                for (room in _setup.value.rooms) {
+                    if (shared.none { it.name.sameAs(room.name) && it.savedAt >= room.savedAt }) server.put(room)
+                }
+                _setup.update { it.copy(sharing = RoomSharing.ON) }
+            } catch (e: IOException) {
+                _setup.update { it.copy(sharing = RoomSharing.FAILED) }
+            }
+        }
+    }
+
+    private fun keep(change: (SetupState) -> SetupState) {
+        val now = _setup.updateAndGet(change)
+        saved.edit {
+            putString(ROOM, now.room?.let(Json::encodeToString))
+            putString(LAYOUT, now.layout?.let(Json::encodeToString))
+            putString(ROOMS, Json.encodeToString(now.rooms))
+        }
+    }
+
     private fun save(layout: ClassroomLayout) {
         _setup.update { it.copy(layout = layout, error = null) }
         saved.edit { putString(LAYOUT, Json.encodeToString(layout)) }
@@ -153,11 +247,14 @@ class AppViewModel(
 
     override fun useExample() {
         saved.edit { remove(SERVER) }
+        shareWith(null)
         receive(ExampleSource(readExample, clock))
     }
 
     override fun useServer(address: String) {
-        val url = serverUrl(address) ?: return receive(NoSource("서버 주소를 확인해 주세요. 예: 192.168.0.10:8000", clock()))
+        val url = serverUrl(address)
+        shareWith(url)
+        if (url == null) return receive(NoSource("서버 주소를 확인해 주세요. 예: 192.168.0.10:8000", clock()))
         saved.edit { putString(SERVER, address) }
         receive(ServerSource(url, clock = clock))
     }
@@ -166,10 +263,22 @@ class AppViewModel(
         viewModelScope.launch { source.value?.review(eventId, action) }
     }
 
+    private fun shareWith(url: HttpUrl?) {
+        syncing?.cancel()
+        share = url?.let(::RoomShare)
+        _setup.update { it.copy(sharing = if (url == null) RoomSharing.OFF else RoomSharing.WORKING) }
+    }
+
     private fun receive(next: MonitorSource) {
         receiving?.cancel()
         source.value = next
         receiving = viewModelScope.launch(Dispatchers.Default) {
+            // 끊긴 동안 저장한 교실도 있으니 연결될 때마다 맞춘다.
+            launch(Dispatchers.Main.immediate) {
+                next.feed.map { it.connection == Connection.LIVE }.distinctUntilChanged().collect { live ->
+                    if (live) refreshRooms() else if (_setup.value.sharing == RoomSharing.ON) _setup.update { it.copy(sharing = RoomSharing.FAILED) }
+                }
+            }
             phoneLocation?.let { phone -> launch { phone.results.collect(next::locate) } }
             next.run()
         }
@@ -177,6 +286,9 @@ class AppViewModel(
 
     private companion object {
         const val LAYOUT = "layout"
+        const val ROOM = "room"
+        const val ROOMS = "rooms"
+        const val DELETED = "deleted"
         const val SERVER = "server"
         const val MAX_PHOTOS = 6
         const val MAX_COUNT = 20
@@ -230,7 +342,7 @@ private fun nothingYet(now: Long) = Snapshot(
     schemaVersion = SCHEMA_VERSION,
     generatedAt = Instant.ofEpochMilli(now),
     system = SystemInfo(SystemStatus.OFFLINE, RfState.NORMAL, Instant.ofEpochMilli(now)),
-    session = SessionInfo("", "", SessionMode.LIVE, SessionStatus.PREPARING, startedAt = null),
+    session = SessionInfo.NONE,
     model = ModelInfo(ModelStatus.OFFLINE, version = null, lastInferenceAt = null),
     summary = Summary(0, 0, 0),
     sensors = emptyList(),
@@ -238,3 +350,10 @@ private fun nothingYet(now: Long) = Snapshot(
     activeEvents = emptyList(),
     recentEvents = emptyList(),
 )
+
+@Serializable
+private data class DeletedRoom(val name: RoomName, val at: Long)
+
+/** 앱이 바뀌어 읽을 수 없게 된 값은 없는 것으로 본다. */
+private inline fun <reified T> SharedPreferences.read(key: String): T? =
+    getString(key, null)?.let { runCatching { Json.decodeFromString<T>(it) }.getOrNull() }

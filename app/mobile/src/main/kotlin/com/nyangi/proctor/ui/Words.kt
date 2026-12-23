@@ -3,10 +3,11 @@ package com.nyangi.proctor.ui
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
+import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.TrackingState
 import com.nyangi.proctor.data.Evidence
-import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.ModelStatus
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
@@ -99,18 +100,17 @@ fun RfEvent.isPlaceUnknown(place: Place?) = placeWord(place) == UNKNOWN_PLACE
 
 /** 이벤트를 부르는 이름. 자리를 모르는 이벤트끼리도 구분되게 대역과 센서 수로 부른다. */
 fun RfEvent.title(place: Place?) =
-    if (isPlaceUnknown(place)) "${bandWord(bandName)}, 센서 ${sensorIds.size}개" else placeWord(place)
+    if (!isPlaceUnknown(place)) placeWord(place) else bandWord(bandName) + if (sensorIds.size > 1) ", 센서 ${sensorIds.size}개" else " 신호"
 
 /** 감독관에게 하는 말. 확인했거나 끝난 이벤트에는 확인하라고 하지 않는다. */
 fun RfEvent.headline(place: Place?): String {
-    val request = when {
-        status == EventStatus.RESOLVED || reviewStatus != ReviewStatus.UNREVIEWED -> return title(place)
-        state == RfState.ALERT -> "확인 필요"
-        state == RfState.WATCH -> "확인 권장"
-        else -> "관찰 중"
-    }
+    val request = request().ifEmpty { return title(place) }
     // 어디인지 모르면 아는 것, 곧 몇 개의 센서가 잡았는지를 말한다. 모른다는 말은 아랫줄에 둔다.
-    return if (isPlaceUnknown(place)) "센서 ${sensorIds.size}개 감지, $request" else "${placeWord(place)} $request"
+    return when {
+        !isPlaceUnknown(place) -> "${placeWord(place)} $request"
+        sensorIds.size > 1 -> "센서 ${sensorIds.size}개 감지, $request"
+        else -> "신호 감지, $request"
+    }
 }
 
 /** 서버의 설명에 섞인 계약 용어를 화면에서 쓰는 말로 바꾼다. */
@@ -176,3 +176,56 @@ fun MonitorState.placeTime(place: Place): Long? {
 
 /** 지금 위치로 그려도 되는지. */
 fun MonitorState.isCurrent(place: Place) = connection != Connection.LOST && !place.stale
+
+/** 화면에서 교실을 부르는 이름. 학교는 고를 때만 보인다. */
+val RoomName.short get() = "$building $room"
+
+/** 띄어쓰기와 대소문자만 다른 이름은 같은 것으로 본다. 규칙은 [RoomName.sameAs]와 같다. */
+fun sameName(a: String, b: String?) = b != null && RoomName(a, "", "").sameAs(RoomName(b, "", ""))
+
+fun List<String>.distinctNames() = fold(emptyList<String>()) { known, name -> if (known.any { sameName(it, name) }) known else known + name }
+
+/** 고른 이름이 목록에 없으면 맨 앞, 곧 가장 최근 것을 고른 것으로 본다. */
+fun List<String>.pick(name: String?) = firstOrNull { sameName(it, name) } ?: firstOrNull()
+
+/** 저장하면 어디에 남는지. 서버에 연결했으면 같은 서버를 쓰는 사람도 보게 되므로 숨기지 않는다. */
+val RoomSharing.whereSaved
+    get() = when (this) {
+        RoomSharing.OFF -> "이 휴대폰에만 저장합니다."
+        RoomSharing.WORKING, RoomSharing.ON -> "이 휴대폰과 연결한 서버에 저장합니다. 같은 서버를 쓰는 사람도 볼 수 있습니다."
+        RoomSharing.FAILED -> "지금은 이 휴대폰에만 저장합니다. 서버에 다시 연결되면 서버에도 저장합니다."
+    }
+
+/** 목록이 서버의 교실까지 담고 있는지. 서버를 쓰지 않으면 할 말이 없다. */
+val RoomSharing.listed
+    get() = when (this) {
+        RoomSharing.OFF -> null
+        RoomSharing.WORKING -> "서버에 저장된 교실을 받아 오는 중입니다"
+        RoomSharing.ON -> "같은 서버를 쓰는 감독관이 저장한 교실도 보입니다"
+        RoomSharing.FAILED -> "이 휴대폰에는 저장돼 있습니다. 서버와는 아직 맞추지 못했습니다"
+    }
+
+/** 지워도 어디에 남는지. 서버에는 지우는 기능이 없다. */
+val RoomSharing.afterDelete
+    get() = when (this) {
+        RoomSharing.OFF -> "되돌릴 수 없습니다."
+        RoomSharing.ON -> "다른 감독관에게는 남아 있습니다."
+        // 서버와 맞추지 못한 동안에는 이 교실이 서버에 올라갔는지 모른다.
+        RoomSharing.WORKING, RoomSharing.FAILED -> "서버에 이미 올라갔으면 다른 감독관에게는 남아 있습니다."
+    }
+
+private val monthDay = DateTimeFormatter.ofPattern("M월 d일")
+private val yearMonthDay = DateTimeFormatter.ofPattern("yyyy년 M월 d일")
+
+fun savedWord(at: Long, now: Long): String {
+    val zone = ZoneId.systemDefault()
+    val day = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val word = when {
+        !day.isBefore(today) -> "오늘"
+        day == today.minusDays(1) -> "어제"
+        day.year == today.year -> monthDay.format(day)
+        else -> yearMonthDay.format(day)
+    }
+    return "$word 저장"
+}

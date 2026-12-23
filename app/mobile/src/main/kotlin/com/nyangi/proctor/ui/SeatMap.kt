@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -30,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -54,7 +54,9 @@ import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.route.MeasurePlan
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** 구조도에 그릴 이벤트 하나. */
 data class Spot(
@@ -76,7 +78,7 @@ fun MonitorState.spots(events: List<RfEvent> = snapshot.activeEvents) = events.b
     Spot(e.eventId, e.state, place, current, e.reviewStatus != ReviewStatus.UNREVIEWED, note)
 }
 
-private val podiumHeight = 34.dp
+private val podiumHeight = 32.dp
 private val maxPitch = 104.dp
 
 /** 측정 경로를 그릴 때 책상 바깥에 비워 두는 폭. */
@@ -92,13 +94,14 @@ fun SeatMap(
     layout: ClassroomLayout,
     spots: List<Spot>,
     modifier: Modifier = Modifier,
-    /** 좌석의 지금 상태를 모르면 사람 자리의 색을 뺀다. */
+    /** 좌석의 지금 상태를 모르면 점선으로 비운다. */
     live: Boolean = true,
     zoomable: Boolean = false,
     /** 센서를 들고 멈춰서 잴 곳과 그 사이의 길. */
     measure: MeasurePlan? = null,
     onSpot: ((String) -> Unit)? = null,
 ) {
+    val room = if (measure == null) 0.dp else walkRoom
     val text = rememberTextMeasurer()
     val label = MaterialTheme.typography.labelMedium
     val seatNames = remember(layout) { layout.seats().associate { (it.desk.row to it.desk.col) to it.indexInDesk to it.id } }
@@ -109,22 +112,27 @@ fun SeatMap(
         val desk = layout.desks.firstOrNull { it.found && it.row == row && it.col == col } ?: return@Zoomable
         val index = (0 until desk.seats).minBy { kotlin.math.abs(g.seat(desk, it).center.x - p.x) }
         seatSpots[seatNames[(row to col) to index]]?.let { onSpot?.invoke(it.eventId) }
-    }, description = describe(layout, spots, measure), head = if (measure == null) 0.dp else walkRoom, side = if (measure == null) 0.dp else walkRoom) { g, zoom, pan ->
+    }, description = describe(layout, spots, measure), head = room, side = room) { g, zoom, pan ->
         withTransform({ translate(pan.x, pan.y); scale(zoom, zoom, Offset.Zero) }) {
-            // 옅은 채움은 책상 아래에 깔고, 같은 곳의 이벤트가 여럿이어도 진해지지 않게 한 번에 칠한다.
-            val ranges = Path()
-            for (spot in spots) if (spot.current) outlinePath(g, spot)?.let(ranges::addPath)
-            drawPath(ranges, Red.copy(alpha = 0.12f))
             drawPodium(g, text)
             val desks = layout.desks.filter { it.found }
             fun name(desk: Desk) = { i: Int -> seatNames[(desk.row to desk.col) to i].orEmpty() }
             fun spot(desk: Desk) = { i: Int -> seatSpots[seatNames[(desk.row to desk.col) to i]] }
             for (desk in desks) drawDesk(g, desk, live, spot(desk))
-            for (spot in spots) drawArea(g, spot)
-            // 범위의 선이 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
-            for (desk in desks) drawNames(g, desk, text, name(desk), spot(desk))
-            for (spot in spots) spot.place.center?.let { drawCat(g.point(it), (g.pitch * 0.42f).coerceIn(12.dp.toPx(), 34.dp.toPx()), spot.current) }
-            measure?.let { drawMeasure(g, it, text) }
+            // 같은 곳의 이벤트가 여럿이어도 진해지지 않게 범위를 한 번에 칠한다.
+            val ranges = Path()
+            for (spot in spots) if (spot.isNow) outlinePath(g, spot)?.let(ranges::addPath)
+            drawPath(ranges, Hot.copy(alpha = 0.2f))
+            // 걸을 길과 지나온 길이 섞이지 않게, 측정 경로를 보는 동안에는 지나온 길을 뺀다.
+            measure?.let { drawPath(lines(it.route.map(g::walk)), Dim, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round)) }
+            for (spot in spots) drawArea(g, spot, way = measure == null)
+            measure?.let { plan ->
+                val seats = desks.flatMap { d -> List(d.seats) { g.seat(d, it).center } }
+                drawStops(plan.stops.map(g::walk), spots.mapNotNull { it.place.center?.let(g::point) }, seats, text)
+            }
+            for (spot in spots) drawEstimate(g, spot)
+            // 범위의 선과 십자가 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
+            for (desk in desks) drawNames(g, desk, text, name(desk), spots.mapNotNull { it.place.center?.let(g::point) }, spot(desk))
         }
         for (spot in spots) drawNote(g, spot, seatNames, layout, text, label, zoom, pan)
     }
@@ -147,13 +155,14 @@ fun Zoomable(
     doubleTap: Boolean = true,
     head: Dp = 0.dp,
     side: Dp = 0.dp,
+    lead: Dp = 0.dp,
     draw: DrawScope.(MapGeometry, Float, Offset) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val area = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val g = remember(layout, area, density, head, side) {
-            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx(), side.toPx()) }
+        val g = remember(layout, area, density, head, side, lead) {
+            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx(), side.toPx(), lead.toPx()) }
         }
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
@@ -191,19 +200,23 @@ fun Zoomable(
             Box(Modifier.align(Alignment.TopEnd)) {
                 IconButton(
                     { move(1f, Offset.Zero, Offset.Zero) },
-                    Modifier.size(48.dp).background(Paper, RoundedCornerShape(8.dp)).border(1.5.dp, Ink, RoundedCornerShape(8.dp)),
+                    Modifier.size(48.dp).background(Cell, ControlShape).border(1.5.dp, Frame, ControlShape),
                 ) { Icon(Icons.Whole, "구조도 전체 보기") }
             }
         }
     }
 }
 
+/** 교탁은 선 하나와 글자다. 구조도에서 어느 쪽이 앞인지만 알려 준다. */
 fun DrawScope.drawPodium(g: MapGeometry, text: TextMeasurer) {
-    val r = CornerRadius(4.dp.toPx())
-    drawRoundRect(Tint, g.podium.topLeft, g.podium.size, r)
-    drawRoundRect(Line, g.podium.topLeft, g.podium.size, r, Stroke(1.5.dp.toPx()))
-    drawCentered(text, "교탁", g.podium, TextStyle(Print, minOf(14.dp.toPx(), g.podium.height * 0.5f).toSp(), FontWeight.Bold))
+    val r = g.podium
+    drawLine(Dim, r.topLeft, r.topRight, 3.dp.toPx())
+    val below = Rect(r.left, r.top + 3.dp.toPx(), r.right, r.bottom)
+    drawCentered(text, "교탁", below, TextStyle(Dim, minOf(14.dp.toPx(), below.height * 0.62f).toSp(), FontWeight.Medium))
 }
+
+private fun DrawScope.dashed(width: Float) =
+    Stroke(width, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx())))
 
 fun DrawScope.drawDesk(
     g: MapGeometry,
@@ -211,61 +224,64 @@ fun DrawScope.drawDesk(
     live: Boolean = true,
     spot: (Int) -> Spot? = { null },
 ) {
-    val round = CornerRadius(3.dp.toPx())
+    val round = CornerRadius(4.dp.toPx())
     val whole = g.desk(desk.row, desk.col)
-    val thin = (g.pitch * 0.028f).coerceIn(1.2.dp.toPx(), 2.2.dp.toPx())
+    val thin = 1.2.dp.toPx()
 
-    drawRoundRect(Line, whole.topLeft, whole.size, round, Stroke(thin))
+    if (live) drawRoundRect(Cell, whole.topLeft, whole.size, round)
+    drawRoundRect(if (live) Edge else Frame, whole.topLeft, whole.size, round, if (live) Stroke(thin) else dashed(thin))
     for (i in 1 until desk.seats) {
         val x = g.seat(desk, i).left
-        drawLine(Line, Offset(x, whole.top), Offset(x, whole.bottom), thin / 2)
+        drawLine(Edge, Offset(x, whole.top), Offset(x, whole.bottom), thin)
     }
     for (i in 0 until desk.seats) {
         val seat = g.seat(desk, i)
-        val chair = g.chair(desk, i)
-        val s = spot(i)
+        val s = spot(i) ?: continue
         when {
-            s == null -> Unit
             !s.current -> {
                 drawHatch(seat)
-                drawRoundRect(Ink, seat.topLeft, seat.size, round, Stroke(thin * 1.2f))
+                drawRoundRect(Dim, seat.topLeft, seat.size, round, Stroke(1.5.dp.toPx()))
             }
-            s.alarm -> drawRoundRect(Red, seat.topLeft, seat.size, round)
-            s.state >= RfState.WATCH -> {
-                if (!s.reviewed) drawRoundRect(Tint, seat.topLeft, seat.size, round)
-                drawRoundRect(Red, seat.topLeft, seat.size, round, Stroke(thin * 1.8f))
+            s.reviewed || s.state < RfState.WATCH -> drawRoundRect(Bright, seat.topLeft, seat.size, round, Stroke(1.8.dp.toPx()))
+            s.state == RfState.ALERT -> drawRoundRect(Alarm, seat.topLeft, seat.size, round)
+            else -> {
+                drawRoundRect(Warm, seat.topLeft, seat.size, round)
+                drawRoundRect(Now, seat.topLeft, seat.size, round, Stroke(1.8.dp.toPx()))
             }
-            else -> drawRoundRect(Ink, seat.topLeft, seat.size, round, Stroke(thin * 1.4f))
-        }
-        if (s == null) {
-            drawMark(chair.topLeft, chair.size, 0f, Line, thin, empty = if (live) Soft else Paper)
-        } else if (s.current) {
-            drawMark(chair.topLeft, chair.size, s.state.fill, Ink, thin, empty = Paper)
-        } else {
-            drawHatch(chair, chair.width / 2)
-            drawMark(chair.topLeft, chair.size, 0f, Ink, thin)
         }
     }
 }
 
-/** 빨강으로 채우는 자리. 지금 가서 봐야 하는 곳에만 쓴다. */
-private val Spot.alarm get() = current && !reviewed && state == RfState.ALERT
+/** 지금 가서 봐야 하는 곳. 분홍과 빨강은 여기에만 쓴다. */
+private val Spot.isNow get() = current && !reviewed
 
-fun DrawScope.drawNames(g: MapGeometry, desk: Desk, text: TextMeasurer, name: (Int) -> String, spot: (Int) -> Spot? = { null }) {
+/** 좌석 이름. [marks]의 십자와 겹치면 이름 뒤에 칸의 색을 깔아 읽히게 한다. */
+fun DrawScope.drawNames(
+    g: MapGeometry,
+    desk: Desk,
+    text: TextMeasurer,
+    name: (Int) -> String,
+    marks: List<Offset> = emptyList(),
+    spot: (Int) -> Spot? = { null },
+) {
     val size = seatFont(g, desk, name(desk.seats - 1))
     for (i in 0 until desk.seats) {
         val s = spot(i)
-        val color = when {
-            s == null -> Print
-            s.alarm -> Paper
-            else -> Ink
+        val seat = g.seat(desk, i)
+        val crossed = marks.any { (it - seat.center).getDistance() < 16.dp.toPx() }
+        val behind = when {
+            s != null && !s.current -> Night
+            !crossed -> null
+            s == null || !s.isNow -> Cell
+            s.state == RfState.ALERT -> Alarm
+            else -> Warm
         }
-        drawCentered(text, name(i), g.seat(desk, i), TextStyle(color, size, FontWeight.Bold), if (s != null && !s.current) Paper else null)
+        drawCentered(text, name(i), seat, TextStyle(if (s == null) Dim else Bright, size, if (s == null) FontWeight.SemiBold else FontWeight.ExtraBold), behind)
     }
 }
 
 private fun DrawScope.seatFont(g: MapGeometry, desk: Desk, longest: String) = minOf(
-    g.desk(desk.row, desk.col).height * 0.52f,
+    g.desk(desk.row, desk.col).height * 0.42f,
     g.seat(desk, 0).width / (longest.length.coerceAtLeast(2) * 0.78f),
     22.dp.toPx(),
 ).toSp()
@@ -274,10 +290,10 @@ private fun DrawScope.drawHatch(area: Rect, radius: Float = 0f) {
     val gap = 5.dp.toPx()
     val shape = Path().apply { addRoundRect(androidx.compose.ui.geometry.RoundRect(area, CornerRadius(radius))) }
     clipPath(shape) {
-        drawRect(Paper, area.topLeft, area.size)
+        drawRect(Night, area.topLeft, area.size)
         var x = area.left - area.height
         while (x < area.right) {
-            drawLine(Ink, Offset(x, area.bottom), Offset(x + area.height, area.top), 1.2.dp.toPx())
+            drawLine(Frame, Offset(x, area.bottom), Offset(x + area.height, area.top), 1.2.dp.toPx())
             x += gap
         }
     }
@@ -293,21 +309,6 @@ fun DrawScope.drawCentered(text: TextMeasurer, value: String, area: Rect, style:
     drawText(t, topLeft = at)
 }
 
-/** 걷는 길은 선으로, 멈춰서 잴 곳은 순서를 적은 원으로 그린다. */
-private fun DrawScope.drawMeasure(g: MapGeometry, plan: MeasurePlan, text: TextMeasurer) {
-    val points = plan.route.map(g::walk)
-    val line = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
-    drawPath(line, Ink, style = Stroke(2.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
-    points.firstOrNull()?.let { drawCircle(Ink, 4.dp.toPx(), it) }
-    val r = 10.dp.toPx()
-    plan.stops.forEachIndexed { i, stop ->
-        val at = g.walk(stop)
-        drawCircle(Paper, r + 1.5.dp.toPx(), at)
-        drawCircle(Ink, r, at)
-        drawCentered(text, "${i + 1}", Rect(at, r), TextStyle(Paper, 13.dp.toSp(), FontWeight.Bold))
-    }
-}
-
 /** 95% 범위의 테두리. */
 private fun outlinePath(g: MapGeometry, spot: Spot): Path? {
     if (spot.place.outline.size < 3) return null
@@ -317,45 +318,85 @@ private fun outlinePath(g: MapGeometry, spot: Spot): Path? {
     }
 }
 
-/** 95% 범위의 테두리와 지나온 길. */
-private fun DrawScope.drawArea(g: MapGeometry, spot: Spot) {
-    outlinePath(g, spot)?.let { path ->
-        val dash = PathEffect.dashPathEffect(floatArrayOf(7.dp.toPx(), 5.dp.toPx()))
-        if (spot.current) drawPath(path, Red, style = Stroke(2.5.dp.toPx())) else drawPath(path, Ink, style = Stroke(2.dp.toPx(), pathEffect = dash))
+private fun lines(points: List<Offset>) = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
+
+/**
+ * 멈춰서 잴 곳. 순서를 적은 흰 동그라미다.
+ *
+ * 잴 곳은 의심 자리 바로 옆 통로일 때가 많다. 추정 위치([centers])를 가리면 번호를 옆으로 비키고 선으로 잇는다.
+ */
+private fun DrawScope.drawStops(stops: List<Offset>, centers: List<Offset>, seats: List<Offset>, text: TextMeasurer) {
+    val r = 11.dp.toPx()
+    val rim = 2.dp.toPx()
+    val labels = placeLabels(stops, centers, seats, r + rim, 9.dp.toPx(), size)
+    stops.zip(labels).forEach { (stop, label) ->
+        if (stop == label) return@forEach
+        drawLine(Night, stop, label, rim * 3)
+        drawLine(Bright, stop, label, rim)
+        drawCircle(Night, 5.dp.toPx(), stop)
+        drawCircle(Bright, 3.5.dp.toPx(), stop)
     }
-    val trail = spot.place.trail.map(g::point)
-    trail.forEachIndexed { i, p ->
-        val r = (2.5f + 2f * (i + 1) / trail.size).dp.toPx()
-        drawCircle(Paper, r + 1.5.dp.toPx(), p)
-        if (spot.current) drawCircle(Ink, r, p) else drawCircle(Ink, r, p, style = Stroke(1.5.dp.toPx()))
+    labels.forEachIndexed { i, at ->
+        drawCircle(Night, r + rim, at)
+        drawCircle(Bright, r, at)
+        drawCentered(text, "${i + 1}", Rect(at, r), TextStyle(Night, 14.dp.toSp(), FontWeight.ExtraBold))
     }
 }
 
-/** 영상에서 의자 자리에 나타나는 까만 고양이 머리. 지난 위치면 속을 비운다. */
-private fun DrawScope.drawCat(at: Offset, width: Float, current: Boolean) {
-    // 영상의 좌표는 폭 38, 높이 52인 타원과 두 귀다.
-    val s = width / 38f
-    fun p(x: Float, y: Float) = Offset(at.x + x * s, at.y + y * s)
-    val head = Path().apply {
-        val a = p(-19f, 0f)
-        moveTo(a.x, a.y)
-        for (q in listOf(p(-18f, -15f), p(-15.5f, -34f), p(-4f, -24f), p(4f, -24f), p(15.5f, -34f), p(18f, -15f), p(19f, 0f))) lineTo(q.x, q.y)
-        val b1 = p(19f, 27f)
-        val b2 = p(-19f, 27f)
-        cubicTo(b1.x, b1.y, b2.x, b2.y, a.x, a.y)
-        close()
+/** 번호를 적을 자리. 추정 위치에서 [radius] + [arm]보다 가까우면 다른 번호와 좌석 이름을 가장 덜 가리는 곳으로 비킨다. */
+fun placeLabels(stops: List<Offset>, centers: List<Offset>, seats: List<Offset>, radius: Float, arm: Float, area: Size): List<Offset> {
+    val clear = radius + arm
+    val placed = stops.toMutableList()
+    for ((i, stop) in stops.withIndex()) {
+        if (centers.none { (it - stop).getDistance() < clear }) continue
+        placed[i] = List(DIRECTIONS * 3) { n ->
+            val angle = 2 * Math.PI * n / DIRECTIONS
+            stop + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * (clear * (1.05f + n / DIRECTIONS * 0.35f))
+        }.minBy { at ->
+            fun over(others: List<Offset>, need: Float) = others.sumOf { (need - (it - at).getDistance()).coerceAtLeast(0f).toDouble() }
+            val outside = maxOf(radius - at.x, radius - at.y, at.x + radius - area.width, at.y + radius - area.height, 0f)
+            // 번호를 잇는 선도 추정 위치를 지나지 않게 한다. 원래 지점이 이미 그만큼 가까우면 더 다가가지만 않으면 된다.
+            val crossing = centers.sumOf { c -> (minOf(arm, (c - stop).getDistance()) - toSegment(c, stop, at)).coerceAtLeast(0f).toDouble() }
+            over(centers, clear) * 4 + crossing * 12 + over(placed.filterIndexed { j, _ -> j != i }, radius * 2) * 4 + over(seats, radius * 1.7f) + outside * 8 + (at - stop).getDistance() * 0.1
+        }
     }
-    drawPath(head, Paper, style = Stroke(5.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
-    if (current) {
-        drawPath(head, Ink)
-        for (x in listOf(-8f, 8f)) drawCircle(Paper, 4.6f * s, p(x, -4f))
+    return placed
+}
+
+private const val DIRECTIONS = 16
+
+private fun toSegment(p: Offset, a: Offset, b: Offset): Float {
+    val d = b - a
+    val t = (((p.x - a.x) * d.x + (p.y - a.y) * d.y) / d.getDistanceSquared()).coerceIn(0f, 1f)
+    return (p - (a + d * t)).getDistance()
+}
+
+/** 95% 범위의 테두리와 지나온 길. 지난 위치면 점선이다. */
+private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
+    val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())).takeUnless { spot.current }
+    val color = if (spot.isNow) Bright else Dim
+    outlinePath(g, spot)?.let { drawPath(it, if (spot.isNow) Now else color, style = Stroke(2.dp.toPx(), pathEffect = dash)) }
+
+    val center = spot.place.center?.let(g::point) ?: return
+    if (way && spot.place.trail.isNotEmpty()) {
+        drawPath(lines(spot.place.trail.map(g::point) + center), color, style = Stroke(2.dp.toPx(), pathEffect = dash))
+    }
+}
+
+/** 추정 위치의 십자. 지난 위치면 빈 동그라미다. */
+private fun DrawScope.drawEstimate(g: MapGeometry, spot: Spot) {
+    val center = spot.place.center?.let(g::point) ?: return
+    val color = if (spot.isNow) Bright else Dim
+    val arm = (g.pitch * 0.15f).coerceIn(7.dp.toPx(), 14.dp.toPx())
+    if (spot.current) {
+        for (o in listOf(Offset(arm, 0f), Offset(0f, arm))) drawLine(color, center - o, center + o, (arm * 0.22f).coerceAtLeast(2.dp.toPx()))
     } else {
-        drawPath(head, Paper)
-        drawPath(head, Ink, style = Stroke(2.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+        drawCircle(Night, arm * 0.7f, center)
+        drawCircle(Dim, arm * 0.7f, center, style = Stroke(2.dp.toPx()))
     }
 }
 
-/** 지난 위치라는 말. 확대해도 글자 크기가 그대로다. 앞줄 의자를 가리고 좌석 이름은 가리지 않게 책상 바로 아래에 붙인다. */
+/** 지난 위치라는 말. 확대해도 글자 크기가 그대로다. 좌석 이름을 가리지 않게 책상 바로 아래에 붙인다. */
 private fun DrawScope.drawNote(
     g: MapGeometry,
     spot: Spot,
@@ -379,13 +420,14 @@ private fun DrawScope.drawNote(
             .let { seats -> Offset(seats.map { it.center.x }.average().toFloat(), seats.maxOf { it.bottom }) }
     }
     val at = below * zoom + pan
-    val t = text.measure(note, style.copy(color = Paper), softWrap = false)
+    val t = text.measure(note, style.copy(color = Night), softWrap = false)
     val pad = Offset(8.dp.toPx(), 4.dp.toPx())
     val box = Size(t.size.width + pad.x * 2, t.size.height + pad.y * 2)
     val corner = Offset(
         (at.x - box.width / 2).coerceIn(0f, (size.width - box.width).coerceAtLeast(0f)),
-        (at.y + 4.dp.toPx()).coerceIn(0f, (size.height - box.height).coerceAtLeast(0f)),
+        // 줄 사이가 좁으면 앞줄의 이름에 닿기 전에 멈춘다.
+        minOf(at.y + 3.dp.toPx(), at.y + g.nextName * zoom - box.height).coerceIn(0f, (size.height - box.height).coerceAtLeast(0f)),
     )
-    drawRoundRect(Ink, corner, box, CornerRadius(4.dp.toPx()))
+    drawRoundRect(Bright, corner, box, CornerRadius(4.dp.toPx()))
     drawText(t, topLeft = corner + pad)
 }

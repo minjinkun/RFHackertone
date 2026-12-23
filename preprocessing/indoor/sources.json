@@ -1,0 +1,286 @@
+{
+  "Tx0.csv": {
+    "sha256": "c964ba63925587081f657a83139562f6f60ad1c56a7ac34e3357bd8bbee2eae2",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx0.csv"
+  },
+  "Tx0A.csv": {
+    "sha256": "61de7b0d9bb7d8d3a5dc7c381ca21a60bd3f7db3a07ccdcf6263db7447ace362",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx0A.csv"
+  },
+  "Tx0B.csv": {
+    "sha256": "da437077a1704a3d31a88f27bc3d37747f87bb2e15ef2dafcac834077cb04a71",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx0B.csv"
+  },
+  "Tx_4.csv": {
+    "sha256": "4a4cd6e0ec572646e51d2b2e9bed968f4e047e0d222fd2c62b027bd3f7f27ebd",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx_4.csv"
+  },
+  "Tx_4A.csv": {
+    "sha256": "8dedb228a4c5894dd0606ac299be119d77b3d982e67742cd23273e47ec3d2591",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx_4A.csv"
+  },
+  "Tx_4B.csv": {
+    "sha256": "5e9fd96ab44f1522e6a531cb2ede806b9560e264aca276eb2a313d06ea9d9059",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx_4B.csv"
+  },
+  "Tx_8.csv": {
+    "sha256": "bb578081c2002dcf49c71167f3f6143a943d85069c6b47d0c9c6b3dc1f7e0a26",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx_8.csv"
+  },
+  "Tx_8A.csv": {
+    "sha256": "b40460dbab2b002582ca3673ed8e4817539606d357ae088ebc4e88f39910c39c",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx_8A.csv"
+  },
+  "Tx_8B.csv": {
+    "sha256": "44ba582dae99ae179d7b4a0ed190a13536b19ad8bacae9ca3123143cd0204158",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/data/Tx_8B.csv"
+  },
+  "bbil.zip": {
+    "sha256": "32fd58a9403013162cb0d44d30a854802773f188d37be491a2f21f100befd173",
+    "url": "https://github.com/co60ca/BBIL/releases/download/v0.9.0/experiment.zip"
+  },
+  "beacon_metadata.csv": {
+    "sha256": "0d820bbed8e94f7e688369b66a7e66ffc5be8c9feaa8a7b59d5daf43c5aa18ec",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/metadata/beacon_metadata.csv"
+  },
+  "campus/floor-plan.png": {
+    "sha256": "dfba72bfd53f74bb8984299b8056c543e249edb4969132bfb44ee14f771bc467",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/floor-plan.png"
+  },
+  "campus/freeObs_9.6x9.9/aploc.csv": {
+    "sha256": "7cec88106b1b32a75db15c733b9d9c2bc2b7ca6df62b78c412825f5740bfa0de",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/freeObs_9.6x9.9/aploc.csv"
+  },
+  "campus/freeObs_9.6x9.9/nodeloc_ss.csv": {
+    "sha256": "f6ee47d40f13d043a1715bdd6ac93e8d672bdcec32ffff11cfb9a33e820d83c3",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/freeObs_9.6x9.9/nodeloc_ss.csv"
+  },
+  "campus/highObs_10.8x12/aploc.csv": {
+    "sha256": "4627301547c6af3f3bbbdb59d871c0907d7422c20010a9f9afd808e6e9e5510b",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/highObs_10.8x12/aploc.csv"
+  },
+  "campus/highObs_10.8x12/nodeloc_ss.csv": {
+    "sha256": "b27d6dfb46a3d7ab7da7f32adee58c35bdb36d9474f1f1874b77cc993a2cfcf1",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/highObs_10.8x12/nodeloc_ss.csv"
+  },
+  "campus/lowObs_6.6x9.9/aploc.csv": {
+    "sha256": "b5c1db84801258849b4566c4b06ddb12ba9cd43f89d992e9287cb9ce83b6778a",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/lowObs_6.6x9.9/aploc.csv"
+  },
+  "campus/lowObs_6.6x9.9/nodeloc_ss.csv": {
+    "sha256": "711df4aab70168b3ef5d2e163b55b5ba2001449fe35a0877920734674edd19bc",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/lowObs_6.6x9.9/nodeloc_ss.csv"
+  },
+  "campus/mediumObs_9.9x9.9/aploc.csv": {
+    "sha256": "bdd0a04d2550845e0b6099b2948ae9e29a7eb5a12398ff351f831ca765e67969",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/mediumObs_9.9x9.9/aploc.csv"
+  },
+  "campus/mediumObs_9.9x9.9/nodeloc_ss.csv": {
+    "sha256": "3302fdc799ae25e8b46217bc790054ee79cdac56b5ca950c7a4196b891ba22a0",
+    "url": "https://raw.githubusercontent.com/jinyi-yoon/CampusRSSI/ebec1ee0c5662d95f37d073101cedbd82b57f568/mediumObs_9.9x9.9/nodeloc_ss.csv"
+  },
+  "clas.zip": {
+    "sha256": "c8fc212eddea1728fc7bc88933a36941f362badd58d9ca16440e53efd1ff02e6",
+    "url": "https://zenodo.org/records/3927588/files/Zenodo%203927588%20-%20UEx%20multi-slotindooroutdoor%20DB.zip?download=1"
+  },
+  "p1.csv": {
+    "sha256": "b8c37909c571e6c0098fb8628e2ca7265570bdc1a38908499a919c58ab617d65",
+    "url": "https://zenodo.org/records/19076975/files/p1.csv?download=1"
+  },
+  "p10.csv": {
+    "sha256": "ea01739cbcfb19aadf4c96d8833292d7c9619d723f4f4e68de1fd923aa404052",
+    "url": "https://zenodo.org/records/19076975/files/p10.csv?download=1"
+  },
+  "p11.csv": {
+    "sha256": "1e35fc4311d450dcc2bbb293b4f3528ad0a200e3626ac9f658a34edd4bdc91cf",
+    "url": "https://zenodo.org/records/19076975/files/p11.csv?download=1"
+  },
+  "p12.csv": {
+    "sha256": "31c956bc29accc14a17285a23724c536693ea13f12d51f6346cae8cf386a146a",
+    "url": "https://zenodo.org/records/19076975/files/p12.csv?download=1"
+  },
+  "p13.csv": {
+    "sha256": "11d696455aef69ab555b706f19f6e9033de8cf175855ead52cd1fb8cd0181a67",
+    "url": "https://zenodo.org/records/19076975/files/p13.csv?download=1"
+  },
+  "p14.csv": {
+    "sha256": "3e3b4de872263959b1f64b52a737e0cbb2f6486be9b37aaf7e1720f44a7edcc5",
+    "url": "https://zenodo.org/records/19076975/files/p14.csv?download=1"
+  },
+  "p15.csv": {
+    "sha256": "306463244bdfa5956528a55adf3c48a20f8934c127a95950b99dea0f1f6cc6a1",
+    "url": "https://zenodo.org/records/19076975/files/p15.csv?download=1"
+  },
+  "p16.csv": {
+    "sha256": "bd6e365ae10b5bd94d0831b13205e13c682250169a691031117f9176ac2748cc",
+    "url": "https://zenodo.org/records/19076975/files/p16.csv?download=1"
+  },
+  "p17.csv": {
+    "sha256": "fa0efeec5e033f7256daa2f70626001c257d55ef78101cedf3d2b4367cb2613c",
+    "url": "https://zenodo.org/records/19076975/files/p17.csv?download=1"
+  },
+  "p18.csv": {
+    "sha256": "0296192bbcc69be018c5a00d9b6c3ba49821f52dfc43a963668eab0568120da5",
+    "url": "https://zenodo.org/records/19076975/files/p18.csv?download=1"
+  },
+  "p19.csv": {
+    "sha256": "0ab31a8d0261dd144cb3d62b98fdd71d49e2c6b06f12d8ae1e18d81fc224cb8e",
+    "url": "https://zenodo.org/records/19076975/files/p19.csv?download=1"
+  },
+  "p2.csv": {
+    "sha256": "f540be930994f8579bad9926eb72b966cccb83ceaad20a10b15612dc45405b0f",
+    "url": "https://zenodo.org/records/19076975/files/p2.csv?download=1"
+  },
+  "p20.csv": {
+    "sha256": "835505cedc5c78b3dc46db77ed37482d3337185f4cc79aeb8d035e834edaaa8e",
+    "url": "https://zenodo.org/records/19076975/files/p20.csv?download=1"
+  },
+  "p21.csv": {
+    "sha256": "dd8d28ec95610d419261f3d83bd884739987a7610d663f138f5214de8666bb3e",
+    "url": "https://zenodo.org/records/19076975/files/p21.csv?download=1"
+  },
+  "p22.csv": {
+    "sha256": "07ed470feda302bfff867b5c2630c19b00e77b523784dbb43805736fddf5232a",
+    "url": "https://zenodo.org/records/19076975/files/p22.csv?download=1"
+  },
+  "p23.csv": {
+    "sha256": "2e440f125bd84aaa04c0e3637f4f45f3047c3edfcb332d87e9c609c0a79c7ed1",
+    "url": "https://zenodo.org/records/19076975/files/p23.csv?download=1"
+  },
+  "p24.csv": {
+    "sha256": "12847ab5ec5a1b41ff55774f1cf45e73db08fca28becaa8c2165d4ee105c1620",
+    "url": "https://zenodo.org/records/19076975/files/p24.csv?download=1"
+  },
+  "p25.csv": {
+    "sha256": "cce9e509795a00eb581b2181a67991c441af9bc646fd94e4c5eab6efdbd98df4",
+    "url": "https://zenodo.org/records/19076975/files/p25.csv?download=1"
+  },
+  "p26.csv": {
+    "sha256": "8ba6ea18c47a716a90f526059c0936d3508a41285805f5d58df4924feacccc44",
+    "url": "https://zenodo.org/records/19076975/files/p26.csv?download=1"
+  },
+  "p27.csv": {
+    "sha256": "c73738a24461a823264df21f8f62fcccc33a4de774db44f1228494cf819cc126",
+    "url": "https://zenodo.org/records/19076975/files/p27.csv?download=1"
+  },
+  "p28.csv": {
+    "sha256": "b4c63daa3302ddc1956c35410e8773bc456e0f4e80bf683982deb22311833aa2",
+    "url": "https://zenodo.org/records/19076975/files/p28.csv?download=1"
+  },
+  "p3.csv": {
+    "sha256": "49823be2d87b9bddd8445248444eead17970d598a639ef8c0ce9d836339f80a0",
+    "url": "https://zenodo.org/records/19076975/files/p3.csv?download=1"
+  },
+  "p4.csv": {
+    "sha256": "844b767bdae3f3a7c92c9a99f7d7031c9984737d685b995628acd71605807915",
+    "url": "https://zenodo.org/records/19076975/files/p4.csv?download=1"
+  },
+  "p5.csv": {
+    "sha256": "537964387101eb5d952cc8ac04cada2822e1592f2b84173ed361dffd23b28a7e",
+    "url": "https://zenodo.org/records/19076975/files/p5.csv?download=1"
+  },
+  "p6.csv": {
+    "sha256": "4858ef6bfc23e33d31e10f12f085bf7fdb3c54a189d0a4ddabe1e4ef85bdd55b",
+    "url": "https://zenodo.org/records/19076975/files/p6.csv?download=1"
+  },
+  "p7.csv": {
+    "sha256": "d308558b116ecb7dba0682f490420f8969eef89623c3ffe80d3d9ddbbc1bc93a",
+    "url": "https://zenodo.org/records/19076975/files/p7.csv?download=1"
+  },
+  "p8.csv": {
+    "sha256": "dfc67b0b1265ec397db3248856200dafa59a463079de47024b65de10a7dd88fa",
+    "url": "https://zenodo.org/records/19076975/files/p8.csv?download=1"
+  },
+  "p9.csv": {
+    "sha256": "3431c0b935b494e7f7f440d3826ccabf540e45977bbc2287d8b0ea6533a1f01d",
+    "url": "https://zenodo.org/records/19076975/files/p9.csv?download=1"
+  },
+  "plane.pdf": {
+    "sha256": "707512c65c25054099595b3fb64477555259490a20b829f641c39cf46ea06037",
+    "url": "https://zenodo.org/records/19076975/files/plane.pdf?download=1"
+  },
+  "room.zip": {
+    "sha256": "89869311a3661a5f5df412c43fecd92cbe6b1a12b04447a17d2ffe57d3d7989c",
+    "url": "https://zenodo.org/records/4753189/files/ble-room-location.zip?download=1"
+  },
+  "router.zip": {
+    "sha256": "d691e996cb7b5e00328d3c7ed8c3d5d35c5b22a87bb76e7f7af9ce6ea98060b3",
+    "url": "https://zenodo.org/api/records/10862916/files/WiFi_BLE_RSSI_SQI.zip/content"
+  },
+  "sector_metadata.csv": {
+    "sha256": "0dea61f609edf5c5271b979903b4aa6d359b104ddd59bf412a8adf0038fb1031",
+    "url": "https://raw.githubusercontent.com/manwestc/ble-rssi-indoor-localization-dataset/b38a9a4a53a01f52136f4e9b29b5045f61655a06/metadata/sector_metadata.csv"
+  },
+  "shibdata/data/calibration/1-1.csv": {
+    "sha256": "fac2a36dcf4bc6341044aed0e51e246c478539a3fac3df0434a018290cd00aa2",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/1-1.csv"
+  },
+  "shibdata/data/calibration/10-1.csv": {
+    "sha256": "0a73df1af56411384b4918697ff7c629ff9c8ca65f26ade8b0ca92d8f1d6cbf5",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/10-1.csv"
+  },
+  "shibdata/data/calibration/10-2.csv": {
+    "sha256": "be6e99493a705f4d7bfb5a53823f10c6fef20d73b24aeee541ae372642046a5c",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/10-2.csv"
+  },
+  "shibdata/data/calibration/10-3.csv": {
+    "sha256": "2c830587efc0f7ee16ae902d9507d8de1040652455854919cd11c237a1fb4767",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/10-3.csv"
+  },
+  "shibdata/data/calibration/2-1.csv": {
+    "sha256": "fe52fc5ad3df76693e4d83bd5d978a46cd47512f7e2530d1b70cc3004f7e0047",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/2-1.csv"
+  },
+  "shibdata/data/calibration/2-2.csv": {
+    "sha256": "728dd645ff7df80584ae3ae52ff0d5ab38195a6ed2b143f8ee0e761c90377a2f",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/2-2.csv"
+  },
+  "shibdata/data/calibration/3-1.csv": {
+    "sha256": "821699fe791bd60d8f2973a830cedcd5fdd905ec9bdc6f17b31ec523dbd5c0f4",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/3-1.csv"
+  },
+  "shibdata/data/calibration/4-1.csv": {
+    "sha256": "1af3df5b0f3effaab282a63cd768022c32e2eedff750aae861b71ccf019cfd8a",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/4-1.csv"
+  },
+  "shibdata/data/calibration/4-2.csv": {
+    "sha256": "d3379bac249d4d431cfcda77010617a4bbdc66cfd291d9fcce4c7602185e0b9c",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/4-2.csv"
+  },
+  "shibdata/data/calibration/5-1.csv": {
+    "sha256": "1043e688354a77679ed5bb211f93d2955dd6e33b1ea690f712a8bdfa8f366a5f",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/5-1.csv"
+  },
+  "shibdata/data/calibration/6-1.csv": {
+    "sha256": "dbdb16d2e5ebde83aa74d70bfe60f279bd4bf507e99fbff8abd9f4bd1055ba59",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/6-1.csv"
+  },
+  "shibdata/data/calibration/7-1.csv": {
+    "sha256": "b51639a0d88a986b241eb99eb3410d827564c66ce31fe19538cf2098cba8eac9",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/7-1.csv"
+  },
+  "shibdata/data/calibration/8-1.csv": {
+    "sha256": "8e5b53493c10ab535f8bc1a07f815d85baff49a2bafdab5fbd7c122a0193519d",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/8-1.csv"
+  },
+  "shibdata/data/calibration/9-1.csv": {
+    "sha256": "3e4fc1e07c50d586cf87223c939f95ec89009fa2fe01ba171fb7765e7a2edadc",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/9-1.csv"
+  },
+  "shibdata/data/calibration/9-2.csv": {
+    "sha256": "910b4fb4b049630fafb2de8742c7b4e44688e353e77d569fbdd9c72d420488f7",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/calibration/9-2.csv"
+  },
+  "shibdata/data/test/freeliving.csv": {
+    "sha256": "768dcc71b32b6d3236f8557078e11343fb44e595993c29d99d8f041ab355664d",
+    "url": "https://raw.githubusercontent.com/rymc/a-dataset-for-indoor-localization-using-a-smart-home-in-a-box/27455f33b6109d093dd2a3078755bf43eb89a782/data/test/freeliving.csv"
+  },
+  "uci.zip": {
+    "sha256": "ee6f1fd4b1b7f357a38ceaa366b7bbb8463806af2b81ab15a5792a21b82de6f0",
+    "url": "https://archive.ics.uci.edu/static/public/586/ble+rssi+dataset+for+indoor+localization.zip"
+  },
+  "uci435.zip": {
+    "sha256": "69c411c02893737d594cff56816ed8870154977d292b73282a336067074b40ca",
+    "url": "https://archive.ics.uci.edu/static/public/435/ble+rssi+dataset+for+indoor+localization+and+navigation.zip"
+  }
+}

@@ -1,5 +1,7 @@
 package com.nyangi.proctor.route
 
+import org.junit.Assert.assertNotNull
+import com.nyangi.proctor.layout.repaired
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.Samples
@@ -108,5 +110,12 @@ class MeasurePlanTest {
             }
             hypot(found.first - source.first, found.second - source.second)
         }.average()
+    }
+
+    @Test
+    fun `4석까지 정한 책상에서도 잴 곳을 고른다`() {
+        val room = gridLayout(4, 3, seats = 4).copy(aisles = setOf(0, 1))
+        assertEquals(room, room.repaired())
+        assertNotNull(room.planMeasurement())
     }
 }

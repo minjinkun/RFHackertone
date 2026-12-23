@@ -14,14 +14,41 @@
 
 세부 경계와 인수인계는 [`docs/TEAM.md`](docs/TEAM.md)에 정리돼 있다.
 
-### B와 D의 작업 시작점
+## 전체 실행
 
-`team/room-routing`에는 기존 백엔드, 안드로이드 촬영·인식 코드와 UI가 함께 있다. [구조도와 감독관 경로 작업 안내](docs/ROOM_ROUTING.md)에 파일별 담당과 두 사람이 같은 화면으로 검증할 예시를 정리했다.
+모델이 낸 경고가 서버를 거쳐 감독관 앱에 뜨기까지 한 번에 확인하는 순서다. 저장소 루트에서 실행한다. 윈도우는 `.venv/bin/` 대신 `.venv/Scripts/`를 쓴다.
 
-처음 시작할 때 `git fetch origin`을 실행하고 본인 역할에 맞는 명령 하나만 실행한다. 이미 분기했다면 본인 작업 브랜치에서 이어간다.
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e ".[lstm,dev]" -e "./backend[dev]"
 
-- B는 `git switch --no-track -c b/room-routing origin/team/room-routing`으로 시작한다.
-- D는 `git switch --no-track -c d/room-ui origin/team/room-routing`로 시작한다.
+# 1. 서버. A의 이벤트를 받으려면 RF_EVENT_SOURCE=model이 필요하다.
+RF_EVENT_SOURCE=model .venv/bin/python -m rf_backend --port 8000
+
+# 2. 다른 터미널에서 모델이 60초 분량의 기록을 재생한다. 30초쯤에 경고가 난다.
+.venv/bin/rf-model send model/logatec/lstm.joblib model/logatec/continuous_105.jsonl \
+  --url http://127.0.0.1:8000 --mode REPLAY --interval 1 --end-session
+
+# 3. 앱을 휴대폰에 설치하고 USB로 서버에 잇는다. 앱의 서버 주소는 localhost로 넣는다.
+gradle -p app :mobile:installDebug
+adb reverse tcp:8000 tcp:8000
+```
+
+- 앱의 사진 인식에는 저장소에 없는 모델 파일이 필요하다. [앱 README](app/README.md)대로 넣는다. 없어도 구조도를 직접 만들어 나머지 기능을 모두 쓸 수 있다.
+- 같은 기록은 서버에 한 번만 보낼 수 있다. 다시 재생하려면 `RF_DB_PATH`로 새 DB를 쓴다.
+- 서버가 없으면 앱에서 예시를 재생한다. 웹 대시보드는 [dashboard/README.md](dashboard/README.md)를 본다.
+- **위치 계산(E)은 아직 없다.** 실제 신호로는 앱에 "자리는 아직 모릅니다"가 나온다. 예시 재생의 위치는 정해 둔 값이다.
+
+시험은 부분별로 돌린다.
+
+```bash
+.venv/bin/python -m pytest -q tests preprocessing
+(cd backend && ../.venv/bin/python -m pytest -q)
+gradle -p app :mobile:testDebugUnitTest
+(cd dashboard && npm ci && npm run build && npm test)
+```
+
+새 작업은 `main`에서 브랜치를 만들어 시작한다.
 
 ## AI 에이전트로 시작하기
 
@@ -53,6 +80,8 @@
 - 기계 판독 스키마: [`contracts/`](contracts)
 
 ## A 개발 명령
+
+[**LSTM 시연 시작하기**](model/logatec/README.md)에서 학습한 모델로 같은 구간의 원본과 합성 신호를 재생하고, B 대시보드에 경고를 띄울 수 있다.
 
 규칙 기반 탐지와 ML을 비교하려면 설치 후 `rf-model benchmark --demo`를 실행한다. [실험 방법과 합성 데이터 그래프](docs/BENCHMARK.md)에서 실측 파일로 실행하는 방법도 확인할 수 있다.
 

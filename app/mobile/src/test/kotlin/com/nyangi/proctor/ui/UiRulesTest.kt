@@ -40,6 +40,30 @@ class UiRulesTest {
     }
 
     @Test
+    fun `큰 글자는 좌석 이름이나 센서 수 하나다`() {
+        assertEquals(Readout("B3", "부근", "확인 필요"), event.readout(Place("B3 부근")))
+        assertEquals(Readout("교실 앞쪽 왼쪽", request = "확인 권장"), event.copy(state = RfState.WATCH).readout(Place("교실 앞쪽 왼쪽")))
+        assertEquals(Readout("3개", "센서 감지", "확인 필요"), event.copy(locationHint = null).readout(Place("위치 모름")))
+        val one = event.copy(locationHint = null, sensorIds = listOf("phone"))
+        assertEquals(Readout("신호", "감지", "확인 필요"), one.readout(Place("위치 모름")))
+        assertEquals("신호 감지, 확인 필요", one.headline(Place("위치 모름")))
+        assertEquals("Wi-Fi 2.4GHz 신호", one.title(Place("위치 모름")))
+        assertEquals(Readout("B3", "부근"), event.copy(reviewStatus = ReviewStatus.DISMISSED).readout(Place("B3 부근")))
+    }
+
+    @Test
+    fun `합친 막대는 1초마다 가장 높은 값이다`() {
+        fun point(sensor: String, at: Long, score: Double?, state: RfState) = ScorePoint(sensor, "ble", Instant.ofEpochSecond(at), score, state)
+        val merged = listOf(
+            point("a", 2, 0.2, RfState.NORMAL),
+            point("a", 1, 0.99, RfState.WATCH),
+            point("b", 1, 0.4, RfState.NORMAL),
+            point("b", 2, null, RfState.NORMAL),
+        ).merged()
+        assertEquals(listOf(0.99, 0.2), merged.map { it.anomalyScore })
+    }
+
+    @Test
     fun `센서가 끊기지 않고 잡은 시간만 센다`() {
         fun points(vararg states: RfState) = states.mapIndexed { i, s ->
             ScorePoint("sensor-01", "ble", Instant.ofEpochSecond(1000L + i), if (s == RfState.NORMAL) 0.1 else 0.99, s)
@@ -115,10 +139,10 @@ class UiRulesTest {
     }
 
     @Test
-    fun `좌석 수는 3석 다음에 1석이다`() {
+    fun `좌석 수는 4석 다음에 1석이다`() {
         var room = gridLayout(1, 2)
-        val counts = List(3) { room = room.nextSeats(0, 0); room.deskAt(0, 0).seats }
-        assertEquals(listOf(2, 3, 1), counts)
+        val counts = List(4) { room = room.nextSeats(0, 0); room.deskAt(0, 0).seats }
+        assertEquals(listOf(2, 3, 4, 1), counts)
         assertEquals(3, room.allSeats(3).sameSeats())
         assertNull(room.nextSeats(0, 0).sameSeats())
     }
@@ -168,6 +192,99 @@ class UiRulesTest {
         assertEquals("A1" to "C4", gridLayout(3, 4).run { firstName() to lastName() })
         assertEquals("A1" to "B6", gridLayout(2, 2).allSeats(3).run { firstName() to lastName() })
         assertEquals("A줄 첫 칸", gridLayout(2, 2).toggleDesk(0, 0).firstName())
+    }
+
+    @Test
+    fun `줄이나 칸을 한꺼번에 채우고 비운다`() {
+        val room = gridLayout(3, 4).fill(Strip(true, 2), false)
+        assertEquals(8, room.seats().size)
+        assertEquals(12, room.fill(Strip(true, 2), true).seats().size)
+        assertEquals(9, gridLayout(3, 4).fill(Strip(false, 0), false).seats().size)
+        // 인식 결과에 아예 없던 줄도 채운다.
+        assertEquals(12, gridLayout(3, 4).run { copy(desks = desks.filter { it.row < 2 }) }.fill(Strip(true, 2), true).seats().size)
+    }
+
+    @Test
+    fun `줄을 끼우면 뒤의 줄이 밀리고 없애면 돌아온다`() {
+        val gap = gridLayout(3, 4).toggleDesk(1, 1)
+        val front = gap.insert(Strip(true, 0), after = false)
+        assertEquals(4, front.rows)
+        assertFalse(front.deskAt(2, 1).found)
+        assertTrue(List(4) { front.deskAt(0, it).found }.all { it })
+        assertEquals(gap.seats(), front.remove(Strip(true, 0)).seats())
+        assertEquals(gridLayout(1, 4), gridLayout(1, 4).remove(Strip(true, 0)))
+    }
+
+    @Test
+    fun `칸을 끼우고 빼면 통로도 따라 움직인다`() {
+        val room = gridLayout(2, 4).toggleAisle(1)
+        assertEquals(setOf(2), room.insert(Strip(false, 0), after = false).aisles)
+        assertEquals("통로는 새 칸의 바깥에 남는다", setOf(2), room.insert(Strip(false, 1), after = true).aisles)
+        assertEquals(setOf(1), room.insert(Strip(false, 2), after = false).aisles)
+        assertEquals(setOf(0), room.remove(Strip(false, 0)).aisles)
+        assertEquals(setOf(0), room.remove(Strip(false, 1)).aisles)
+        assertEquals("맨 오른쪽에는 통로가 없다", emptySet<Int>(), gridLayout(2, 3).toggleAisle(1).remove(Strip(false, 2)).aisles)
+    }
+
+    @Test
+    fun `잰 책상이 그대로 끝에 있으면 위치도 그대로다`() {
+        val room = gridLayout(3, 4).copy(scale = RoomScale(1f, 1.5f, 7f, 4.5f))
+        assertEquals("앞에 끼운 줄이 새 끝이다", RoomScale(1f, 0f, 7f, 4.5f), room.insert(Strip(true, 0), after = false).scale)
+        assertEquals(RoomScale(1f, 1.5f, 7f, 6f), room.insert(Strip(true, 2), after = true).scale)
+        assertEquals("가운데 줄은 양 끝을 바꾸지 않는다", room.scale, room.insert(Strip(true, 1), after = true).scale)
+        assertEquals(RoomScale(1f, 3f, 7f, 4.5f), room.remove(Strip(true, 0)).scale)
+        assertEquals(RoomScale(1f, 1.5f, 5f, 4.5f), room.remove(Strip(false, 3)).scale)
+    }
+
+    @Test
+    fun `잴 곳의 번호는 추정 위치를 가리지 않는다`() {
+        val area = Size(400f, 400f)
+        val stops = listOf(Offset(200f, 260f), Offset(200f, 200f), Offset(200f, 140f))
+        val center = Offset(206f, 208f)
+        val labels = placeLabels(stops, listOf(center), listOf(Offset(160f, 200f), Offset(240f, 200f)), radius = 13f, arm = 9f, area = area)
+        assertEquals("멀리 있는 번호는 그대로 둔다", stops[0] to stops[2], labels[0] to labels[2])
+        assertTrue((labels[1] - center).getDistance() >= 21.9f)
+        for (other in listOf(labels[0], labels[2])) assertTrue((labels[1] - other).getDistance() >= 26f)
+        // 줄이 촘촘해도 잇는 선이 십자 위로 지나가지 않는다.
+        val tight = placeLabels(listOf(Offset(200f, 235f), Offset(200f, 200f), Offset(200f, 165f)), listOf(center), emptyList(), 13f, 9f, area)[1] - stops[1]
+        val toCenter = center - stops[1]
+        assertTrue("$tight", tight.x * toCenter.x + tight.y * toCenter.y <= 0f)
+        // 구석에서도 화면 밖으로 나가지 않는다.
+        val corner = placeLabels(listOf(Offset(14f, 14f)), listOf(Offset(14f, 14f)), emptyList(), 13f, 9f, area).single()
+        assertTrue(corner.x >= 13f && corner.y >= 13f)
+    }
+
+    @Test
+    fun `바뀐 것만 말한다`() {
+        val room = gridLayout(6, 8)
+        assertEquals(emptyList<String>(), room.changesFrom(room))
+        assertEquals("뺐다가 다시 놓으면 바뀐 것이 없다", room, room.toggleDesk(2, 3).toggleDesk(2, 3))
+        assertEquals(listOf("6줄에서 7줄", "48석에서 56석"), room.insert(Strip(true, 0), after = false).changesFrom(room))
+        assertEquals(listOf("통로"), room.toggleAisle(1).changesFrom(room))
+        assertEquals("수가 같아도 자리가 다르면 말한다", listOf("책상 자리"), room.toggleDesk(0, 0).changesFrom(room.toggleDesk(1, 1)))
+        val measured = room.copy(scale = RoomScale(1f, 1f, 7f, 6f))
+        assertEquals(listOf("책상 위치"), measured.changesFrom(room))
+        assertEquals("줄을 넣어 저절로 맞춰진 위치는 말하지 않는다", listOf("6줄에서 7줄", "48석에서 56석"), measured.insert(Strip(true, 5), after = true).changesFrom(measured))
+    }
+
+    @Test
+    fun `띄어쓰기만 다른 이름은 하나로 모은다`() {
+        val names = listOf("공학관", "공 학관", "본관").distinctNames()
+        assertEquals(listOf("공학관", "본관"), names)
+        assertEquals("본관", names.pick("본 관"))
+        assertEquals("없는 이름이면 가장 최근 것", "공학관", names.pick("별관"))
+        assertNull(emptyList<String>().pick(null))
+    }
+
+    @Test
+    fun `저장한 날을 말한다`() {
+        val zone = java.time.ZoneId.systemDefault()
+        fun at(text: String) = java.time.LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+        val now = at("2026-12-23T00:30:00")
+        assertEquals("오늘 저장", savedWord(at("2026-12-23T00:10:00"), now))
+        assertEquals("어제 저장", savedWord(at("2026-12-22T23:50:00"), now))
+        assertEquals("9월 24일 저장", savedWord(at("2026-09-24T12:00:00"), now))
+        assertEquals("2025년 12월 23일 저장", savedWord(at("2025-12-23T12:00:00"), now))
     }
 
     @Test

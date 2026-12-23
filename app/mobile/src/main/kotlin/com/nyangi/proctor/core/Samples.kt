@@ -192,6 +192,14 @@ object Samples {
     /** 서버와 끊긴 지 38초 지난 상태. */
     val disconnected = alert.copy(connection = Connection.LOST, mode = SourceMode.SERVER, lastReceivedAt = now - 38_000)
 
+    /** 저장해 둔 교실 목록. 학교와 건물이 여럿이고 이름이 긴 것도 있다. */
+    val rooms = listOf(
+        SavedRoom(RoomName("예시대학교", "공학관", "301호"), large, now - 86_400_000L),
+        SavedRoom(RoomName("예시대학교", "공학관", "세미나실 2"), small, now - 5 * 86_400_000L),
+        SavedRoom(RoomName("예시대학교", "학생회관 별관 국제교육센터", "대강의실 B101"), longDesks, now - 40 * 86_400_000L),
+        SavedRoom(RoomName("예시고등학교", "본관", "2학년 3반"), withGaps, now - 90 * 86_400_000L),
+    )
+
     /** 누르면 아무 일도 하지 않는 동작. */
     object NoActions : AppActions {
         override fun takePhoto() = Unit
@@ -199,6 +207,10 @@ object Samples {
         override fun findDesks() = Unit
         override fun setCounts(rows: Int, cols: Int) = Unit
         override fun editLayout(layout: ClassroomLayout) = Unit
+        override fun chooseRoom(name: RoomName) = Unit
+        override fun saveRoom(name: RoomName) = Unit
+        override fun deleteRoom(name: RoomName) = Unit
+        override fun refreshRooms() = Unit
         override fun review(eventId: String, action: ReviewAction) = Unit
         override fun useExample() = Unit
         override fun useServer(address: String) = Unit

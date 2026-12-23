@@ -94,7 +94,10 @@ class DashboardEvents:
         start = previous["started_at"] if previous else now
         elapsed = (frame.timestamp - datetime.fromisoformat(start)).total_seconds()
         count = len(fused.sensor_ids)
-        codes = ["PERSISTENT_SIGNAL"]
+        repeated = any(
+            t.repeated and w.sensor_id in fused.sensor_ids for w, t in frame.updates
+        ) or (previous is not None and "REPEATED_SIGNAL" in previous["reason_codes"])
+        codes = ["REPEATED_SIGNAL" if repeated else "PERSISTENT_SIGNAL"]
         if fused.confidence.name == "HIGH":
             codes.append("MULTI_SENSOR_CORROBORATION")
         event = {
@@ -111,7 +114,11 @@ class DashboardEvents:
             "sensor_ids": list(fused.sensor_ids),
             "location_hint": None,
             "reason_codes": codes,
-            "explanation": f"센서 {count}개에서 {frame.band_name} 대역의 이상징후를 관찰 중입니다.",
+            "explanation": (
+                f"{frame.band_name} 대역에서 20초 안에 비슷한 세기의 짧은 신호가 3회 이상 감지됐습니다."
+                if repeated
+                else f"센서 {count}개에서 {frame.band_name} 대역의 이상징후를 관찰 중입니다."
+            ),
             "evidence": [
                 {"label": "경고 단계 센서 수", "current": count, "baseline": None, "unit": "count"},
             ],
