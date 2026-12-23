@@ -247,7 +247,7 @@ private fun LeadReadout(event: RfEvent, monitor: MonitorState, together: Int, li
     val live = monitor.connection != Connection.LOST
     Column(Modifier.fillMaxWidth().clickable(onClickLabel = "자세히 보기", onClick = onOpen).padding(top = 6.dp, bottom = 12.dp)) {
         ReadoutRow(event.readout(place), event.headline(place), event.durationSeconds.toLong(), now = live)
-        val source = if (together > 1) "같은 곳에서 신호 ${together}건" else bandWord(event.bandName)
+        val source = if (together > 1) "같은 곳에서 신호 ${together}건" else event.signalWord()
         // 지금 위치면 큰 글자와 구조도가 이미 말한다. 모르거나 지난 것일 때만 쓴다.
         val where = positionLine(event, place, monitor).takeIf { place == null || event.isPlaceUnknown(place) || !monitor.isCurrent(place) }
         StateLine(event.state, listOfNotNull(event.state.word, source, where).joinToString(", "), lines)

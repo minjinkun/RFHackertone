@@ -66,6 +66,20 @@ class PlaceResolverTest {
     }
 
     @Test
+    fun `위치 칸에 채널이 오면 좌석으로 읽지 않는다`() {
+        val large = gridLayout(rows = 10, cols = 10)
+        assertEquals("H6 부근", hint("H6", large).label)
+        // HackRF 실측을 팀 서버로 재생했을 때 오는 글이다. 센서가 하나여도 센서 자리를 대지 않는다.
+        for (text in listOf("2.4GHz ch6 (83%)", "2.4GHz 광대역 FHSS", "ch 11")) {
+            assertEquals(text, UNKNOWN_PLACE, hint(text, large).label)
+            assertTrue(text, hint(text, large).seatIds.isEmpty())
+        }
+        assertEquals("B3 부근", hint("B3, B4 (2.4GHz ch6)", large).label)
+        assertEquals(listOf(6, null, 11), listOf("2.4GHz ch6 (83%)", "2.4GHz 광대역 FHSS", "ch 11").map { event.copy(locationHint = it).channel })
+        assertEquals(listOf(false, true), listOf("2.4GHz ch6 (83%)", "2.4GHz 광대역 FHSS").map { event.copy(locationHint = it).isHopping })
+    }
+
+    @Test
     fun `기기 여러 대로 찾은 위치는 점과 범위로 표시한다`() {
         val place = locate(fixed)
         assertEquals("B3 부근", place.label)
