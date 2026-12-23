@@ -34,6 +34,7 @@ from .contract import (
 )
 from .location import LocationStore
 from .predictions import FEATURE_LABELS, Prediction
+from .rooms import RoomStore
 
 MAX_FUTURE_S = 60
 REVIEW_STATUS = {"ACKNOWLEDGE": "ACKNOWLEDGED", "DISMISS": "DISMISSED", "RESET": "UNREVIEWED"}
@@ -89,6 +90,7 @@ class Service:
         # 값이 바뀌면 열려 있는 스트림이 종료되고, 클라이언트는 snapshot부터 다시 받는다.
         self.generation = 0
         self.location = LocationStore(self)
+        self.rooms = RoomStore(self)
 
     def close(self) -> None:
         self.db.close()

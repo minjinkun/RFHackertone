@@ -55,7 +55,14 @@ data class SetupState(
     val working: Boolean = false,
     val layout: ClassroomLayout? = null,
     val error: String? = null,
-)
+    /** 지금 준비하는 교실. 이름을 정하지 않았으면 null. */
+    val room: RoomName? = null,
+    /** 저장해 둔 교실. 최근에 쓴 것이 앞이다. */
+    val rooms: List<SavedRoom> = emptyList(),
+) {
+    /** 지금 구조도가 저장해 둔 것과 다른지. 이름을 정하지 않은 구조도도 저장하지 않은 것이다. */
+    val unsaved get() = layout != null && rooms.named(room)?.layout != layout
+}
 
 /** 화면이 부르는 동작. */
 interface AppActions {
@@ -70,6 +77,18 @@ interface AppActions {
 
     /** 손으로 고친 구조도를 저장한다. */
     fun editLayout(layout: ClassroomLayout)
+
+    /**
+     * 교실을 고른다. 저장해 둔 교실이면 구조도를 불러오고, 처음 보는 이름이면 구조도를 비워 새로 만들게 한다.
+     * 찍어 둔 사진과 저장하지 않은 구조도는 사라진다.
+     */
+    fun chooseRoom(name: RoomName)
+
+    /** 지금 구조도를 이 이름으로 저장한다. 같은 이름이 있으면 바꾼다. */
+    fun saveRoom(name: RoomName)
+
+    /** 저장해 둔 교실을 지운다. 화면에 떠 있는 구조도는 그대로 둔다. */
+    fun deleteRoom(name: RoomName)
 
     fun review(eventId: String, action: ReviewAction)
     fun useExample()
