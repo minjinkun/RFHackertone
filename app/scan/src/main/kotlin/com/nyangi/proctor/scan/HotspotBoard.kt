@@ -26,6 +26,15 @@ private const val RESEND_MS = 3_000L
 private const val LOOK_AGAIN_MS = 500L
 private const val LONGEST_LINE = 1024
 
+/** 보드가 듣는 대역. 무선 회로가 하나라 한 번에 하나만 듣는다. */
+enum class BoardBand(internal val word: String, internal val command: String) {
+    /** 이름을 정한 2.4GHz 핫스팟 하나. */
+    HOTSPOT("wifi", "B0"),
+
+    /** 지금 가장 세게 들리는 저전력 블루투스 기기. 이어폰이 소리를 보내는 클래식 블루투스는 들리지 않는다. */
+    BLE("ble", "B1"),
+}
+
 /** USB로 꽂은 ESP32 보드(`firmware/hotspot_alarm`)의 지금 상태. */
 sealed interface BoardState {
     data object Unplugged : BoardState
@@ -42,18 +51,23 @@ sealed interface BoardState {
     data class Failed(val reason: String) : BoardState
 
     /** 대상 핫스팟을 찾는 중. 꺼져 있거나 5GHz면 계속 이 상태다. */
-    data class Searching(val ssid: String?) : BoardState
+    data class Searching(val ssid: String?, val band: BoardBand = BoardBand.HOTSPOT) : BoardState
 
     /** [rssiDbm]은 최근 약 0.25초의 중앙값. 폰이 잰 세기와 기준이 달라 위치 계산에 섞지 않는다. */
     data class Hearing(
         val ssid: String?, val rssiDbm: Int, val heardMsAgo: Long, val channel: Int, val alertDbm: Int, val alarm: Boolean,
         /** 보드가 보낸 뒤 폰이 읽을 때까지 밀린 시간. 가장 빨랐던 줄을 0으로 본다. */
         val lateMs: Long = 0,
+        val band: BoardBand = BoardBand.HOTSPOT,
+        /** 가장 세게 들린 블루투스 기기가 알린 이름. 없을 때가 많고, 잴 때마다 다른 기기일 수 있다. */
+        val name: String? = null,
+        /** 지금 들리는 블루투스 기기의 수. */
+        val devices: Int? = null,
     ) : BoardState
 }
 
 /** 감시할 핫스팟의 이름과, 이 세기 이상이면 경보를 내는 기준(dBm). */
-data class BoardTarget(val ssid: String, val alertDbm: Int) {
+data class BoardTarget(val ssid: String, val alertDbm: Int, val band: BoardBand = BoardBand.HOTSPOT) {
     init {
         require(ssid.isNotBlank() && ssid.none { it.isISOControl() } && ssid.toByteArray().size <= 32) { "핫스팟 이름은 1~32바이트" }
         require(alertDbm in -100..-1) { "경보 기준은 -100~-1dBm" }
@@ -96,6 +110,14 @@ class HotspotBoard internal constructor(
     /** 언제든 바꿀 수 있다. 보드가 다시 켜져도 이 값을 다시 보낸다. */
     @Volatile
     var target: BoardTarget = target
+
+    @Volatile
+    private var skipping: String? = null
+
+    /** 블루투스에서 지금 들리는 기기를 뺀다. false면 뺀 것을 모두 되돌린다. 주소를 바꾸는 기기는 15분쯤 뒤 다시 들린다. */
+    fun skipNearby(skip: Boolean = true) {
+        skipping = if (skip) "X\n" else "Y\n"
+    }
 
     /** 거절한 뒤 다시 물을 때 쓴다. */
     fun askPermission() = usb.askPermission()
@@ -151,16 +173,22 @@ class HotspotBoard internal constructor(
                 fastest = minOf(fastest ?: gap, gap)
                 gap - fastest!!
             } ?: 0
-            last.state()?.let {
+            // 대역을 바꾸면 보드가 다시 켜진다. 그동안 온 옛 대역의 값은 버린다.
+            if (last.band() != target.band) _state.value = BoardState.Silent
+            else last.state()?.let {
                 if (it is BoardState.Hearing && it.alarm != (_state.value as? BoardState.Hearing)?.alarm) onAlarm(it.alarm, late)
                 _state.value = if (it is BoardState.Hearing) it.copy(lateMs = late) else it
             }
             // 보드가 켜지는 중에 보낸 설정은 사라진다. 그래서 말을 시작한 뒤에 보내고, 돌려준 값이 다르면 다시 보낸다.
             val want = target
             if (want != sent || (!last.agreesWith(want) && now() - sentAt > RESEND_MS)) {
-                port.write("T${want.alertDbm}\nS${want.ssid}\n".toByteArray())
+                port.write("T${want.alertDbm}\nS${want.ssid}\n${want.band.command}\n".toByteArray())
                 sent = want
                 sentAt = now()
+            }
+            skipping?.let {
+                skipping = null
+                port.write(it.toByteArray())
             }
         }
     }
@@ -189,16 +217,22 @@ internal data class BoardMessage(
     /** 보드가 켜진 뒤 흐른 시간(ms) */
     @SerialName("t") val sentAt: Long? = null,
     val alarm: Boolean = false,
+    val band: String? = null,
+    val name: String? = null,
+    val devices: Int? = null,
 ) {
+    /** 대역을 알리지 않는 예전 펌웨어는 핫스팟만 듣는다. */
+    fun band() = BoardBand.entries.firstOrNull { it.word == band } ?: BoardBand.HOTSPOT
+
     fun state(): BoardState? = when {
-        state == "searching" -> BoardState.Searching(ssid)
+        state == "searching" -> BoardState.Searching(ssid, band())
         state == "ok" && rssi != null && heardMsAgo != null && channel != null && limit != null ->
-            BoardState.Hearing(ssid, rssi, heardMsAgo, channel, limit, alarm)
+            BoardState.Hearing(ssid, rssi, heardMsAgo, channel, limit, alarm, band = band(), name = name?.ifBlank { null }, devices = devices)
         else -> null
     }
 
     /** 보드가 알려주지 않은 값은 맞는 것으로 본다. */
-    fun agreesWith(target: BoardTarget) = (ssid == null || ssid == target.ssid.trim()) && (limit == null || limit == target.alertDbm)
+    fun agreesWith(target: BoardTarget) = band() == target.band && (ssid == null || ssid == target.ssid.trim()) && (limit == null || limit == target.alertDbm)
 }
 
 private val boardJson = Json { ignoreUnknownKeys = true }

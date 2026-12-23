@@ -56,6 +56,7 @@ import kotlinx.coroutines.withContext
 fun SurveyState.readout(stop: Int?): Readout = when {
     problem == MeterProblem.PERMISSION -> Readout("권한", request = "필요")
     problem == MeterProblem.NO_HOTSPOT -> Readout("신호", request = "없음")
+    problem == MeterProblem.WRONG_BAND -> Readout("대역", request = "바꾸기")
     problem != null -> Readout("보드", request = "필요")
     measuring != null -> Readout("${measuring + 1}번", "재는 중", "멈춰 있기")
     stop == null -> Readout("${stops.size}곳", "모두", "쟀습니다")
@@ -208,12 +209,15 @@ private fun Found(survey: SurveyState, selected: FoundDevice?, short: Boolean, o
 }
 
 @Composable
+internal fun RadioDot(on: Boolean) = Canvas(Modifier.size(18.dp)) {
+    drawCircle(if (on) Bright else Frame, size.width / 2 - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
+    if (on) drawCircle(Bright, size.width / 4)
+}
+
+@Composable
 internal fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
     LineRow(Modifier.selectable(on, role = Role.RadioButton, onClick = onClick).background(if (on) Cell else Night)) {
-        Canvas(Modifier.size(18.dp)) {
-            drawCircle(if (on) Bright else Frame, size.width / 2 - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
-            if (on) drawCircle(Bright, size.width / 4)
-        }
+        RadioDot(on)
         Column(Modifier.weight(1f)) {
             Text(device.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Hint("${device.kind}, 신호 세기 ${device.strongestDbm} dBm")
@@ -245,6 +249,7 @@ private val MeterProblem.title
         MeterProblem.WRONG_PORT -> "보드의 다른 단자에 꽂혔습니다"
         MeterProblem.PERMISSION -> "USB 사용을 허용해 주세요"
         MeterProblem.SILENT -> "보드의 응답을 기다리는 중입니다"
+        MeterProblem.WRONG_BAND -> "블루투스를 듣고 있습니다"
         MeterProblem.NO_HOTSPOT -> "핫스팟을 찾는 중입니다"
     }
 
@@ -254,5 +259,6 @@ private val MeterProblem.help
         MeterProblem.WRONG_PORT -> "USB라고 적힌 단자에 꽂아 주세요"
         MeterProblem.PERMISSION -> "허용해야 보드가 잰 값을 읽을 수 있습니다"
         MeterProblem.SILENT -> "계속 이러면 보드에 hotspot_alarm 펌웨어를 넣었는지 확인해 주세요"
-        MeterProblem.NO_HOTSPOT -> "아래의 핫스팟 감시에서 이름을 확인하고, 2.4GHz로 켜져 있는지 봐 주세요"
+        MeterProblem.WRONG_BAND -> "위치는 핫스팟만 찾을 수 있습니다. 아래의 신호 감시에서 2.4GHz 핫스팟을 골라 주세요"
+        MeterProblem.NO_HOTSPOT -> "아래의 신호 감시에서 이름을 확인하고, 2.4GHz로 켜져 있는지 봐 주세요"
     }

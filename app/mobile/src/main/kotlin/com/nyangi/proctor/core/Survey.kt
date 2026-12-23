@@ -9,6 +9,9 @@ enum class MeterProblem {
     /** 꽂혀 있지만 값을 보내지 않는다. */
     SILENT,
 
+    /** 보드가 블루투스를 듣고 있다. 가장 센 기기가 계속 바뀌어 한 기기의 위치를 구할 수 없다. */
+    WRONG_BAND,
+
     /** 감시할 핫스팟이 꺼져 있거나 5GHz다. */
     NO_HOTSPOT,
 }
