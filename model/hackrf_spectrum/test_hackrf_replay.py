@@ -6,8 +6,14 @@ import httpx
 import pytest
 
 from hackrf_cue_model import SpectralCueDetector, load_zip_file
-from live_to_backend import BackendCuePublisher
+from live_to_backend import (
+    BackendCuePublisher,
+    find_hackrf_sweep,
+    load_saved_config,
+    save_config,
+)
 from replay_to_backend import replay_session_to_backend
+from start_demo import normalize_url
 
 BASE = Path(__file__).resolve().parent
 V2_DIR = BASE / "measured_v2"
@@ -108,3 +114,45 @@ def test_live_cue_publisher_streams_wifi_and_ble_hints_to_b_backend(backend_clie
     snap_after = backend_client.get("/api/v1/dashboard/snapshot").json()
     assert snap_after["active_events"] == []
     assert snap_after["recent_events"][0]["status"] == "RESOLVED"
+
+
+def test_live_publisher_supports_derive_mode_and_saved_config(tmp_path: Path) -> None:
+    testclient_mod = pytest.importorskip("fastapi.testclient")
+    rf_backend_app = pytest.importorskip("rf_backend.app")
+    rf_backend_cfg = pytest.importorskip("rf_backend.config")
+    cfg = rf_backend_cfg.Settings(
+        db_path=tmp_path / "derive.db",
+        training_db_path=tmp_path / "derive_train.db",
+        event_source="derive",
+        ingest_token="tok",
+    )
+    app = rf_backend_app.create_app(cfg)
+    corner = load_zip_file(next(V2_DIR.glob("*corner-active-01*.zip")))
+    off_rows = [r for r in corner.rows if r["phase"] == "HOTSPOT_OFF"]
+    det = SpectralCueDetector(use_v2_features=True)
+    det.fit_baseline(off_rows[:8])
+
+    with testclient_mod.TestClient(app, headers={"Authorization": "Bearer tok"}) as client:
+        pub = BackendCuePublisher(
+            client,
+            session_id="live-derive-01",
+            display_name="Derive Mode",
+            mode="LIVE",
+            allow_derive=True,
+        )
+        for row in corner.rows[8:]:
+            cue = det.score_window(row)
+            pub.publish_window(row, cue, base_p95=det._base_p95, base_occ=det._base_occ)
+        assert pub.event_source == "derive"
+        snap = client.get("/api/v1/dashboard/snapshot").json()
+        assert len(snap["active_events"]) == 1
+
+    cfg_path = tmp_path / "hackrf_live_config.json"
+    save_config({"server_url": normalize_url("192.168.0.10:8000/"), "zone": "room-1"}, cfg_path)
+    loaded = load_saved_config(cfg_path)
+    assert loaded["server_url"] == "http://192.168.0.10:8000"
+    assert loaded["zone"] == "room-1"
+
+    fake_sweep = tmp_path / "hackrf_sweep.exe"
+    fake_sweep.write_bytes(b"")
+    assert find_hackrf_sweep(fake_sweep) == fake_sweep

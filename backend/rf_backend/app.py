@@ -9,16 +9,18 @@ import secrets
 import sqlite3
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from pathlib import Path
 from typing import Any
 
 import uvicorn
 from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.exceptions import HTTPException
 
 from . import demo
-from .config import Settings
+from .config import REPO_ROOT, Settings
 from .contract import (
     SCHEMA_VERSION,
     SNAPSHOT,
@@ -311,6 +313,17 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
         async def restart_demo() -> dict[str, str]:
             start_demo()
             return {"result": "applied"}
+
+    dashboard_dist = Path(settings.dashboard_dir) if settings.dashboard_dir else (REPO_ROOT / "dashboard" / "dist")
+    index_html = dashboard_dist / "index.html"
+    if index_html.is_file():
+        assets_dir = dashboard_dist / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="dashboard-assets")
+
+        @app.get("/", include_in_schema=False)
+        async def get_dashboard_index() -> FileResponse:
+            return FileResponse(index_html)
 
     return app
 
