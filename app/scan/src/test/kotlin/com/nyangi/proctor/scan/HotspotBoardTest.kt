@@ -220,6 +220,27 @@ class HotspotBoardTest {
         assertNull(got.state())
     }
 
+    /** 학교 공유기가 더 세도 경보는 남은 기기로 정한다. */
+    @Test
+    fun theAlarmSkipsIgnoredNames() {
+        val loudest = LoudestDevice { it == "school" }
+        fun heard(id: String, rssi: Int, vararg at: Long) = loudest.add(at.map { BoardSighting(id, BoardBand.HOTSPOT, rssi, it, 6) })
+        val names = mapOf("ap" to "school", "phone" to "폰")
+        heard("ap", -20, 0, 500)
+        assertEquals(BoardState.Searching(), loudest.state(600, -35, names))
+        heard("phone", -50, 600, 1000)
+        heard("ap", -20, 900)
+        assertEquals(BoardState.Hearing(-50, 100, 6, -35, false, name = "폰", devices = 1), loudest.state(1100, -35, names))
+        heard("phone", -30, 3200, 3600)
+        assertTrue((loudest.state(3700, -35, names) as BoardState.Hearing).alarm)
+        assertEquals("못 들으면 꺼진다", BoardState.Searching(), loudest.state(9000, -35, names))
+        // 이름이 아직 오지 않은 기기에는 바로 울리지 않고, 끝내 없으면 이름을 숨긴 것으로 보고 울린다.
+        heard("hidden", -20, 9000, 9400)
+        assertEquals(BoardState.Searching(), loudest.state(9500, -35, names))
+        heard("hidden", -20, 19000, 19400)
+        assertTrue((loudest.state(19500, -35, names) as BoardState.Hearing).alarm)
+    }
+
     @Test
     fun followsAllDevicesEvenIfTheBoardWasNarrowed() {
         focus = "aa"

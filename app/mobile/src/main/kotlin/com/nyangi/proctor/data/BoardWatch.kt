@@ -95,7 +95,7 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
         aimAt(if (saved.getBoolean("ble", false)) BoardBand.BLE else BoardBand.HOTSPOT),
     )
         private set
-    private val board = HotspotBoard(context, target)
+    private val board = HotspotBoard(context, target, ::isSchoolWifi)
     override var state by mutableStateOf<BoardState>(BoardState.Unplugged)
         private set
     override val plugged by derivedStateOf { state != BoardState.Unplugged }
@@ -170,7 +170,7 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
         ZoneMeasurement(
             zoneId, startedAt, SurveyState.SECONDS * 1000L, 0,
             if (broken) SignalKind.entries.toSet() else SignalKind.entries.toSet() - aimed.kind,
-            if (broken) emptyList() else readings(heard, board.names::get) { keys.keyOf(it.band.kind, it.id) },
+            if (broken) emptyList() else readings(heard.withoutSchool(board.names::get), board.names::get) { keys.keyOf(it.band.kind, it.id) },
         )
     }
 
@@ -218,6 +218,10 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
 
 /** 거리별로 잰 값을 묶는 이름. 예전에 핫스팟 이름으로 묶은 것과 겹치지 않게 32바이트보다 길게 둔다. */
 private val BoardTarget.place get() = if (band == BoardBand.BLE) "Bluetooth Low Energy, strongest device" else "2.4 GHz hotspots and routers, strongest device"
+
+/** 학교 와이파이는 위치를 구하지 않는다. 블루투스는 이름으로 거르지 않는다. */
+internal fun List<BoardSighting>.withoutSchool(nameOf: (String) -> String?) =
+    filterNot { it.band == BoardBand.HOTSPOT && nameOf(it.id)?.let(::isSchoolWifi) == true }
 
 /** 한 곳에서 들은 것을 기기마다 하나로 묶는다. 5초에 한 번만 들린 기기도 넣는다. 세기는 그때도 거의 같다. */
 internal fun readings(heard: List<BoardSighting>, nameOf: (String) -> String?, keyOf: (BoardSighting) -> String): List<DeviceReading> =

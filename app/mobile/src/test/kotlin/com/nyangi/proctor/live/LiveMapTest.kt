@@ -1,6 +1,7 @@
 package com.nyangi.proctor.live
 
 import com.nyangi.proctor.core.ScanAim
+import com.nyangi.proctor.core.seats
 import java.util.Random
 import kotlin.math.PI
 import kotlin.math.abs
@@ -146,6 +147,64 @@ class LiveMapTest {
         assertTrue(ScanAim.RIGHT in aims.take(45))
         assertTrue(ScanAim.DONE !in aims.take(45))
         assertEquals(ScanAim.DONE, aims.last())
+    }
+
+    @Test
+    fun `못 찾은 책상은 있다고 보고 채우고 문과 교탁 앞만 비운다`() {
+        for (seed in 0L..2L) {
+            val walk = walk(long, seed, forward = true)
+            // 가운데 책상 둘은 끝까지 가려져 있다.
+            val hidden = walk.desks.filter { it.row == 4 && it.col == 1 || it.row == 6 && it.col == 4 }
+            val room = roomAt(walk)
+            val guide = ScanGuide()
+            var blank = emptySet<Pair<Int, Int>>()
+            for ((look, boxes) in walk.looks) {
+                val here = look.turned(walk.turn)
+                val behind = hidden.mapNotNull { here.show(it.u, it.v, it.width, 0.45, walk.height) }
+                room.add(look, boxes.filterNot { b -> behind.any { abs(it.left - b.left) < 0.4 * (it.right - it.left) && abs(it.top - b.top) < 0.2 * (it.right - it.left) } })
+                guide.saw(look)
+                blank = guide.check(room.plan(), look).blank
+            }
+            val layout = checkNotNull(room.plan().grid).toLayout(blank)
+            assertEquals(long.map { it.row to it.col }.toSet(), layout.desks.filter { it.found }.map { it.row to it.col }.toSet())
+            assertTrue(layout.desks.filter { it.guessed }.map { it.row to it.col }.containsAll(setOf(4 to 1, 6 to 4)))
+        }
+    }
+
+    /** 광개토관 대형강의실의 책상. 벽 쪽 한 칸과 두 칸씩 붙은 덩어리 넷이고, 창가 덩어리는 앞쪽으로 반 줄쯤 당겨져 있다. */
+    private fun hall(change: (Int, Int, MappedDesk) -> MappedDesk? = { _, _, d -> d }): List<MappedDesk> {
+        val across = listOf(-3.0, -1.95, -1.29, -0.2, 0.45, 1.7, 2.36, 3.66, 4.33)
+        val middle = listOf(1.80, 2.80, 3.95, 5.05, 6.15, 7.25, 8.40, 9.45, 10.60, 11.65)
+        val window = listOf(1.60, 2.40, 3.34, 4.35, 5.50, 7.35, 8.45, 9.55, 10.65, 11.65)
+        return (0 until 10).flatMap { r -> across.indices.mapNotNull { c ->
+            change(r, c, MappedDesk(r * 9 + c + 1, across[c], (if (c < 7) middle else window)[r], 0.68, true, 0.02, 0.02, score = 0.8))
+        } }
+    }
+
+    private fun sizeOf(desks: List<MappedDesk>) = checkNotNull(gridOf(desks)).let { Triple(it.rows, it.cols.size, it.toLayout().seats().size) }
+
+    @Test
+    fun `창가 앞쪽 책상을 일부만 찾아도 줄이 늘지 않는다`() {
+        assertEquals(Triple(10, 9, 90), sizeOf(hall()))
+        // 8칸은 앞의 세 줄을, 9칸은 가운데 두 줄을 못 찾았다.
+        assertEquals(Triple(10, 9, 90), sizeOf(hall { r, c, d -> d.takeIf { !(c == 7 && r < 3 || c == 8 && r in 4..5) } }))
+    }
+
+    @Test
+    fun `붙은 책상 둘을 하나로 봐도 좌석이 늘지 않는다`() {
+        // 창가의 뒤쪽 두 칸은 가려져서 조금 넓은 책상 하나로만 보였다.
+        val merged = hall { r, c, d -> if (r < 4 || c < 7) d else if (c == 7) d.copy(u = 3.8, width = 0.98) else null }
+        assertEquals(Triple(10, 9, 90), sizeOf(merged))
+        // 두 배로 넓게 보인 것은 둘로 나눈다.
+        val double = hall { r, c, d -> if (r != 6 || c < 7) d else if (c == 7) d.copy(u = 4.0, width = 1.36) else null }
+        assertEquals(Triple(10, 9, 90), sizeOf(double))
+    }
+
+    @Test
+    fun `창가 선반과 교탁은 칸이나 줄이 되지 않는다`() {
+        val shelf = listOf(2.4, 6.1, 9.8).mapIndexed { i, v -> MappedDesk(200 + i, 5.4, v, 2.1, true, 0.1, 0.1, score = 0.45) }
+        val lectern = MappedDesk(300, 3.7, 0.0, 0.7, true, 0.05, 0.05, score = 0.83)
+        assertEquals(Triple(10, 9, 90), sizeOf(hall() + shelf + lectern))
     }
 
     @Test

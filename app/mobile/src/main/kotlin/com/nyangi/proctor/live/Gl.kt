@@ -305,9 +305,12 @@ enum class TileKind {
     FOUND,
     /** 보였지만 아직 확인하는 중인 책상. */
     CHECKING,
-    /** 책상이 있을 만한데 아직 제대로 보지 못한 자리. */
-    UNSEEN,
+    /** 보지 못했지만 있다고 보고 채운 책상. 옅은 칸에 흐린 점선과 이름을 쓴다. */
+    GUESSED,
 }
+
+/** 선과 이름이 진한 정도. */
+internal val TileKind.ink get() = if (this == TileKind.GUESSED) 0.6f else 1f
 
 /** 화면에 그릴 칸 하나. 자리는 ARCore 좌표(m)다. */
 class DeskTile(
@@ -385,10 +388,10 @@ internal class TilePainter {
         glUniform2f(program["size"], tile.width, tile.depth)
         glUniform1f(program["thick"], if (found) thick else 0.7f * thick)
         glUniform1f(program["seats"], tile.names.size.coerceAtLeast(1).toFloat())
-        // 점선은 모르는 것에만 쓴다.
+        // 점선은 직접 확인하지 못한 것에만 쓴다.
         glUniform1f(program["dash"], if (found) 0f else 1f)
-        glUniform4f(program["fill"], NIGHT[0], NIGHT[1], NIGHT[2], if (found) 0.62f * shown else 0f)
-        glUniform4f(program["line"], BRIGHT[0], BRIGHT[1], BRIGHT[2], shown * if (tile.kind == TileKind.UNSEEN) 0.6f else 1f)
+        glUniform4f(program["fill"], NIGHT[0], NIGHT[1], NIGHT[2], shown * when (tile.kind) { TileKind.FOUND -> 0.62f; TileKind.GUESSED -> 0.28f; TileKind.CHECKING -> 0f })
+        glUniform4f(program["line"], BRIGHT[0], BRIGHT[1], BRIGHT[2], shown * tile.kind.ink)
         square.draw()
     }
 }
