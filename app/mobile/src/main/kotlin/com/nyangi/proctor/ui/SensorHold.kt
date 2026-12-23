@@ -2,12 +2,13 @@ package com.nyangi.proctor.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -19,7 +20,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.Connection
@@ -29,7 +29,13 @@ import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.ScorePoint
 
 private const val WINDOW_SECONDS = 60
-private const val MAX_ROWS = 4
+private const val MAX_LANES = 4
+
+/** 막대 여러 줄을 하나로 합친다. 1초마다 가장 높은 값을 남긴다. */
+fun List<ScorePoint>.merged() = filter { it.anomalyScore != null }
+    .groupBy { it.timestamp.epochSecond }.values
+    .map { same -> same.maxWith(compareBy(ScorePoint::state, ScorePoint::anomalyScore)) }
+    .sortedBy { it.timestamp }
 
 fun MonitorState.points(sensorId: String, band: String) =
     snapshot.scoreHistory.filter { it.sensorId == sensorId && it.bandName == band }
@@ -51,44 +57,54 @@ fun heldWord(points: List<ScorePoint>, from: RfState): String {
     return lengthOf(seconds) + if (run.size == sorted.size && sorted.size > 1) " 넘게" else ""
 }
 
-/** 이벤트를 잡은 센서마다 한 줄. 자리를 모를 때 가장 먼저 볼 것이다. [tall]이면 막대가 남는 높이를 채운다. */
+/** 이벤트를 잡은 센서마다 이름, 잡고 있는 시간, 최근 1분의 막대. 자리를 모를 때 구조도 대신 크게 보여 준다. */
 @Composable
-fun SensorHolds(event: RfEvent, monitor: MonitorState, ink: Color, usual: Color, modifier: Modifier = Modifier, tall: Boolean = false) {
-    Column(modifier, Arrangement.spacedBy(if (tall) 12.dp else 6.dp)) {
-        for (id in event.sensorIds.take(MAX_ROWS)) {
-            val points = monitor.points(id, event.bandName)
-            Row(
-                Modifier.fillMaxWidth().then(if (tall) Modifier.weight(1f, fill = false).heightIn(max = 104.dp) else Modifier.heightIn(min = 28.dp)),
-                Arrangement.spacedBy(12.dp),
-                if (tall) Alignment.Bottom else Alignment.CenterVertically,
-            ) {
-                Text(
-                    monitor.sensorName(id),
-                    Modifier.widthIn(max = 108.dp),
-                    color = ink,
-                    style = MaterialTheme.typography.labelMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                ScoreBars(points, monitor.barsEnd, Modifier.weight(1f).then(if (tall) Modifier.fillMaxHeight() else Modifier.height(24.dp)), ink, usual, event.heldFrom)
-                Text(heldWord(points, event.heldFrom), color = ink, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.End, maxLines = 1)
+fun SensorLanes(event: RfEvent, monitor: MonitorState, modifier: Modifier = Modifier) {
+    val color = if (monitor.connection == Connection.LOST) Dim else Hot
+    val ids = event.sensorIds.take(MAX_LANES)
+    BoxWithConstraints(modifier.padding(horizontal = EdgePadding)) {
+        // 한 줄이 이보다 낮으면 막대가 납작해지므로 이름과 시간 사이에 막대를 둔다.
+        val flat = maxHeight / ids.size.coerceAtLeast(1) < 78.dp
+        Column(verticalArrangement = Arrangement.spacedBy(if (flat) 10.dp else 14.dp)) {
+            for (id in ids) {
+                val points = monitor.points(id, event.bandName)
+                val lane = Modifier.weight(1f, fill = false)
+                if (flat) {
+                    Row(lane.fillMaxWidth().heightIn(max = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+                        LaneName(monitor.sensorName(id), Modifier.widthIn(max = 104.dp))
+                        ScoreBars(points, monitor.barsEnd, Modifier.weight(1f).fillMaxHeight(), color, event.heldFrom)
+                        Text(heldWord(points, event.heldFrom), style = MaterialTheme.typography.titleLarge, maxLines = 1)
+                    }
+                } else {
+                    Column(lane.heightIn(max = 168.dp)) {
+                        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp)) {
+                            LaneName(monitor.sensorName(id), Modifier.weight(1f).alignByBaseline())
+                            Text(heldWord(points, event.heldFrom), Modifier.alignByBaseline(), style = MaterialTheme.typography.headlineMedium, maxLines = 1)
+                        }
+                        ScoreBars(points, monitor.barsEnd, Modifier.weight(1f).fillMaxWidth(), color, event.heldFrom)
+                    }
+                }
             }
+            val more = event.sensorIds.size - MAX_LANES
+            if (more > 0) Hint("센서 ${more}개 더 있습니다")
         }
-        val more = event.sensorIds.size - MAX_ROWS
-        if (more > 0) Hint("센서 ${more}개 더 있습니다", color = ink)
     }
 }
 
+@Composable
+private fun LaneName(name: String, modifier: Modifier) =
+    Text(name, modifier, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
 fun MonitorState.sensorName(id: String) = snapshot.sensors.firstOrNull { it.sensorId == id }?.displayName ?: id
 
-/** 영상 아래쪽의 타이밍 마크처럼 1초에 막대 하나씩, 최근 1분. [from] 단계부터 진하게 그리고, 값이 없는 때는 비워 둔다. */
+/** 1초에 막대 하나씩, 최근 1분. [from] 단계부터 진하게 그리고, 값이 없는 때는 비워 둔다. */
 @Composable
 fun ScoreBars(
     points: List<ScorePoint>,
     end: Long,
     modifier: Modifier = Modifier,
-    unusual: Color = Ink,
-    usual: Color = Line,
+    /** 평소와 다른 때의 색. 끊긴 뒤에는 지금이 아니므로 흐린 색을 쓴다. */
+    unusual: Color = Hot,
     from: RfState = RfState.OBSERVE,
 ) {
     val recent = points.mapNotNull { p ->
@@ -102,7 +118,7 @@ fun ScoreBars(
         val bar = step * 0.6f
         for ((slot, score, state) in recent) {
             val h = (size.height * score.toFloat().coerceIn(0f, 1f)).coerceAtLeast(2.dp.toPx())
-            drawRect(if (state >= from) unusual else usual, Offset(slot * step, size.height - h), Size(bar, h))
+            drawRect(if (state >= from) unusual else Low, Offset(slot * step, size.height - h), Size(bar, h))
         }
     }
 }

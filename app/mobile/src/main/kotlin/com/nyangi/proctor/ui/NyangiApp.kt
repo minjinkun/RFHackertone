@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
@@ -23,8 +24,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -34,9 +37,13 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.nyangi.proctor.core.AppActions
+import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.core.named
+import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.ReviewStatus
 
 private enum class Tab(val word: String, val icon: ImageVector) {
@@ -50,6 +57,12 @@ private enum class Tab(val word: String, val icon: ImageVector) {
 private const val CAMERA = "camera"
 private const val SCALE = "scale"
 private const val CONNECTION = "connection"
+private const val ROOMS = "rooms"
+private const val NEW_ROOM = "new-room"
+private const val SAVE_ROOM = "save-room"
+
+/** 다른 교실을 고르면 사라지는 것이 있는지. 저장하지 않은 구조도와, 아직 구조도로 만들지 않은 사진이다. */
+private val SetupState.losesWork get() = unsaved || layout == null && photos.isNotEmpty()
 
 /** 앱 전체 화면. 이 함수의 인자는 MainActivity와 약속한 것이다. */
 @Composable
@@ -62,9 +75,40 @@ fun NyangiApp(
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     val close = { page = null }
+    val flashed = rememberSaveable { mutableStateOf<String?>(null) }
+    // 사진이 있으면 줄 수를 바꿀 때 책상을 다시 찾아 구조도를 통째로 바꾼다. 손으로 고친 뒤에는 고친 것을 지킨다.
+    val edited = rememberSaveable { mutableStateOf(false) }
+    // 저장할지 묻는 동안 하려던 일. 저장하는 쪽을 고르면 저장한 다음에 이어서 한다.
+    var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    fun leave(then: () -> Unit) { if (setup.losesWork) leaving = then else then() }
+    fun choose(name: RoomName) {
+        // 저장한 구조도는 이미 확인한 것이므로 손으로 고친 것처럼 지킨다.
+        edited.value = setup.rooms.named(name) != null
+        actions.chooseRoom(name)
+    }
+    fun save(name: RoomName) {
+        actions.saveRoom(name)
+        edited.value = true
+    }
+    val back = { page = if (page == NEW_ROOM) ROOMS else null; afterSave = null }
+    val rooms: @Composable ((() -> Unit)?, Modifier) -> Unit = { onBack, modifier ->
+        // 다른 감독관이 그사이 저장한 교실도 보이게 목록을 열 때마다 받아 온다.
+        LaunchedEffect(Unit) { actions.refreshRooms() }
+        RoomListScreen(
+            setup,
+            now = remember { System.currentTimeMillis() },
+            onChoose = { name -> if (setup.layout != null && name.sameAs(setup.room)) close() else leave { choose(name); close() } },
+            onNew = { leave { page = NEW_ROOM } },
+            onSaveAs = { page = SAVE_ROOM },
+            onDelete = actions::deleteRoom,
+            onBack = onBack,
+            modifier = modifier,
+        )
+    }
     BackHandler(page == null && tab != Tab.MONITOR && setup.layout != null) { tab = Tab.MONITOR }
-    BackHandler(page != null, close)
-    StatusBarIcons(dark = page != CAMERA)
+    BackHandler(page != null, back)
+    LightBarIcons()
     Orientation(if (page == CAMERA) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
     Surface(Modifier.fillMaxSize()) {
@@ -73,8 +117,8 @@ fun NyangiApp(
         val layout = setup.layout
         when (val open = page) {
             null -> Column {
-                Tabs(tab, setup, monitor, actions, { page = it }, { tab = it }, inside.weight(1f))
-                HorizontalDivider(color = Soft)
+                Tabs(tab, setup, monitor, actions, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f))
+                HorizontalDivider(color = Rule)
                 val waiting = monitor?.snapshot?.activeEvents.orEmpty().count { it.reviewStatus == ReviewStatus.UNREVIEWED }
                 TabBar(tab, waiting) { tab = it }
             }
@@ -82,7 +126,7 @@ fun NyangiApp(
                 setup,
                 onTake = actions::takePhoto,
                 onRemove = actions::removePhoto,
-                onFind = actions::findDesks,
+                onFind = { edited.value = false; actions.findDesks() },
                 onDone = { tab = Tab.ROOM; close() },
                 onClose = close,
                 cameraPreview = cameraPreview,
@@ -97,6 +141,15 @@ fun NyangiApp(
                 onBack = close,
                 modifier = whole,
             )
+            ROOMS -> rooms(back, whole)
+            NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); tab = Tab.ROOM; close() }, back, whole)
+            SAVE_ROOM -> RoomNameScreen(setup, saving = true, remember { System.currentTimeMillis() }, { name ->
+                save(name)
+                val next = afterSave
+                afterSave = null
+                close()
+                next?.invoke()
+            }, back, whole)
             else -> {
                 val event = monitor?.snapshot?.run { activeEvents + recentEvents }?.firstOrNull { it.eventId == open }
                 if (event == null) LaunchedEffect(open) { close() } else {
@@ -104,6 +157,31 @@ fun NyangiApp(
                 }
             }
         }
+    }
+    leaving?.let { go -> AskToLeave(setup, { leaving = null }, { leaving = null; go() }) {
+        leaving = null
+        val name = setup.room
+        if (name != null) { save(name); go() } else { afterSave = go; page = SAVE_ROOM }
+    } }
+}
+
+/** 다른 교실로 가면 지금 것이 사라질 때 묻는다. */
+@Composable
+private fun AskToLeave(setup: SetupState, onCancel: () -> Unit, onDrop: () -> Unit, onSave: () -> Unit) {
+    val layout = setup.layout ?: return Ask(
+        "찍은 사진을 지울까요?",
+        "사진 ${setup.photos.size}장으로 아직 구조도를 만들지 않았습니다. 다른 교실로 가면 사진이 사라집니다.",
+        onCancel,
+    ) { MainButton("사진 지우고 계속", onDrop, Modifier.fillMaxWidth()) }
+    val saved = setup.rooms.named(setup.room)
+    val what = when {
+        saved != null -> "${saved.name.short}에서 바뀐 것: ${layout.changesFrom(saved.layout).joinToString(", ")}."
+        setup.room != null -> "${setup.room?.short}, ${layout.summary()}."
+        else -> "이름 없는 교실, ${layout.summary()}."
+    }
+    Ask("지금 구조도를 저장할까요?", "$what 저장하지 않으면 사라집니다.", onCancel) {
+        MainButton(if (setup.room == null) "이름 정하고 저장" else "저장하고 계속", onSave, Modifier.fillMaxWidth())
+        SideButton("저장하지 않고 계속", onDrop, Modifier.fillMaxWidth())
     }
 }
 
@@ -113,33 +191,41 @@ private fun Tabs(
     setup: SetupState,
     monitor: MonitorState?,
     actions: AppActions,
+    flashed: MutableState<String?>,
+    edited: MutableState<Boolean>,
+    rooms: @Composable ((() -> Unit)?, Modifier) -> Unit,
+    onSave: (RoomName) -> Unit,
     onOpen: (String) -> Unit,
     onTab: (Tab) -> Unit,
     modifier: Modifier,
 ) {
     val layout = setup.layout
+    val edit = { next: ClassroomLayout -> edited.value = true; actions.editLayout(next) }
     when {
-        tab == Tab.ROOM && layout == null -> RoomStartScreen(setup, { onOpen(CAMERA) }, { r, c -> actions.editLayout(gridLayout(r, c)) }, modifier)
+        tab == Tab.ROOM && layout == null && setup.room == null && setup.rooms.isNotEmpty() -> rooms(null, modifier)
+        tab == Tab.ROOM && layout == null -> RoomStartScreen(setup, { onOpen(ROOMS) }, { onOpen(CAMERA) }, { r, c -> edit(gridLayout(r, c)) }, modifier)
         tab == Tab.ROOM && layout != null -> RoomEditScreen(
             layout,
             setup,
-            onCounts = actions::setCounts,
-            onEdit = actions::editLayout,
+            onRooms = { onOpen(ROOMS) },
+            onSave = { setup.room?.let(onSave) ?: onOpen(SAVE_ROOM) },
+            onCounts = { r, c -> if (edited.value) edit(layout.resized(r, c)) else actions.setCounts(r, c) },
+            onEdit = edit,
             onCamera = { onOpen(CAMERA) },
             onScale = { onOpen(SCALE) },
             onDone = { onTab(Tab.MONITOR) },
             modifier = modifier,
         )
         // 어디서 신호를 받을지 아직 고르지 않았다.
-        monitor == null -> ConnectionScreen(null, actions::useServer, actions::useExample, onBack = null, modifier = modifier)
+        monitor == null -> ConnectionScreen(null, actions::useServer, actions::useExample, onBack = null, modifier, setup) { onOpen(ROOMS) }
         tab == Tab.SENSORS -> SensorScreen(monitor, modifier)
         tab == Tab.RECORDS -> RecordScreen(monitor, onOpen, modifier)
-        else -> MonitorScreen(layout, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, modifier)
+        else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, flashed, modifier)
     }
 }
 
 @Composable
-private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = NavigationBar(containerColor = Paper, tonalElevation = 0.dp) {
+private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = NavigationBar(containerColor = Night, tonalElevation = 0.dp) {
     for (t in Tab.entries) {
         NavigationBarItem(
             selected = t == selected,
@@ -148,7 +234,7 @@ private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = Navig
             icon = {
                 if (t == Tab.MONITOR && t != selected && waiting > 0) {
                     BadgedBox({
-                        Badge(Modifier.semantics { contentDescription = "확인 전 이벤트 ${waiting}건" }, Red, Paper) { Text("$waiting", style = MaterialTheme.typography.labelMedium) }
+                        Badge(Modifier.semantics { contentDescription = "확인 전 이벤트 ${waiting}건" }, Now, NowInk) { Text("$waiting", style = MaterialTheme.typography.labelMedium) }
                     }) { Icon(t.icon, null) }
                 } else {
                     Icon(t.icon, null)
@@ -156,11 +242,11 @@ private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = Navig
             },
             label = { Text(t.word, style = MaterialTheme.typography.labelMedium) },
             colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = Paper,
-                selectedTextColor = Ink,
-                indicatorColor = Ink,
-                unselectedIconColor = Print,
-                unselectedTextColor = Print,
+                selectedIconColor = Bright,
+                selectedTextColor = Bright,
+                indicatorColor = Edge,
+                unselectedIconColor = Dim,
+                unselectedTextColor = Dim,
             ),
         )
     }
@@ -173,9 +259,14 @@ private fun Orientation(wanted: Int) {
     LaunchedEffect(activity, wanted) { activity.requestedOrientation = wanted }
 }
 
-/** 앱은 늘 밝은 화면이라, 휴대폰이 어두운 테마여도 위쪽 시계와 아이콘을 검게 둔다. */
+/** 앱은 늘 어두운 화면이라, 휴대폰이 밝은 테마여도 위아래 막대의 시계와 아이콘을 희게 둔다. */
 @Composable
-private fun StatusBarIcons(dark: Boolean) {
+private fun LightBarIcons() {
     val window = LocalActivity.current?.window ?: return
-    LaunchedEffect(window, dark) { WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = dark }
+    LaunchedEffect(window) {
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
 }

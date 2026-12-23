@@ -40,11 +40,11 @@ fun ScaleScreen(layout: ClassroomLayout, onSave: (RoomScale?) -> Unit, onBack: (
     Column(modifier.fillMaxSize().imePadding()) {
         TopBar("책상 위치", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = EdgePadding), Arrangement.spacedBy(10.dp)) {
-            Sentence("검정으로 칠한 두 책상의 가운데가 기준점에서 몇 m인지 적어 주세요. 기준점은 센서 위치를 잴 때와 같아야 합니다.")
+            Sentence("희게 칠한 두 책상의 가운데가 기준점에서 몇 m인지 적어 주세요. 기준점은 센서 위치를 잴 때와 같아야 합니다.")
             EditMap(layout, Modifier.padding(top = 6.dp).fillMaxWidth().height(230.dp), ends = true)
             Point("${layout.firstName()} 책상", firstX, { firstX = it }, firstY, { firstY = it })
             Point("${layout.lastName()} 책상", lastX, { lastX = it }, lastY, { lastY = it }, last = true)
-            if (problem != null) Hint(problem, color = Ink)
+            if (problem != null) Hint(problem, color = Bright)
         }
         Row(Modifier.padding(horizontal = EdgePadding, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
             if (old != null) SideButton("지우기", { onSave(null) })
