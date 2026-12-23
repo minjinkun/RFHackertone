@@ -142,7 +142,7 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
         service.close()
         training.close()
 
-    app = FastAPI(title="RF supervisor backend", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="RF supervisor backend", version="1.0.0", lifespan=lifespan)
     app.state.service = service
     if settings.cors_origins:
         app.add_middleware(

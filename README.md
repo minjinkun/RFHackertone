@@ -2,6 +2,14 @@
 
 시험장의 정상 RF 환경과 다른 무선 활동을 찾는 모델과, 탐지 이벤트를 확인·추적하는 감독관용 애플리케이션을 설계하는 해커톤 프로젝트다. 시스템은 부정행위를 확정하지 않는다. 감독관이 확인할 이상징후와 위치 범위를 제공한다.
 
+## V1.0 실행 안내
+
+HackRF Pro → Windows 감시 프로그램 → 서버 → 감독관 Android 앱 순서로 연결한다. 서버를 아래와 같이 `RF_EVENT_SOURCE=model`로 실행하고 Windows와 앱에 같은 서버 주소를 입력한다.
+
+- **Windows x64**에서 `RFHackertone_Monitor.exe`를 실행한다. 실시간 수신에는 HackRF Pro용 `hackrf_sweep.exe`와 DLL이 필요하다. [설치와 실내외 판정 조건](location/README.md)을 확인한다.
+- **Android 8 이상 ARM64**용 발표 APK는 프로젝트 설정에 따라 디버그 키로 서명한다. 배포본에서 좌석의 줄과 칸을 직접 지정할 수 있다. 카메라로 책상을 인식하려면 [앱 빌드 안내](app/README.md)에 따라 별도 ONNX 모델을 넣고 빌드한다.
+- **웹 대시보드**의 배포용 빌드는 `dashboard`에서 `VITE_DATA_SOURCE=api npm run build`로 만든다. 서버는 기본적으로 `dashboard/dist`를 제공한다. 다른 위치에 압축을 풀었다면 `RF_DASHBOARD_DIR`에 `index.html`이 들어 있는 폴더를 지정한다.
+
 ## 5인 역할
 
 | 역할 | 담당 |
@@ -43,9 +51,9 @@ adb reverse tcp:8000 tcp:8000
 시험은 부분별로 돌린다.
 
 ```bash
-.venv/bin/python -m pytest -q tests model/hackrf_spectrum
+.venv/bin/python -m pytest -q tests model location
 (cd backend && ../.venv/bin/python -m pytest -q)
-gradle -p app :mobile:testDebugUnitTest :scan:testDebugUnitTest
+gradle -p app :mobile:testDebugUnitTest :scan:testDebugUnitTest :hotspot:testDebugUnitTest
 (cd dashboard && npm ci && npm run build && npm test)
 ```
 
