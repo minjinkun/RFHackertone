@@ -1,5 +1,5 @@
 ﻿# ESP32나 갤럭시를 꽂기를 기다렸다가, 보드에는 펌웨어를 넣고 폰에는 감독관 앱을 설치한다.
-# 보드에 이미 최신 펌웨어(fw 2)가 있으면 다시 넣지 않는다.
+# 보드에 이미 최신 펌웨어(fw 4)가 있으면 다시 넣지 않는다.
 # -Monitor를 붙이면 PC 화면(monitor.html)도 연다.
 param([switch]$Reflash, [switch]$Monitor)
 $ErrorActionPreference = 'Stop'
@@ -8,7 +8,7 @@ $cli = "$env:LOCALAPPDATA\Programs\Arduino IDE\resources\app\lib\backend\resourc
 $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 $sketch = "$PSScriptRoot\hotspot_alarm"
 $build = "$sketch\build"
-$fqbn = 'esp32:esp32:esp32s3:CDCOnBoot=cdc'
+$fqbn = 'esp32:esp32:esp32s3:CDCOnBoot=cdc,PartitionScheme=huge_app'
 $apk = "$PSScriptRoot\..\app\mobile\build\outputs\apk\release\mobile-release.apk"
 
 function Find-Board {
@@ -28,7 +28,7 @@ function Read-Board([string]$name, [int]$seconds) {
         $until = (Get-Date).AddSeconds($seconds)
         while ((Get-Date) -lt $until) {
             try { $line = $port.ReadLine().Trim() } catch [TimeoutException] { continue }
-            if ($line -match '^\{"state":"(ok|searching)".*"fw":2,"ssid"') { $lines += $line }
+            if ($line -match '^\{"state":"(ok|searching)".*"fw":4,"band"') { $lines += $line }
         }
     } catch { Write-Host "  포트를 읽지 못함: $($_.Exception.Message)" } finally { $port.Dispose() }
     , $lines
