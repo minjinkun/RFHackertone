@@ -1,8 +1,12 @@
 package com.nyangi.proctor.ui
 
+import android.Manifest
 import android.content.pm.ActivityInfo
+import android.content.pm.PackageManager
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -33,9 +37,11 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.ClassroomLayout
@@ -43,6 +49,7 @@ import com.nyangi.proctor.core.DeskScan
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.ScanLost
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.gridLayout
@@ -50,6 +57,7 @@ import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.ReviewStatus
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 
 private enum class Tab(val word: String, val icon: ImageVector) {
     MONITOR("감독", Icons.Seats),
@@ -68,6 +76,20 @@ private const val NEW_ROOM = "new-room"
 private const val SAVE_ROOM = "save-room"
 private const val SURVEY = "survey"
 private const val CHECK = "check"
+
+/** 고른 강의실이 하나도 없을 때의 첫 화면. 덮이는 화면이 아니라 탭 대신 나온다. */
+private const val FIRST = "first"
+
+/** 휴대폰을 가로로 드는 화면. */
+private fun isSideways(page: String?) = page == CAMERA || page == LIVE_SCAN
+
+/** 얼마나 들어간 화면인지. 깊은 쪽으로 가면 오른쪽에서, 돌아오면 왼쪽에서 밀려온다. */
+private fun depth(page: String?) = when (page) {
+    FIRST -> 0
+    null -> 1
+    ROOMS, SCALE, CONNECTION, SURVEY, CHECK -> 2
+    else -> 3
+}
 
 /** 다른 교실을 고르면 사라지는 것이 있는지. 저장하지 않은 구조도와, 아직 구조도로 만들지 않은 사진이다. */
 private val SetupState.losesWork get() = unsaved || layout == null && photos.isNotEmpty()
@@ -99,6 +121,26 @@ fun NyangiApp(
     // 저장할지 묻는 동안 하려던 일. 저장하는 쪽을 고르면 저장한 다음에 이어서 한다.
     var leaving by remember { mutableStateOf<(() -> Unit)?>(null) }
     var afterSave by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val curtain = rememberCurtain()
+    val context = LocalContext.current
+    // 화면을 여는 동안 카메라가 첫 장면을 보일 때까지 막을 걷지 않으려고 여기서 만든다.
+    var scanner by remember { mutableStateOf<DeskScan?>(null) }
+    // 강의실을 고르면 감독으로 돌아오는 것이 아니라 다음으로 가는 것이다.
+    var onward by remember { mutableStateOf(false) }
+    LaunchedEffect(page) { onward = false }
+
+    /** 카메라 화면을 열거나 카메라 화면에서 나온다. [then]은 막에 가린 뒤에 할 일이다. */
+    fun openCamera(live: Boolean, room: RoomName? = setup.room, then: () -> Unit = {}) {
+        val scan = if (live) checkNotNull(newScan).invoke() else null
+        // 카메라를 허용하지 않았으면 기다릴 장면이 없다. 허용하는 버튼이 바로 보여야 한다.
+        val allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        curtain.turn(true, room?.short, ready = { if (allowed) scan?.state?.first { it.showing || it.blocked != null || it.lost != ScanLost.STARTING } }) {
+            then()
+            scanner = scan
+            page = if (live) LIVE_SCAN else CAMERA
+        }
+    }
+    fun closeCamera(then: () -> Unit) = curtain.turn(false) { then(); scanner = null }
     fun leave(then: () -> Unit) { if (setup.losesWork) leaving = then else then() }
     fun choose(name: RoomName) {
         // 저장한 구조도는 이미 확인한 것이므로 손으로 고친 것처럼 지킨다.
@@ -110,10 +152,10 @@ fun NyangiApp(
     }
     /** 구조도가 없는 강의실은 바로 촬영한다. 촬영을 닫으면 직접 만드는 화면이 남는다. */
     fun enter(name: RoomName) {
-        val known = setup.rooms.named(name) != null
+        if (setup.rooms.named(name) == null) return openCamera(newScan != null, name) { choose(name); close() }
         choose(name)
+        onward = true
         close()
-        if (!known) page = if (newScan != null) LIVE_SCAN else CAMERA
     }
     fun save(name: RoomName) {
         actions.saveRoom(name)
@@ -138,43 +180,55 @@ fun NyangiApp(
         )
     }
     BackHandler(page == null && tab != Tab.MONITOR && setup.layout != null) { tab = Tab.MONITOR }
-    BackHandler(page != null, back)
+    BackHandler(page != null) { if (isSideways(page)) closeCamera(back) else back() }
     LightBarIcons()
-    Orientation(if (page == CAMERA || page == LIVE_SCAN) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
+    Orientation(if (curtain.sideways ?: isSideways(page)) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
     Surface(Modifier.fillMaxSize()) {
         val inside = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         val whole = inside.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom))
         val layout = setup.layout
         // 고른 강의실이 없으면 할 일은 강의실 고르기 하나다. 아래 메뉴도 두지 않는다.
-        if (page == null && tab == Tab.ROOM && layout == null && setup.room == null) rooms(null, whole) else when (val open = page) {
+        val target = page ?: if (tab == Tab.ROOM && layout == null && setup.room == null) FIRST else null
+        AnimatedContent(
+            target,
+            transitionSpec = {
+                // 카메라 장면은 다른 창에 그려져 밀 수 없다. 이때는 막이 가린다.
+                if (isSideways(initialState) || isSideways(targetState)) NoStep else step(onward || depth(targetState) > depth(initialState))
+            },
+            label = "화면",
+        ) { open -> when (open) {
+            FIRST -> rooms(null, whole)
             null -> Column {
-                Tabs(tab, setup, monitor, actions, survey, check, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
-                    onScan = newScan?.let { { if (setup.unsaved) leave { page = LIVE_SCAN } else page = LIVE_SCAN } },
+                Tabs(tab, setup, monitor, actions, survey, check, flashed, edited, rooms, ::save, { if (it == CAMERA) openCamera(false) else page = it }, { tab = it }, inside.weight(1f),
+                    onScan = newScan?.let { { if (setup.unsaved) leave { openCamera(true) } else openCamera(true) } },
                 )
                 HorizontalDivider(color = Rule)
                 TabBar(tab, monitor?.toCheck.orEmpty().size, monitor?.missed.orEmpty().size) { tab = it }
             }
             LIVE_SCAN -> ScanScreen(
                 setup.room?.short,
-                remember { checkNotNull(newScan).invoke() },
+                // 앱이 이 화면에서 다시 켜졌으면 만들어 둔 것이 없다.
+                remember { scanner ?: checkNotNull(newScan).invoke() },
                 onDone = { found ->
-                    // 새 스캔에 이전 사진의 줄·칸이나 미터 좌표를 적용하지 않는다.
-                    edited.value = true
-                    actions.editLayout(found)
-                    tab = Tab.ROOM
-                    close()
+                    closeCamera {
+                        // 새 스캔에 이전 사진의 줄·칸이나 미터 좌표를 적용하지 않는다.
+                        edited.value = true
+                        actions.editLayout(found)
+                        tab = Tab.ROOM
+                        close()
+                    }
                 },
-                onPhotos = { page = CAMERA },
-                onClose = close,
+                onPhotos = { openCamera(false) },
+                onClose = { closeCamera(close) },
             )
             CAMERA -> CameraScreen(
                 setup,
                 onTake = actions::takePhoto,
                 onRemove = actions::removePhoto,
                 onFind = { edited.value = false; actions.findDesks() },
-                onDone = { tab = Tab.ROOM; close() },
-                onClose = close,
+                onDone = { closeCamera { tab = Tab.ROOM; close() } },
+                onClose = { closeCamera(close) },
                 cameraPreview = cameraPreview,
             )
             SCALE -> if (layout == null) LaunchedEffect(Unit) { close() } else {
@@ -209,11 +263,12 @@ fun NyangiApp(
             }, back, whole, saveIn)
             else -> {
                 val event = monitor?.snapshot?.run { activeEvents + recentEvents }?.firstOrNull { it.eventId == open }
-                if (event == null) LaunchedEffect(open) { closeEvent() } else {
+                if (event == null) LaunchedEffect(open) { if (page == open) closeEvent() } else {
                     EventScreen(layout, monitor, event, { actions.review(event.eventId, it) }, { actions.unpin(event.eventId) }, closeEvent, whole)
                 }
             }
-        }
+        } }
+        CurtainCover(curtain)
     }
     leaving?.let { go -> AskToLeave(setup, { leaving = null }, { leaving = null; go() }) {
         leaving = null
@@ -330,6 +385,10 @@ private fun TabBar(selected: Tab, waiting: Int, missed: Int, onSelect: (Tab) -> 
 @Composable
 private fun Orientation(wanted: Int) {
     val activity = LocalActivity.current ?: return
+    LaunchedEffect(activity) {
+        // 막에 가린 채로 도므로 화면이 빙글 돌지 않고 겹쳐 바뀌게 한다.
+        activity.window.attributes = activity.window.attributes.apply { rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE }
+    }
     LaunchedEffect(activity, wanted) { activity.requestedOrientation = wanted }
 }
 

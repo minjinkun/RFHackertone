@@ -1,8 +1,11 @@
 package com.nyangi.proctor.ui
 
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.EaseOutQuart
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -107,6 +110,8 @@ fun MonitorScreen(
         if (measuring && layout != null) value = withContext(Dispatchers.Default) { Choice(layout.planMeasurement(target?.seatIds.orEmpty())) }
     }
     val measure = choice?.plan
+    val alerted = lead?.eventId.takeIf { live }
+    val pulse = rememberAlertPulse(alerted, flashed)
     BoxWithConstraints(modifier.fillMaxSize()) {
         val short = maxHeight < 700.dp
         val unknown = lead != null && lead.isPlaceUnknown(monitor.places[lead.eventId])
@@ -131,7 +136,7 @@ fun MonitorScreen(
         Column {
             Header(monitor, onConnection)
             ConnectionBand(monitor)
-            Flash(lead?.eventId.takeIf { live }, flashed) {
+            Flash(pulse::value) {
                 if (lead != null) LeadReadout(lead, monitor, group.size, lines) { onEvent(lead.eventId) } else RestReadout(events, monitor, lines)
             }
             HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
@@ -153,6 +158,8 @@ fun MonitorScreen(
                         live = live && monitor.lastReceivedAt != null && !placeless,
                         zoomable = true,
                         walk = measure?.let { Walk(it.stops, it.route) },
+                        pulse = pulse::value,
+                        alerted = alerted,
                         onSpot = onEvent,
                     )
                 }
@@ -183,9 +190,16 @@ fun MonitorScreen(
 
             // 걸으면서 잘못 누를 수 있으므로 방금 한 표시는 이 화면에서 바로 되돌린다.
             var marked by remember { mutableStateOf(emptyList<String>()) }
-            if (marked.isNotEmpty()) {
-                LaunchedEffect(marked) { delay(UNDO_MS); marked = emptyList() }
-                Undo(marked.size) {
+            LaunchedEffect(marked) { if (marked.isNotEmpty()) { delay(UNDO_MS); marked = emptyList() } }
+            // 닫히는 동안에도 개수가 0으로 바뀌어 보이지 않게 한다.
+            var count by remember { mutableStateOf(0) }
+            if (marked.isNotEmpty()) count = marked.size
+            AnimatedVisibility(
+                marked.isNotEmpty(),
+                enter = expandVertically(tween(QUICK_MS), Alignment.Top) + fadeIn(tween(QUICK_MS)),
+                exit = shrinkVertically(tween(QUICK_MS), Alignment.Top) + fadeOut(tween(QUICK_MS / 2)),
+            ) {
+                Undo(count) {
                     marked.forEach { onReview(it, ReviewAction.RESET) }
                     marked = emptyList()
                 }
@@ -229,16 +243,8 @@ private fun NoLayout(onRoom: () -> Unit, modifier: Modifier) =
 
 /** 소리와 진동이 없으므로, 새 이벤트가 맨 위로 오면 이 구역이 빨강으로 한 번 물들었다가 사라진다. */
 @Composable
-private fun Flash(key: String?, last: MutableState<String?>, content: @Composable () -> Unit) {
-    val glow = remember { Animatable(0f) }
-    LaunchedEffect(key) {
-        if (key == null || key == last.value) return@LaunchedEffect
-        last.value = key
-        glow.snapTo(1f)
-        glow.animateTo(0f, tween(1200, easing = EaseOutQuart))
-    }
-    Box(Modifier.fillMaxWidth().drawBehind { if (glow.value > 0f) drawRect(Alarm, alpha = glow.value) }) { content() }
-}
+private fun Flash(glow: () -> Float, content: @Composable () -> Unit) =
+    Box(Modifier.fillMaxWidth().drawBehind { glow().let { if (it > 0f) drawRect(Alarm, alpha = it) } }) { content() }
 
 /** 지금 확인할 이벤트. 어디를, 얼마나. */
 @Composable
