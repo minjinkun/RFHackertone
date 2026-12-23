@@ -28,6 +28,8 @@ class MainActivity : ComponentActivity() {
                     recognizer = PhotoDeskRecognizer(applicationContext),
                     meter = PhoneSignalMeter(applicationContext),
                     known = knownRooms,
+                    // 저장소에는 없는 파일이다. 없으면 서버 주소를 묻는다.
+                    builtInServer = runCatching { applicationContext.assets.open("server.txt").use { it.readBytes().decodeToString().trim() } }.getOrNull()?.ifEmpty { null },
                     readExample = { name -> applicationContext.assets.open(name).use { it.readBytes().decodeToString() } },
                 )
             }

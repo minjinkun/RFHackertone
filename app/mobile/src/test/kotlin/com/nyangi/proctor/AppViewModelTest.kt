@@ -10,6 +10,8 @@ import com.nyangi.proctor.core.DeskRecognizer
 import com.nyangi.proctor.core.PhotoCamera
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.RoomScale
+import com.nyangi.proctor.core.RoomSharing
+import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.knownRooms
@@ -125,6 +127,24 @@ class AppViewModelTest {
     }
 
     private val room301 = RoomName("예시대학교", "공학관", "301호")
+
+    @Test
+    fun `넣어 둔 서버가 있으면 묻지 않고 연결하고, 직접 넣은 주소가 먼저다`() = runBlocking {
+        fun start(server: String?) = AppViewModel(prefs, camera, recognizer, ::example, builtInServer = server)
+        assertNull(start(null).monitor.value)
+
+        val model = start("127.0.0.1:1")
+        val monitor = withTimeout(5_000) { model.monitor.first { it != null }!! }
+        assertEquals(SourceMode.SERVER, monitor.mode)
+        assertEquals(RoomSharing.WORKING, model.setup.value.sharing)
+        // 넣어 둔 주소는 저장하지 않아야 새 주소로 다시 깔았을 때 따라간다.
+        assertFalse(prefs.contains("server"))
+
+        model.useServer("127.0.0.1:2")
+        assertEquals("127.0.0.1:2", prefs.getString("server", null))
+        start("127.0.0.1:1")
+        assertEquals("127.0.0.1:2", prefs.getString("server", null))
+    }
 
     @Test
     fun `저장한 교실은 앱을 다시 켜도 이름만 고르면 불러온다`() {
