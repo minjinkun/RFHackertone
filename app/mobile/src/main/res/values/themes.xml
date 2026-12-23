@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Nyangi" parent="android:Theme.Material.Light.NoActionBar" />
+    <!-- 첫 화면이 그려지기 전에도 하얗게 번쩍이지 않게 바탕을 어둡게 둔다. 색은 ui/Theme.kt의 Night다. -->
+    <style name="Theme.Nyangi" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#131116</item>
+    </style>
 </resources>

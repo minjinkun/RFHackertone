@@ -191,6 +191,15 @@ class ScreenshotTest {
     @Test fun big_sensors() = big("big-sensors", Samples.disconnected, Samples.small, "센서")
     @Test fun big_start() = big("big-start", null, null)
 
+    /** 새 이벤트가 온 순간. 위쪽이 빨강으로 물든다. */
+    @Test
+    fun flash() {
+        compose.mainClock.autoAdvance = false
+        compose.setContent { NyangiApp(SetupState(layout = Samples.small), Samples.alert, Samples.NoActions) { Box(it) } }
+        compose.mainClock.advanceTimeBy(96)
+        compose.onRoot().captureRoboImage("build/screens/monitor-flash.png")
+    }
+
     /** 확인함을 누른 직후. */
     @Test
     fun marked() {
@@ -256,6 +265,10 @@ class ScreenshotTest {
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")
     fun camera() = shoot("room-camera", null, SetupState(photos), "교실 사진으로 만들기")
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land-420dpi")
+    fun camera_full() = shoot("room-camera-full", null, SetupState(photos + photos.first()), "교실 사진으로 만들기")
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")

@@ -74,6 +74,6 @@ private fun Status(monitor: MonitorState) {
         "모델 버전" to (model.version ?: none),
         "마지막 계산" to (model.lastInferenceAt?.let { clockTime(it) } ?: none),
         "시험 시작" to (monitor.snapshot.session.startedAt?.let { clockTime(it) } ?: none),
-    ).forEachIndexed { i, (name, value) -> FactRow(i, name, value) }
-    monitor.error?.let { Hint(it, Modifier.padding(EdgePadding), Ink) }
+    ).forEach { (name, value) -> FactRow(name, value) }
+    monitor.error?.let { Hint(it, Modifier.padding(EdgePadding), Bright) }
 }

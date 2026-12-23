@@ -6,7 +6,6 @@ import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.TrackingState
 import com.nyangi.proctor.data.Evidence
-import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.ModelStatus
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
@@ -103,12 +102,7 @@ fun RfEvent.title(place: Place?) =
 
 /** 감독관에게 하는 말. 확인했거나 끝난 이벤트에는 확인하라고 하지 않는다. */
 fun RfEvent.headline(place: Place?): String {
-    val request = when {
-        status == EventStatus.RESOLVED || reviewStatus != ReviewStatus.UNREVIEWED -> return title(place)
-        state == RfState.ALERT -> "확인 필요"
-        state == RfState.WATCH -> "확인 권장"
-        else -> "관찰 중"
-    }
+    val request = request().ifEmpty { return title(place) }
     // 어디인지 모르면 아는 것, 곧 몇 개의 센서가 잡았는지를 말한다. 모른다는 말은 아랫줄에 둔다.
     return if (isPlaceUnknown(place)) "센서 ${sensorIds.size}개 감지, $request" else "${placeWord(place)} $request"
 }
