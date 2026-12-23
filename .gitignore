@@ -13,3 +13,5 @@ coverage/
 dist/
 build/
 *.egg-info/
+artifacts/
+data/

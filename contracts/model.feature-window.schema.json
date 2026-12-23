@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/minjinkun/RFHackertone/contracts/model.feature-window.schema.json",
+  "title": "RF model feature window",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "sample_id", "timestamp", "sensor_id", "window_seconds", "band", "features", "collection"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "sample_id": {"type": "string", "minLength": 1},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "sensor_id": {"type": "string", "minLength": 1},
+    "window_seconds": {"type": "number", "exclusiveMinimum": 0},
+    "band": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "start_mhz", "end_mhz"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "start_mhz": {"type": "number", "minimum": 0},
+        "end_mhz": {"type": "number", "exclusiveMinimum": 0}
+      }
+    },
+    "features": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mean_rssi_dbm", "max_rssi_dbm", "noise_floor_dbm", "occupancy_ratio", "active_bin_ratio", "spectral_entropy", "burst_count", "mean_burst_ms", "rssi_delta_db"],
+      "properties": {
+        "mean_rssi_dbm": {"type": "number"},
+        "max_rssi_dbm": {"type": "number"},
+        "noise_floor_dbm": {"type": "number"},
+        "occupancy_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+        "active_bin_ratio": {"type": "number", "minimum": 0, "maximum": 1},
+        "spectral_entropy": {"type": "number", "minimum": 0, "maximum": 1},
+        "burst_count": {"type": "integer", "minimum": 0},
+        "mean_burst_ms": {"type": "number", "minimum": 0},
+        "rssi_delta_db": {"type": "number"}
+      }
+    },
+    "collection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["session_id", "phase", "scenario", "ground_truth"],
+      "properties": {
+        "session_id": {"type": "string", "minLength": 1},
+        "phase": {"enum": ["BASELINE_EMPTY", "BASELINE_PRE_EXAM", "VALIDATION_NORMAL", "INJECTED_ANOMALY", "LIVE"]},
+        "scenario": {"type": ["string", "null"]},
+        "ground_truth": {"enum": ["NORMAL", "ANOMALY", "UNKNOWN"]}
+      }
+    }
+  }
+}

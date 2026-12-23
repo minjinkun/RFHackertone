@@ -1,6 +1,28 @@
 # RFHackertone Dashboard Contract
 
-RF 기반 이상징후 탐지 결과를 감독관 대시보드에 전달하기 위한 계약 저장소다. 모델 구현과 대시보드 스타일은 이 저장소에서 정하지 않는다.
+RF 기반 이상징후 모델과 감독관 대시보드의 데이터 계약을 함께 관리하는 저장소다. A는 모델을 구현하고 B는 계약에 맞춰 대시보드를 구현한다. 대시보드 스타일은 B가 정한다.
+
+## A 역할로 시작하기
+
+A는 수집 담당자가 전달한 특징 JSONL을 학습하고 이상 점수와 경고 상태를 만든다.
+
+```text
+난 A 역할이야. AGENTS.md와 docs/roles/A_MODEL.md를 읽고,
+TASKS.md에서 A의 다음 작업을 진행해줘.
+```
+
+개발 환경과 기본 명령:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e ".[dev]"
+
+rf-model train collected-features.jsonl artifacts/model.joblib
+rf-model score artifacts/model.joblib validation-features.jsonl
+```
+
+수집팀 입력 형식은 [`docs/MODEL_INPUT_CONTRACT.md`](docs/MODEL_INPUT_CONTRACT.md)와 `contracts/model.feature-window.schema.json`에 고정돼 있다. 코드 실행을 위한 기술적 최솟값은 센서·대역별 학습 20개와 보정 10개 윈도우다. 이 수량은 실제 성능을 보장하지 않는다.
 
 ## B 역할로 시작하기
 
