@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Size
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Desk
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.PatrolLeg
 import kotlin.math.floor
 
 private const val AISLE = 0.55f
@@ -16,9 +17,16 @@ private const val MAX_ROW = 1.6f
  * 구조도를 화면의 어디에 그릴지 계산한다. 교탁이 아래라서 row가 커질수록 위로 간다.
  *
  * 통로와 긴 책상 때문에 칸 간격이 서로 다르므로, 칸 사이의 좌표는 두 칸의 가운데를 이어서 구한다.
- * [head]는 맨 뒷줄 위에 비워 두는 높이다.
+ * [head]는 맨 뒷줄 위에, [side]는 양옆에 비워 두는 자리다.
  */
-class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: Float, maxPitch: Float, head: Float = 0f) {
+class MapGeometry(
+    private val layout: ClassroomLayout,
+    val area: Size,
+    podium: Float,
+    maxPitch: Float,
+    private val head: Float = 0f,
+    private val side: Float = 0f,
+) {
     private val widths = List(layout.cols) { c ->
         0.35f + 0.65f * (layout.desks.filter { it.col == c }.maxOfOrNull(Desk::seats) ?: 1)
     }
@@ -28,7 +36,7 @@ class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: F
     private val rowsHeight = (area.height - podium * 1.35f - head).coerceAtLeast(1f)
 
     /** 1인 책상 한 칸의 폭. */
-    val pitch = minOf(area.width / units, rowsHeight / (layout.rows * MIN_ROW), maxPitch)
+    val pitch = minOf((area.width - side * 2).coerceAtLeast(1f) / units, rowsHeight / (layout.rows * MIN_ROW), maxPitch)
     private val rowPitch = (rowsHeight / layout.rows).coerceIn(pitch * MIN_ROW, pitch * MAX_ROW)
     private val left = (area.width - units * pitch) / 2
     private val top = head + (rowsHeight - rowPitch * layout.rows) / 2
@@ -94,6 +102,37 @@ class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: F
 
     fun boundaryAt(x: Float): Int? = (0 until layout.cols - 1).minByOrNull { kotlin.math.abs(boundary(it) - x) }
         ?.takeIf { kotlin.math.abs(boundary(it) - x) < pitch * 0.6f }
+
+    /** 순찰 경로를 잇는 점. 비워 둔 [head]와 [side], 표시한 통로로만 지나가서 책상과 겹치지 않는다. */
+    fun patrol(legs: List<PatrolLeg>): List<Offset> {
+        if (legs.isEmpty()) return emptyList()
+        val back = top - head / 2
+        val front = podium.top - desk(0, 0).bottom
+        // 교탁을 오가는 길과 통로에서 통로로 건너가는 길이 겹치지 않게 높이를 나눈다.
+        val near = podium.top - front * 0.3f
+        val far = podium.top - front * 0.7f
+        fun x(i: Int): Float {
+            val gap = legs[i].gap
+            val middle = when (gap) {
+                -1 -> left - side / 2
+                layout.cols - 1 -> boundary(gap) + side / 2
+                else -> boundary(gap)
+            }
+            // 같은 길을 되돌아오면 두 줄로 나란히 그린다.
+            return if (legs.count { it.gap == gap } == 1) middle else middle + (if (legs[i].toBack) -side else side) / 4
+        }
+        return buildList {
+            add(Offset(podium.center.x - side / 2, podium.top))
+            add(Offset(podium.center.x - side / 2, near))
+            for (i in legs.indices) {
+                val low = if (i == 0 || i == legs.lastIndex) near else far
+                val ends = listOf(Offset(x(i), low), Offset(x(i), back))
+                addAll(if (legs[i].toBack) ends else ends.reversed())
+            }
+            add(Offset(podium.center.x + side / 2, near))
+            add(Offset(podium.center.x + side / 2, podium.top))
+        }
+    }
 
     val rowsTop get() = top
     val rowsBottom get() = top + rowPitch * layout.rows

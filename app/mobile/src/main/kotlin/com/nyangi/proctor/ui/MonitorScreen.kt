@@ -29,6 +29,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +51,8 @@ import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.TrackingState
+import com.nyangi.proctor.core.patrol
+import com.nyangi.proctor.core.patrolWords
 import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.ModelStatus
@@ -73,6 +76,9 @@ fun MonitorScreen(
 ) {
     val events = monitor.snapshot.activeEvents.byUrgency()
     val lead = events.firstOrNull()?.takeIf { it.reviewStatus == ReviewStatus.UNREVIEWED }
+    // 이벤트가 생기면 확인할 자리만 보이게 경로를 숨기고, 끝나면 다시 그린다.
+    var patrolling by rememberSaveable { mutableStateOf(false) }
+    val patrol = remember(layout) { layout?.patrol().orEmpty() }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val short = maxHeight < 700.dp
         // 자리를 모르는 신호뿐이면 구조도에 표시할 것이 없다. 짧은 화면에서는 여러 센서의 막대가 그 자리를 쓴다.
@@ -95,6 +101,7 @@ fun MonitorScreen(
                     // 자리를 모르는 신호뿐이면 좌석이 평소처럼 보이지 않게 색을 뺀다.
                     live = monitor.connection != Connection.LOST && !placeless,
                     zoomable = true,
+                    patrol = if (patrolling && events.isEmpty()) patrol else emptyList(),
                     onSpot = onEvent,
                 )
             }
@@ -125,7 +132,14 @@ fun MonitorScreen(
                     }
                 }
             }
-            if (events.isEmpty()) Quiet(monitor, onConnection) else EventRows(events - setOfNotNull(lead), monitor, if (short) 92.dp else 168.dp, onEvent)
+            if (events.isEmpty()) {
+                Quiet(monitor, onConnection) {
+                    if (layout != null && patrol.isNotEmpty()) {
+                        if (patrolling) Hint(layout.patrolWords(), Modifier.padding(top = 8.dp))
+                        SideButton(if (patrolling) "순찰 경로 숨기기" else "순찰 경로 보기", { patrolling = !patrolling }, Modifier.fillMaxWidth().padding(top = 12.dp))
+                    }
+                }
+            } else EventRows(events - setOfNotNull(lead), monitor, if (short) 92.dp else 168.dp, onEvent)
         }
     }
 }
@@ -308,7 +322,7 @@ fun ReviewWord(status: ReviewStatus) = Row(verticalAlignment = Alignment.CenterV
 }
 
 @Composable
-private fun Quiet(monitor: MonitorState, onConnection: () -> Unit) {
+private fun Quiet(monitor: MonitorState, onConnection: () -> Unit, extra: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().background(Tint).padding(horizontal = EdgePadding, vertical = 18.dp)) {
         val (title, detail) = when {
             monitor.lastReceivedAt == null -> "아직 받은 신호가 없습니다" to "서버에 연결되면 여기에 표시합니다"
@@ -320,5 +334,6 @@ private fun Quiet(monitor: MonitorState, onConnection: () -> Unit) {
         Text(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleLarge)
         Hint(detail)
         if (monitor.lastReceivedAt == null) SideButton("연결 설정", onConnection, Modifier.fillMaxWidth().padding(top = 12.dp))
+        extra()
     }
 }
