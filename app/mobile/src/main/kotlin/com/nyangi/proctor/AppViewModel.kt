@@ -12,9 +12,12 @@ import com.nyangi.proctor.core.LocationResult
 import com.nyangi.proctor.core.LocationSource
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.PhotoCamera
+import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.ExampleSource
 import com.nyangi.proctor.data.Feed
@@ -70,7 +73,13 @@ class AppViewModel(
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel(), AppActions {
 
-    private val _setup = MutableStateFlow(SetupState(layout = saved.getString(LAYOUT, null)?.let(::decodeLayout)))
+    private val _setup = MutableStateFlow(
+        SetupState(
+            layout = saved.getString(LAYOUT, null)?.let(::decodeLayout),
+            room = saved.read<RoomName>(ROOM),
+            rooms = saved.read<List<SavedRoom>>(ROOMS).orEmpty(),
+        ),
+    )
     val setup: StateFlow<SetupState> = _setup.asStateFlow()
 
     private val source = MutableStateFlow<MonitorSource?>(null)
@@ -144,6 +153,39 @@ class AppViewModel(
         }
     }
 
+    override fun chooseRoom(name: RoomName) {
+        if (!name.isComplete) return
+        finding?.cancel()
+        taking?.cancel()
+        // 사진을 남겨 두면 줄과 칸을 바꿀 때 앞 교실의 사진으로 다시 찾게 된다.
+        val photos = _setup.value.photos
+        _setup.update { it.copy(photos = emptyList()) }
+        viewModelScope.launch(Dispatchers.IO) { photos.forEach { File(it.path).delete() } }
+
+        val known = _setup.value.rooms.named(name)
+        if (known != null) return keep(known.name, known.layout, listOf(known) + (_setup.value.rooms - known))
+        keep(name.trimmed(), null, _setup.value.rooms)
+    }
+
+    override fun saveRoom(name: RoomName) {
+        val layout = _setup.value.layout
+        if (layout == null || !name.isComplete) return
+        val room = SavedRoom(name.trimmed(), layout, clock())
+        keep(room.name, layout, listOf(room) + _setup.value.rooms.filterNot { it.name.sameAs(name) })
+    }
+
+    override fun deleteRoom(name: RoomName) =
+        keep(_setup.value.room, _setup.value.layout, _setup.value.rooms.filterNot { it.name.sameAs(name) })
+
+    private fun keep(room: RoomName?, layout: ClassroomLayout?, rooms: List<SavedRoom>) {
+        _setup.update { it.copy(room = room, layout = layout, rooms = rooms, error = null) }
+        saved.edit {
+            putString(ROOM, room?.let(Json::encodeToString))
+            putString(LAYOUT, layout?.let(Json::encodeToString))
+            putString(ROOMS, Json.encodeToString(rooms))
+        }
+    }
+
     private fun save(layout: ClassroomLayout) {
         _setup.update { it.copy(layout = layout, error = null) }
         saved.edit { putString(LAYOUT, Json.encodeToString(layout)) }
@@ -177,6 +219,8 @@ class AppViewModel(
 
     private companion object {
         const val LAYOUT = "layout"
+        const val ROOM = "room"
+        const val ROOMS = "rooms"
         const val SERVER = "server"
         const val MAX_PHOTOS = 6
         const val MAX_COUNT = 20
@@ -238,3 +282,7 @@ private fun nothingYet(now: Long) = Snapshot(
     activeEvents = emptyList(),
     recentEvents = emptyList(),
 )
+
+/** 앱이 바뀌어 읽을 수 없게 된 값은 없는 것으로 본다. */
+private inline fun <reified T> SharedPreferences.read(key: String): T? =
+    getString(key, null)?.let { runCatching { Json.decodeFromString<T>(it) }.getOrNull() }
