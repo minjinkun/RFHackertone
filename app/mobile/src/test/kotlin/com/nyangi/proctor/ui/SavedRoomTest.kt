@@ -103,7 +103,8 @@ class SavedRoomTest {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)), Samples.quiet, skip = false)
         compose.onNodeWithText("강의실 고르기").assertExists()
         shoot("rooms-first")
-        tap("세미나실 2")
+        // 최근에 쓴 강의실은 학교를 찾지 않아도 한 번에 고른다.
+        tap("공학관 세미나실 2")
         assertEquals(rooms[1].name, setup.room)
         compose.onNodeWithText("공학관 세미나실 2 구조도, 12석").assertExists()
     }
@@ -138,11 +139,13 @@ class SavedRoomTest {
     }
 
     @Test
-    fun `데이터가 없으면 책상 인식으로 보내고 고른 이름으로 저장한다`() {
+    fun `강의실이 없으면 호실만 적고 바로 촬영으로 넘어간다`() {
         open(SetupState(rooms = rooms.take(2)), Samples.quiet)
-        tap("목록에 없는 강의실")
-        compose.onNodeWithText("호실").performTextInput("202호")
-        tap("다음")
+        add("예시대", "예시대학교", "공학관", "202호")
+        // 바로 촬영 화면이다. 닫으면 직접 만드는 길이 남는다.
+        compose.onNodeWithText("이 강의실은 아직 구조도가 없습니다").assertDoesNotExist()
+        assertEquals("202호", setup.room!!.room)
+        compose.onNodeWithContentDescription("닫기").performClick()
         compose.onNodeWithText("이 강의실은 아직 구조도가 없습니다").assertExists()
         shoot("room-no-data")
         tap("사진 없이 이대로 만들기")
@@ -152,15 +155,63 @@ class SavedRoomTest {
         compose.onNodeWithText("공학관 202호 구조도, 12석").assertExists()
     }
 
+    /** 학교를 찾아 고르고, 건물을 펼쳐 고르고, 호실을 적는다. */
+    private fun add(query: String, school: String, building: String, room: String) {
+        compose.onNodeWithText("학교 이름 검색").performTextInput(query)
+        tap(school)
+        compose.onNodeWithText("건물을 고르세요").performClick()
+        tap(building, "강의실 추가")
+        compose.onNodeWithText("호실").performTextInput(room)
+        tap("촬영하기")
+    }
+
     @Test
-    fun `학교와 건물로 좁혀 고른다`() {
-        open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
-        tap("교실", "공학관 301호")
-        compose.onNodeWithText("예시고등학교").performScrollTo().performClick()
-        compose.onNodeWithText("2학년 3반").performScrollTo()
+    fun `학교를 찾고 건물을 펼쳐 강의실을 고른다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms), skip = false)
+        compose.onNodeWithText("학교 이름 검색").performTextInput("예시고")
+        compose.onNodeWithText("최근에 쓴 강의실").assertDoesNotExist()
+        shoot("rooms-search")
+        tap("예시고등학교")
+        shoot("rooms-school")
+        // 건물은 눌러야 펼쳐진다.
+        compose.onNodeWithText("본관").assertDoesNotExist()
+        tap("건물을 고르세요", "본관")
         shoot("rooms-found")
         compose.onNodeWithText("2학년 3반").performClick()
         assertEquals(rooms[3].layout, setup.layout)
+    }
+
+    @Test
+    fun `세종대를 치면 미리 넣어 둔 건물이 펼쳐진다`() {
+        open(SetupState(rooms = rooms.take(2)))
+        compose.onNodeWithText("학교 이름 검색").performTextInput("세종대")
+        shoot("rooms-search-sejong")
+        tap("세종대학교", "건물을 고르세요")
+        shoot("rooms-buildings")
+        compose.onNodeWithText("건물 이름 검색").performTextInput("광개토")
+        tap("광개토관")
+        shoot("rooms-building")
+        // 뒤로는 한 단계씩 간다.
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.onNodeWithText("건물을 고르세요").assertExists()
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.onNodeWithText("학교 이름 검색").assertExists()
+        assertNull(setup.room)
+    }
+
+    @Test
+    fun `목록에 없는 학교와 건물도 적어서 추가한다`() {
+        open(SetupState(rooms = rooms.take(2)))
+        compose.onNodeWithText("학교 이름 검색").performTextInput("없는학교")
+        shoot("rooms-add-school")
+        tap("없는학교 추가", "건물을 고르세요")
+        compose.onNodeWithText("건물 이름 검색").performTextInput("새 건물")
+        tap("새 건물 추가", "강의실 추가")
+        compose.onNodeWithText("없는학교 새 건물").assertExists()
+        compose.onNodeWithText("호실").performTextInput("101호")
+        shoot("room-add")
+        tap("촬영하기")
+        assertEquals(RoomName("없는학교", "새 건물", "101호"), setup.room)
     }
 
     @Test
@@ -217,10 +268,9 @@ class SavedRoomTest {
     @Test
     fun `새 교실은 이름을 정하고 배치를 만든다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
-        tap("교실", "공학관 301호", "목록에 없는 강의실")
-        compose.onNodeWithText("호실").performTextInput("302호")
-        shoot("room-name-new")
-        tap("다음")
+        tap("교실", "공학관 301호")
+        add("예시대", "예시대학교", "공학관", "302호")
+        compose.onNodeWithContentDescription("닫기").performClick()
         assertNull(setup.layout)
         assertEquals("302호", setup.room!!.room)
         shoot("room-start-named")
@@ -231,7 +281,7 @@ class SavedRoomTest {
     @Test
     fun `새 교실의 이름이 이미 있으면 불러온다`() {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms))
-        tap("교실", "공학관 301호", "목록에 없는 강의실")
+        tap("교실", "공학관 301호", "예시대학교", "건물을 고르세요", "공학관", "강의실 추가")
         compose.onNodeWithText("호실").performTextInput("세미나실2")
         shoot("room-name-known")
         tap("저장된 구조도 불러오기")
@@ -255,7 +305,7 @@ class SavedRoomTest {
         open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)))
         tap("교실", "공학관 301호", "지우기")
         shoot("rooms-deleting")
-        compose.onNodeWithContentDescription("301호 지우기").performClick()
+        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
         shoot("rooms-delete-ask")
         assertEquals(2, setup.rooms.size)
         tap("구조도 지우기")
@@ -337,11 +387,8 @@ class SavedRoomTest {
         open(SetupState())
         compose.onNodeWithText("사진 없이 이대로 만들기").assertDoesNotExist()
         shoot("rooms-empty")
-        tap("강의실 이름 정하기")
-        for ((label, text) in listOf("학교" to "예시대학교", "건물" to "본관", "호실" to "202호")) compose.onNodeWithText(label).performTextInput(text)
-        tap("다음")
-        compose.onNodeWithText("이 강의실은 아직 구조도가 없습니다").assertExists()
-        assertEquals("202호", setup.room!!.room)
+        add("세종대", "세종대학교", "다산관", "202호")
+        assertEquals(RoomName("세종대학교", "다산관", "202호"), setup.room)
     }
 
     @Test

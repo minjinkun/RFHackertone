@@ -85,7 +85,7 @@ fun NyangiApp(
     cameraPreview: @Composable (Modifier) -> Unit,
 ) = NyangiTheme {
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
-    // 앱을 켜면 강의실부터 고른다. 지금 교실은 한 번 눌러 그대로 이어 간다. 고른 것이 없으면 교실 탭이 곧 그 화면이다.
+    // 앱을 켜면 학교부터 고른다. 지금 교실은 최근 목록에서 한 번 눌러 이어 간다. 고른 것이 없으면 교실 탭이 곧 그 화면이다.
     var page by rememberSaveable { mutableStateOf(if (setup.rooms.isNotEmpty() && (setup.layout != null || setup.room != null)) ROOMS else null) }
     var newIn by remember { mutableStateOf<RoomName?>(null) }
     // 재는 화면에서 연 이벤트는 뒤로 가면 재는 화면으로 돌아간다.
@@ -107,6 +107,13 @@ fun NyangiApp(
         // 구조도가 있으면 바로 감독으로, 없으면 책상 인식으로 간다.
         tab = if (known) Tab.MONITOR else Tab.ROOM
     }
+    /** 구조도가 없는 강의실은 바로 촬영한다. 촬영을 닫으면 직접 만드는 화면이 남는다. */
+    fun enter(name: RoomName) {
+        val known = setup.rooms.named(name) != null
+        choose(name)
+        close()
+        if (!known) page = if (newScan != null) LIVE_SCAN else CAMERA
+    }
     fun save(name: RoomName) {
         actions.saveRoom(name)
         edited.value = true
@@ -119,8 +126,8 @@ fun NyangiApp(
         RoomListScreen(
             setup,
             now = remember { System.currentTimeMillis() },
-            onChoose = { name -> if (setup.layout != null && name.sameAs(setup.room)) { tab = Tab.MONITOR; close() } else leave { choose(name); close() } },
-            onNew = { school, building -> leave { newIn = if (school != null) RoomName(school, building.orEmpty(), "") else null; page = NEW_ROOM } },
+            onChoose = { name -> if (setup.layout != null && name.sameAs(setup.room)) { tab = Tab.MONITOR; close() } else leave { enter(name) } },
+            onNew = { school, building -> leave { newIn = RoomName(school, building, ""); page = NEW_ROOM } },
             onSaveAs = { page = SAVE_ROOM },
             onDelete = actions::deleteRoom,
             onBack = onBack,
@@ -189,7 +196,7 @@ fun NyangiApp(
             }
             CHECK -> CheckScreen(check, monitor, actions::openCheck, actions::measureCheck, actions::clearCheck, closeCheck, whole)
             ROOMS -> rooms(back, whole)
-            NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); close() }, back, whole, newIn)
+            NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, ::enter, back, whole, newIn)
             SAVE_ROOM -> RoomNameScreen(setup, saving = true, remember { System.currentTimeMillis() }, { name ->
                 save(name)
                 val next = afterSave
