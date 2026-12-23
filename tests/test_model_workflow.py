@@ -133,6 +133,25 @@ def test_workflow(tmp_path):
     assert result["event_recall"] == 0.5
     assert result["mean_delay_seconds"] == 7
     assert result["episodes"][1]["delay_seconds"] is None
+    comparison = tmp_path / "comparison"
+    assert (
+        main(
+            [
+                "benchmark",
+                str(source),
+                str(holdout),
+                "--source",
+                "synthetic",
+                "--output-dir",
+                str(comparison),
+            ]
+        )
+        == 0
+    )
+    paired = json.loads((comparison / "comparison.json").read_text())
+    assert len(paired["results"]) == 7
+    assert all(len(r["test"]["episodes"]) == 2 for r in paired["results"])
+    assert paired["recall_delta_pp"] == 0
     stream = tmp_path / "stream.jsonl"
     assert (
         main(["events", str(artifact), str(holdout), "--output", str(stream), "--end-session"]) == 0

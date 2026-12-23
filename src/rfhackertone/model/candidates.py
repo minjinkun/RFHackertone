@@ -20,6 +20,7 @@ CANDIDATE_NAMES = (
     "one_class_svm",
     "lof",
 )
+FIXED_LIMITS = {"mean_rssi_dbm": -50.0, "occupancy_ratio": 0.70, "burst_count": 15}
 
 
 class CandidateDetector(Protocol):
@@ -28,6 +29,66 @@ class CandidateDetector(Protocol):
     def score_samples(self, values: ArrayLike) -> FloatArray: ...
 
     def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]: ...
+
+
+class FixedRule:
+    """A prespecified OR rule. Neither fitting nor calibration changes the cutoffs."""
+
+    def fit(self, training: ArrayLike, calibration: ArrayLike) -> FixedRule:
+        return self
+
+    def _triggers(self, values: ArrayLike) -> NDArray[np.bool_]:
+        matrix = CalibratedAnomalyDetector._matrix(values)
+        return np.column_stack(
+            [matrix[:, FEATURE_NAMES.index(name)] > limit for name, limit in FIXED_LIMITS.items()]
+        )
+
+    def score_samples(self, values: ArrayLike) -> FloatArray:
+        return self._triggers(values).any(axis=1).astype(float)
+
+    def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]:
+        results = []
+        for hits in self._triggers(values):
+            names = tuple(name for name, hit in zip(FIXED_LIMITS, hits, strict=True) if hit)
+            features = names or tuple(FIXED_LIMITS)
+            results.append(
+                ScoreExplanation(float(bool(names)), features[: max(1, top_k)], None, None)
+            )
+        return results
+
+
+class ZScoreRule:
+    """Maximum absolute feature Z-score, calibrated on a disjoint normal interval."""
+
+    def fit(self, training: ArrayLike, calibration: ArrayLike) -> ZScoreRule:
+        train = CalibratedAnomalyDetector._matrix(training)
+        if len(train) < 20 or len(calibration) < 10:
+            raise ValueError("at least 20 training and 10 calibration windows are required")
+        self.mean = np.mean(train, axis=0)
+        std = np.std(train, axis=0)
+        self.scale = np.where(std > 1e-6, std, 1.0)
+        self.reference = np.sort(self._deviations(calibration).max(axis=1))
+        return self
+
+    def _deviations(self, values: ArrayLike) -> FloatArray:
+        matrix = CalibratedAnomalyDetector._matrix(values)
+        return np.abs((matrix - self.mean) / self.scale)
+
+    def score_samples(self, values: ArrayLike) -> FloatArray:
+        return percentiles(self._deviations(values).max(axis=1), self.reference)
+
+    def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]:
+        deviations = self._deviations(values)
+        scores = percentiles(deviations.max(axis=1), self.reference)
+        return [
+            ScoreExplanation(
+                float(score),
+                tuple(FEATURE_NAMES[i] for i in np.argsort(row)[::-1][: max(1, top_k)]),
+                None,
+                None,
+            )
+            for row, score in zip(deviations, scores, strict=True)
+        ]
 
 
 class CalibratedNoveltyDetector:
@@ -97,6 +158,10 @@ class CalibratedNoveltyDetector:
 
 
 def build_candidate(name: str, *, random_state: int = 42) -> CandidateDetector:
+    if name == "fixed":
+        return FixedRule()
+    if name == "zscore":
+        return ZScoreRule()
     if name == "robust":
         return CalibratedAnomalyDetector(random_state=random_state, ensemble_weight=1.0)
     if name == "isolation_forest":
@@ -105,4 +170,4 @@ def build_candidate(name: str, *, random_state: int = 42) -> CandidateDetector:
         return CalibratedAnomalyDetector(random_state=random_state, ensemble_weight=0.5)
     if name in {"one_class_svm", "lof"}:
         return CalibratedNoveltyDetector(name)
-    raise ValueError(f"unknown candidate {name}; choose from {', '.join(CANDIDATE_NAMES)}")
+    raise ValueError(f"unknown candidate {name}")

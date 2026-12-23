@@ -166,6 +166,51 @@ def _evaluate(args: argparse.Namespace) -> int:
     return 0
 
 
+def _benchmark(args: argparse.Namespace) -> int:
+    from .benchmark import benchmark
+    from .report import write_report
+
+    if args.demo:
+        if args.input or args.test or args.source not in (None, "synthetic"):
+            raise ValueError("--demo uses built-in synthetic samples only")
+        if args.stride_seconds != 1:
+            raise ValueError("--demo uses a one-second stride")
+        from .demo import demo_data
+
+        development, test = demo_data()
+        source = "synthetic"
+    else:
+        if not args.input or not args.test:
+            raise ValueError("provide development and test JSONL files, or use --demo")
+        development, test = load_jsonl(args.input), load_jsonl(args.test)
+        source = args.source or "unknown"
+    report = benchmark(
+        development,
+        test,
+        source=source,
+        baseline=args.baseline,
+        target_per_hour=args.target_false_alerts_per_hour,
+        stride_seconds=args.stride_seconds,
+        require_multiple=args.require_multiple,
+    )
+    output_dir = Path(args.output_dir or ("artifacts/demo" if args.demo else "artifacts/benchmark"))
+    write_report(report, output_dir, inputs=[Path(p) for p in (args.input, args.test) if p])
+    print(f"{source} | {output_dir}/comparison.svg | {output_dir}/scenarios.svg")
+    for r in report.results:
+        print(
+            f"{r.name:18} recall={r.test.event_recall:.1%}  false alerts/h={r.test.normal.false_alerts_per_hour:.2f}"
+            + ("  [development pick]" if r.representative else "")
+            + ("" if r.test_target_met else "  [over target]")
+        )
+    if report.recall_delta_pp is None:
+        print("Comparison withheld: both development picks must meet the test false-alert target.")
+    else:
+        print(
+            f"Recall difference (ML minus rules): {report.recall_delta_pp:+.1f} percentage points"
+        )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rf-model")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -226,6 +271,22 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument("--target-false-alerts-per-hour", type=float, default=1.0)
     evaluate.add_argument("--stride-seconds", type=float, default=1.0)
     evaluate.set_defaults(handler=_evaluate)
+
+    bench = subparsers.add_parser("benchmark", help="compare rules and ML on later test sessions")
+    bench.add_argument("input", nargs="?", help="development JSONL")
+    bench.add_argument("test", nargs="?", help="later test JSONL")
+    bench.add_argument(
+        "--source", choices=("synthetic", "real", "unknown"), help="label data origin in reports"
+    )
+    bench.add_argument("--demo", action="store_true", help="run the built-in synthetic example")
+    bench.add_argument("--output-dir")
+    bench.add_argument("--baseline", choices=BASELINES, default="pooled")
+    bench.add_argument("--target-false-alerts-per-hour", type=float, default=1.0)
+    bench.add_argument("--stride-seconds", type=float, default=1.0)
+    bench.add_argument(
+        "--require-multiple", action="store_true", help="require two sensors for all methods"
+    )
+    bench.set_defaults(handler=_benchmark, output=None)
     return parser
 
 
@@ -239,6 +300,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             args.output,
             getattr(args, "artifact", None),
             getattr(args, "save_best", None),
+            getattr(args, "test", None),
         )
         if p
     ]

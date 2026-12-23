@@ -21,6 +21,7 @@ from .thresholds import (
     FalseAlertMetrics,
     ThresholdSearchResult,
     false_alert_metrics,
+    policy_from_alert_threshold,
     tune_thresholds,
 )
 
@@ -59,6 +60,26 @@ class CandidateEvaluation:
 
     def to_dict(self) -> dict[str, object]:
         return asdict(self)
+
+    def selection_rank(self) -> tuple | None:
+        """Rank using development data alone, before any held-out assessment."""
+        search = self.threshold_search
+        measured = self.validation
+        rate = measured.normal.false_alerts_per_hour
+        if (
+            not search.target_met
+            or rate > search.target_false_alerts_per_hour
+            or not measured.event_recall
+        ):
+            return None
+        return (
+            measured.event_recall,
+            -rate,
+            -measured.normal.alert_time_fraction,
+            -measured.mean_delay_seconds,
+            self.average_precision,
+            self.roc_auc,
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,7 +234,9 @@ def assess(registry: ChannelModelRegistry, records: Sequence[FeatureRecord]) -> 
     )
 
 
-def _compare_policies(registry, tuning, validation, anomalies, target, stride):
+def _compare_policies(
+    registry, tuning, validation, anomalies, target, stride, *, require_multiple=None
+):
     tune = _score(registry, tuning)
     normal = _score(registry, validation)
     injected = _score(registry, anomalies)
@@ -227,14 +250,33 @@ def _compare_policies(registry, tuning, validation, anomalies, target, stride):
         precision = float(average_precision_score(labels, scores))
         median = float(np.median(anomaly_scores))
     timing = replace(registry.policy, stride_seconds=stride)
-    multiple = _can_corroborate(tune, timing) and _can_corroborate(normal, timing)
-    for strict in [False, True] if multiple else [False]:
-        search = tune_thresholds(
-            tune,
-            target_false_alerts_per_hour=target,
-            stride_seconds=stride,
-            require_multiple=strict,
-        )
+    multiple = (
+        require_multiple is not False
+        and _can_corroborate(tune, timing)
+        and _can_corroborate(normal, timing)
+    )
+    if require_multiple and not multiple:
+        raise ValueError("not enough simultaneous normal observations for multi-sensor alerts")
+    policies = [False, True] if multiple else [False]
+    if require_multiple is not None:
+        policies = [require_multiple]
+    for strict in policies:
+        if registry.candidate == "fixed":
+            # A binary score needs no percentile search. All temporal rules still apply.
+            policy = replace(
+                policy_from_alert_threshold(0.995), require_multiple=strict, stride_seconds=stride
+            )
+            metrics = false_alert_metrics(tune, policy)
+            search = ThresholdSearchResult(
+                policy, metrics, target, metrics.false_alerts_per_hour <= target
+            )
+        else:
+            search = tune_thresholds(
+                tune,
+                target_false_alerts_per_hour=target,
+                stride_seconds=stride,
+                require_multiple=strict,
+            )
         events = _event_metrics(
             normal, injected, {r.sample_id: r.scenario for r in anomalies}, search.policy
         )
@@ -295,22 +337,9 @@ def compare_candidates(
                 stride_seconds,
             ):
                 results.append(result)
-                measured = result.validation
-                rate = measured.normal.false_alerts_per_hour
-                if (
-                    not result.threshold_search.target_met
-                    or rate > target_false_alerts_per_hour
-                    or not measured.event_recall
-                ):
+                rank = result.selection_rank()
+                if rank is None:
                     continue
-                rank = (
-                    measured.event_recall,
-                    -rate,
-                    -measured.normal.alert_time_fraction,
-                    -measured.mean_delay_seconds,
-                    result.average_precision,
-                    result.roc_auc,
-                )
                 if best_rank is None or rank > best_rank:
                     best_rank = rank
                     best = result
