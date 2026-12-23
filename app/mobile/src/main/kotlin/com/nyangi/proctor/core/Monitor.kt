@@ -1,19 +1,24 @@
 package com.nyangi.proctor.core
 
 import com.nyangi.proctor.data.ReviewAction
+import com.nyangi.proctor.data.ReviewStatus
+import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.Snapshot
+import kotlinx.serialization.Serializable
 
 /** 구조도 위 좌표. x는 칸, y는 줄 단위이고 책상 (row, col)의 가운데가 (col, row)다. */
+@Serializable
 data class GridPoint(val x: Float, val y: Float)
 
 /** 이벤트 하나를 구조도 어디에 표시할지. seatIds와 center가 모두 비었으면 위치를 모르는 것이다. */
+@Serializable
 data class Place(
     /** 예: "B3 부근", "교실 앞쪽", "위치 모름" */
     val label: String,
     /** 칠할 좌석. 후보 묶음이며 한 자리로 단정하지 않는다. */
     val seatIds: List<String> = emptyList(),
     val center: GridPoint? = null,
-    /** 95% 범위의 테두리. */
+    /** 추정 범위의 테두리. 서버가 준 위치는 95% 타원, 휴대폰으로 잰 위치는 80% 원이다. */
     val outline: List<GridPoint> = emptyList(),
     /** 지나온 위치. 오래된 것부터. */
     val trail: List<GridPoint> = emptyList(),
@@ -23,6 +28,19 @@ data class Place(
     val measuredAt: Long? = null,
     /** true면 지금 위치가 아니라 마지막으로 확인한 위치다. */
     val stale: Boolean = false,
+    /** 감독관이 휴대폰으로 재고 이 이벤트의 자리로 고른 것. [measuredAt]에 잰 위치이고 그 뒤로 따라가지 않는다. */
+    val pinned: Boolean = false,
+)
+
+/** 이벤트에 붙여 둔, 직접 잰 자리. 기기 이름은 누구의 것인지 드러날 수 있어 남기지 않는다. */
+@Serializable
+data class Pin(
+    val eventId: String,
+    val place: Place,
+    /** 이 구조도 위의 자리다. 다른 구조도에는 그리지 않는다. */
+    val layout: ClassroomLayout,
+    /** 붙인 때(서버 시계, 밀리초). */
+    val pinnedAt: Long,
 )
 
 enum class Connection { CONNECTING, LIVE, LOST }
@@ -46,7 +64,19 @@ data class MonitorState(
     val now: Long,
     /** 연결 실패나 확인 전송 실패. 연결 오류는 다시 연결될 때까지, 나머지는 잠시 보인다. */
     val error: String? = null,
-)
+) {
+    /** 끝날 때까지 확인하지 않은 이벤트. 최근에 끝난 것이 앞이다. */
+    val missed: List<RfEvent> get() = snapshot.recentEvents.filter { it.reviewStatus == ReviewStatus.UNREVIEWED }
+
+    /** 잰 자리를 붙일 만한 이벤트. 진행 중인 것이 먼저고, 재러 다니는 사이 끝난 것이 뒤를 잇는다. */
+    val pinnable: List<RfEvent>
+        get() = snapshot.activeEvents + snapshot.recentEvents.filter { now - (it.endedAt ?: it.updatedAt).toEpochMilli() <= PIN_AFTER_END_MS }
+
+    private companion object {
+        /** 여섯 곳을 다 돌며 재고 고르기에 넉넉한 시간. */
+        const val PIN_AFTER_END_MS = 10 * 60_000L
+    }
+}
 
 /** 교실 준비 화면의 상태. */
 data class SetupState(
@@ -105,6 +135,12 @@ interface AppActions {
 
     /** 측정을 끝내고 결과를 지운다. */
     fun endSurvey()
+
+    /** 재어 찾은 기기([FoundDevice.key])의 자리를 이 이벤트의 자리로 붙인다. 이미 붙인 것이 있으면 바꾼다. 이 휴대폰에만 남는다. */
+    fun pinDevice(eventId: String, key: String)
+
+    /** 붙인 자리를 떼고 서버가 알려 준 위치로 되돌린다. */
+    fun unpin(eventId: String)
 
     fun review(eventId: String, action: ReviewAction)
     fun useExample()

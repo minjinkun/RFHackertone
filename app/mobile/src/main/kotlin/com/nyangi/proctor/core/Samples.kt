@@ -212,6 +212,19 @@ object Samples {
             FoundDevice("c", bluetooth = true, "이름이 아주 긴 무선 이어폰 Pro 3세대", -83, Place("교실 뒤쪽 오른쪽", center = GridPoint(7.6f, 5.6f)), .62),
         ),
     )
+
+    /** 휴대폰으로 재어 자리를 붙인 경고. 서버는 위치를 모른다. 1분 50초 전에 쟀다. */
+    val pinned = busy.run {
+        val event = snapshot.activeEvents.last()
+        copy(places = places + (event.eventId to located.copy(tracking = null, quality = null, trail = emptyList(), measuredAt = now - 110_000, pinned = true)))
+    }
+
+    /** 지금은 조용하지만 못 본 사이 끝난 이벤트가 있다. [quiet]에도 약한 것이 하나 있다. */
+    val missed = quiet.run { copy(snapshot = snapshot.copy(recentEvents = snapshot.recentEvents.map { it.copy(reviewStatus = ReviewStatus.UNREVIEWED) })) }
+
+    /** 놓친 것까지 모두 확인해 정말 할 일이 없는 상태. */
+    val allChecked = quiet.run { copy(snapshot = snapshot.copy(recentEvents = snapshot.recentEvents.map { it.copy(reviewStatus = ReviewStatus.ACKNOWLEDGED) })) }
+
     val surveyMeasuring = survey.copy(measuring = 3, startedAt = now - 4_000)
     val surveyBlocked = SurveyState(stops, problems = setOf(ScanProblem.PERMISSION, ScanProblem.WIFI_THROTTLED))
 
@@ -230,6 +243,8 @@ object Samples {
         override fun measureStop(stop: Int) = Unit
         override fun recheckSurvey() = Unit
         override fun endSurvey() = Unit
+        override fun pinDevice(eventId: String, key: String) = Unit
+        override fun unpin(eventId: String) = Unit
         override fun review(eventId: String, action: ReviewAction) = Unit
         override fun useExample() = Unit
         override fun useServer(address: String) = Unit

@@ -3,6 +3,7 @@ package com.nyangi.proctor.place
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.MeterArea
+import com.nyangi.proctor.core.Pin
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.Seat
 import com.nyangi.proctor.core.seats
@@ -44,6 +45,17 @@ fun resolvePlaces(layout: ClassroomLayout, snapshot: Snapshot, tracks: Map<Strin
         val place = track?.let { layout.located(it, event, now) } ?: layout.described(event, snapshot)
         event.eventId to place.copy(tracking = track?.latest?.tracking)
     }
+}
+
+/**
+ * 감독관이 직접 재어 붙인 자리를 서버가 준 위치보다 먼저 쓴다. [layout]이 잴 때와 다르면 좌석이 어긋나므로 쓰지 않는다.
+ * 재생하는 서버는 이벤트 ID를 다시 쓰므로, 이벤트가 시작되기 전에 붙인 것은 지난 재생의 것으로 보고 버린다.
+ */
+fun Map<String, Place>.withPins(pins: List<Pin>, layout: ClassroomLayout?, snapshot: Snapshot): Map<String, Place> {
+    if (pins.isEmpty()) return this
+    val startedAt = (snapshot.activeEvents + snapshot.recentEvents).associate { it.eventId to it.startedAt.toEpochMilli() }
+    return this + pins.filter { pin -> pin.layout == layout && startedAt[pin.eventId]?.let { pin.pinnedAt >= it - BEFORE_START_MS } == true }
+        .associate { it.eventId to it.place }
 }
 
 /** 위치 찾기 결과로 정한 자리. 구조도에 옮길 수 없으면 null. */
