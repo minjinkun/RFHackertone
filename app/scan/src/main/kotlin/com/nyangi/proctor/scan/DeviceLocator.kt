@@ -26,12 +26,7 @@ data class UncertaintyM(
 
 /** [position][DeviceLocation.position]을 중심으로 그릴 원. 기기가 이 안에 있을 추정 확률이 [chance]다. */
 @Serializable
-data class CircleM(
-    val chance: Double,
-    @SerialName("radius_m") val radius: Double,
-    /** 원의 가장자리에서 들릴 것으로 보는 세기. 이보다 세게 들리면 원 안에 들어온 것으로 본다. */
-    @SerialName("edge_rssi_dbm") val edgeRssiDbm: Double,
-)
+data class CircleM(val chance: Double, @SerialName("radius_m") val radius: Double)
 
 @Serializable
 data class LikelyDesk(@SerialName("desk_id") val deskId: String, val chance: Double)
@@ -122,7 +117,7 @@ internal fun locateArea(stops: List<StopReading>, desks: List<DeskSpot> = emptyL
     val circles = CIRCLE_CHANCES.map { chance ->
         var sum = 0.0
         val radius = byDistance.first { sum += it.second; sum >= chance * insideSum * (1 - 1e-9) }.first.coerceAtLeast(GRID_STEP)
-        CircleM(chance, radius, expectedRssi(x, y, stops, radius))
+        CircleM(chance, radius)
     }
     return Area(
         PositionM(x, y),
