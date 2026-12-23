@@ -4,12 +4,16 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -34,6 +38,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -44,7 +49,10 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.nyangi.proctor.data.RfState
 
 private val barHeights = listOf(0.45f, 0.72f, 1f)
@@ -87,9 +95,9 @@ fun Hint(text: String, modifier: Modifier = Modifier, color: Color = Dim) =
     Sentence(text, modifier, color, MaterialTheme.typography.bodyMedium)
 
 @Composable
-fun SectionTitle(text: String, modifier: Modifier = Modifier) = Text(
+fun SectionTitle(text: String, modifier: Modifier = Modifier, top: Dp = 28.dp) = Text(
     text,
-    modifier.padding(start = EdgePadding, end = EdgePadding, top = 28.dp, bottom = 8.dp).semantics { heading() },
+    modifier.padding(start = EdgePadding, end = EdgePadding, top = top, bottom = 8.dp).semantics { heading() },
     style = MaterialTheme.typography.titleMedium,
 )
 
@@ -220,3 +228,34 @@ fun FactRow(name: String, value: String) = LineRow {
     Hint(name)
     Text(value, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.End)
 }
+
+/** 고를 수 있는 이름 하나. */
+@Composable
+fun Pick(name: String, on: Boolean, onClick: () -> Unit) = Text(
+    name,
+    Modifier.clip(ControlShape)
+        .background(if (on) Bright else Color.Transparent)
+        .border(1.5.dp, if (on) Bright else Frame, ControlShape)
+        .selectable(on, role = Role.RadioButton, onClick = onClick)
+        .heightIn(min = 48.dp)
+        .padding(horizontal = 16.dp, vertical = 14.dp),
+    color = if (on) Night else Bright,
+    style = MaterialTheme.typography.labelLarge,
+)
+
+/** 되돌릴 수 없는 일을 하기 전에 묻는다. 엄지가 닿게 화면 아래에 띄운다. 바깥을 누르면 취소다. */
+@Composable
+fun Ask(title: String, body: String, onCancel: () -> Unit, answers: @Composable ColumnScope.() -> Unit) =
+    Dialog(onCancel, DialogProperties(usePlatformDefaultWidth = false)) {
+        Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { onCancel() } }, Alignment.BottomCenter) {
+            Column(
+                Modifier.fillMaxWidth().background(Cell).pointerInput(Unit) { detectTapGestures {} }.padding(EdgePadding),
+                Arrangement.spacedBy(10.dp),
+            ) {
+                Sentence(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
+                Sentence(body, Modifier.padding(bottom = 8.dp))
+                answers()
+                SideButton("취소", onCancel, Modifier.fillMaxWidth())
+            }
+        }
+    }

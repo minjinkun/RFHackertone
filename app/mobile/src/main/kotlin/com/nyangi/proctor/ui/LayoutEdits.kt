@@ -14,7 +14,11 @@ fun ClassroomLayout.deskAt(row: Int, col: Int) =
 private fun ClassroomLayout.usualSeats() =
     desks.filter { it.found }.groupingBy(Desk::seats).eachCount().maxByOrNull { it.value }?.key ?: 1
 
-private fun ClassroomLayout.with(desk: Desk) = copy(desks = desks.filterNot { it.row == desk.row && it.col == desk.col } + desk)
+/** 뺐다가 다시 놓으면 처음과 똑같아지도록 순서를 지킨다. 그래야 바뀐 것이 없을 때 저장하라고 하지 않는다. */
+private fun ClassroomLayout.with(desk: Desk): ClassroomLayout {
+    fun same(it: Desk) = it.row == desk.row && it.col == desk.col
+    return copy(desks = if (desks.any(::same)) desks.map { if (same(it)) desk else it } else desks + desk)
+}
 
 /** 책상이면 빼고, 빈 칸이면 책상을 놓는다. */
 fun ClassroomLayout.toggleDesk(row: Int, col: Int) = deskAt(row, col).let { with(it.copy(found = !it.found)) }
@@ -93,3 +97,22 @@ fun ClassroomLayout.remove(strip: Strip): ClassroomLayout {
 private fun grown(end: Float, other: Float, count: Int, changed: Boolean) = if (changed && count > 1) end + (end - other) / (count - 1) else end
 
 private fun shrunk(end: Float, other: Float, count: Int, changed: Boolean) = if (changed && count > 1) end - (end - other) / (count - 1) else end
+
+fun ClassroomLayout.summary() = "${rows}줄 ${cols}칸, ${seats().size}석"
+
+/** [old]에서 무엇이 바뀌었는지. 같으면 비어 있다. */
+fun ClassroomLayout.changesFrom(old: ClassroomLayout): List<String> {
+    if (this == old) return emptyList()
+    val seats = seats()
+    val before = old.seats()
+    return buildList {
+        if (rows != old.rows) add("${old.rows}줄에서 ${rows}줄")
+        if (cols != old.cols) add("${old.cols}칸에서 ${cols}칸")
+        if (seats.size != before.size) add("${before.size}석에서 ${seats.size}석")
+        if (isEmpty() && seats != before) add("책상 자리")
+        if (aisles != old.aisles) add("통로")
+        // 줄이나 칸을 바꾸면 잰 위치도 저절로 맞춰지므로, 새로 재거나 지웠을 때만 말한다.
+        if (scale != old.scale && (isEmpty() || scale == null || old.scale == null)) add("책상 위치")
+        if (isEmpty()) add("빈 칸")
+    }
+}

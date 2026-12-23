@@ -1,11 +1,13 @@
 package com.nyangi.proctor.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -23,6 +25,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.SetupState
 
 /** 어디서 신호를 받을지 정한다. 아직 받은 것이 없으면([monitor]가 null) 감독 화면 대신 나온다. */
 @Composable
@@ -32,6 +35,9 @@ fun ConnectionScreen(
     onExample: () -> Unit,
     onBack: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    /** 감독을 시작하기 전이면 어느 교실인지와 바꾸는 동작을 함께 보여 준다. */
+    setup: SetupState? = null,
+    onRooms: () -> Unit = {},
 ) {
     var address by rememberSaveable { mutableStateOf("") }
     var asked by rememberSaveable { mutableStateOf(false) }
@@ -39,7 +45,15 @@ fun ConnectionScreen(
     Column(modifier.fillMaxSize().imePadding()) {
         TopBar(if (monitor == null) "감독 시작" else "연결", onBack) { monitor?.sourceTag()?.let { Tag(it) } }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState())) {
-            Column(Modifier.padding(horizontal = EdgePadding, vertical = 8.dp), Arrangement.spacedBy(12.dp)) {
+            if (setup != null && (setup.layout != null || setup.rooms.isNotEmpty())) LineRow(Modifier.clickable(onClickLabel = "다른 교실 고르기", onClick = onRooms)) {
+                setup.layout?.let { LayoutThumb(it, Modifier.size(60.dp, 46.dp)) }
+                Column(Modifier.weight(1f)) {
+                    Sentence(setup.layout?.let { setup.room?.short ?: "이름 없는 교실" } ?: "교실을 고르지 않았습니다", style = MaterialTheme.typography.titleMedium)
+                    Hint(setup.layout?.summary() ?: "저장한 교실 ${setup.rooms.size}곳")
+                }
+                Text(if (setup.layout == null) "고르기" else "바꾸기", style = MaterialTheme.typography.labelLarge)
+            }
+            Column(Modifier.padding(horizontal = EdgePadding, vertical = 14.dp), Arrangement.spacedBy(12.dp)) {
                 Text("시험실 서버", style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(
                     address,

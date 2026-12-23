@@ -34,25 +34,31 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.seats
 
 private val COUNTS = 1..20
 
 /** 구조도가 아직 없을 때. 사진으로 만들거나 줄과 칸만 정해서 시작한다. */
 @Composable
-fun RoomStartScreen(setup: SetupState, onCamera: () -> Unit, onCreate: (Int, Int) -> Unit, modifier: Modifier = Modifier) {
+fun RoomStartScreen(setup: SetupState, onRooms: () -> Unit, onCamera: () -> Unit, onCreate: (Int, Int) -> Unit, modifier: Modifier = Modifier) {
     var rows by rememberSaveable { mutableIntStateOf(3) }
     var cols by rememberSaveable { mutableIntStateOf(4) }
     Column(modifier.fillMaxSize()) {
-        TopBar("교실 준비")
+        TopBar(setup.room?.short ?: "교실 준비") {
+            if (setup.rooms.isNotEmpty()) TextButton(onRooms, Modifier.heightIn(min = 48.dp)) { Text("저장한 교실", style = MaterialTheme.typography.labelLarge) }
+        }
         setup.error?.let { Band(it, null) }
         Sentence("시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다.", Modifier.padding(horizontal = EdgePadding))
         Counts(rows, cols, { r, c -> rows = r; cols = c }, Modifier.padding(top = 12.dp))
@@ -83,6 +89,8 @@ private enum class Edit(val word: String, val hint: String) {
 fun RoomEditScreen(
     layout: ClassroomLayout,
     setup: SetupState,
+    onRooms: () -> Unit,
+    onSave: () -> Unit,
     onCounts: (Int, Int) -> Unit,
     onEdit: (ClassroomLayout) -> Unit,
     onCamera: () -> Unit,
@@ -99,11 +107,7 @@ fun RoomEditScreen(
         onEdit(next)
     }
     Column(modifier.fillMaxSize()) {
-        TopBar("책상 구조도") {
-            val missing = layout.rows * layout.cols - layout.desks.count { it.found }
-            Hint("${layout.seats().size}석" + if (missing > 0) ", 빈 칸 $missing" else "")
-            IconButton(onCamera, Modifier.size(48.dp)) { Icon(Icons.Camera, "교실 사진 찍기") }
-        }
+        RoomHeader(layout, setup, onRooms, onSave, onCamera)
         if (setup.working) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Bright, trackColor = Cell)
         setup.error?.let { Band(it, null) }
         Counts(layout.rows, layout.cols, { r, c -> before += layout; onCounts(r, c) })
@@ -143,6 +147,40 @@ fun RoomEditScreen(
             SideButton("되돌리기", undo, enabled = before.isNotEmpty())
             MainButton("감독 화면으로", onDone, Modifier.weight(1f))
         }
+    }
+}
+
+/** 어느 교실의 구조도인지와 저장했는지. 저장할 것이 있을 때만 저장 버튼이 나온다. */
+@Composable
+private fun RoomHeader(layout: ClassroomLayout, setup: SetupState, onRooms: () -> Unit, onSave: () -> Unit, onCamera: () -> Unit) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 64.dp).padding(end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f).clickable(onClickLabel = "다른 교실 고르기", onClick = onRooms).padding(start = EdgePadding, top = 8.dp, bottom = 8.dp, end = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    setup.room?.short ?: "이름 없는 교실",
+                    Modifier.weight(1f, fill = false).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Icon(Icons.Down, null, Modifier.size(20.dp), tint = Dim)
+            }
+            Hint(savedState(layout, setup))
+        }
+        if (setup.unsaved) SideButton("저장", onSave)
+        IconButton(onCamera, Modifier.size(48.dp)) { Icon(Icons.Camera, "교실 사진 찍기") }
+    }
+}
+
+private fun savedState(layout: ClassroomLayout, setup: SetupState): String {
+    val missing = layout.rows * layout.cols - layout.desks.count { it.found }
+    val size = "${layout.seats().size}석" + if (missing > 0) ", 빈 칸 $missing" else ""
+    val saved = setup.rooms.named(setup.room)
+    return when {
+        setup.room == null -> "$size. 저장하면 다음에 다시 씁니다"
+        saved == null -> "$size. 아직 저장하지 않았습니다"
+        setup.unsaved -> "바뀜: ${layout.changesFrom(saved.layout).joinToString(", ")}"
+        else -> "${setup.room?.school}, $size, 저장됨"
     }
 }
 

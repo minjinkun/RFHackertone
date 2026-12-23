@@ -52,6 +52,7 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
+import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.TrackingState
 import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.EventStatus
@@ -71,6 +72,7 @@ import kotlinx.coroutines.withContext
 @Composable
 fun MonitorScreen(
     layout: ClassroomLayout?,
+    room: RoomName?,
     monitor: MonitorState,
     onEvent: (String) -> Unit,
     onReview: (String, ReviewAction) -> Unit,
@@ -99,7 +101,7 @@ fun MonitorScreen(
         val placeless = unknown && monitor.spots().none { it.place.seatIds.isNotEmpty() }
         val group = lead?.let { monitor.together(it) }.orEmpty()
         Column {
-            Header(layout, monitor, onConnection)
+            Header(monitor, onConnection)
             ConnectionBand(monitor)
             Flash(lead?.eventId.takeIf { live }, flashed) {
                 if (lead != null) LeadReadout(lead, monitor, group.size) { onEvent(lead.eventId) } else RestReadout(events, monitor)
@@ -112,15 +114,19 @@ fun MonitorScreen(
             }
             when {
                 layout == null -> NoLayout(onRoom, Modifier.weight(1f))
-                !placeless || lead.sensorIds.size == 1 || measuring -> SeatMap(
-                    layout,
-                    monitor.spots(),
-                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                    live = live && monitor.lastReceivedAt != null && !placeless,
-                    zoomable = true,
-                    measure = measure,
-                    onSpot = onEvent,
-                )
+                !placeless || lead.sensorIds.size == 1 || measuring -> {
+                    // 위의 시험실 이름은 서버가 보낸 것이고, 이것은 이 휴대폰에 저장한 구조도의 이름이다.
+                    Hint("${room?.short ?: "이름 없는"} 구조도, ${layout.seats().size}석", Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
+                    SeatMap(
+                        layout,
+                        monitor.spots(),
+                        Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
+                        live = live && monitor.lastReceivedAt != null && !placeless,
+                        zoomable = true,
+                        measure = measure,
+                        onSpot = onEvent,
+                    )
+                }
             }
             Row(
                 Modifier.padding(start = EdgePadding, end = 8.dp, bottom = if (lead == null) 8.dp else 0.dp),
@@ -267,7 +273,7 @@ private fun Undo(count: Int, onUndo: () -> Unit) {
 
 /** 시험실 이름과 서버, 센서, 모델의 상태. 좁거나 글자가 크면 두 줄이 된다. */
 @Composable
-private fun Header(layout: ClassroomLayout?, monitor: MonitorState, onConnection: () -> Unit) {
+private fun Header(monitor: MonitorState, onConnection: () -> Unit) {
     FlowRow(
         Modifier.fillMaxWidth().clickable(onClickLabel = "연결 설정", onClick = onConnection).heightIn(min = 52.dp).padding(start = EdgePadding, end = 12.dp, top = 4.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -285,20 +291,19 @@ private fun Header(layout: ClassroomLayout?, monitor: MonitorState, onConnection
             monitor.sourceTag()?.let { Tag(it) }
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(monitor.statusText(layout), Modifier.weight(1f, fill = false), color = Dim, style = MaterialTheme.typography.bodyMedium)
+            Text(monitor.statusText(), Modifier.weight(1f, fill = false), color = Dim, style = MaterialTheme.typography.bodyMedium)
             Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
         }
     }
 }
 
 /** 정상인 것은 흐리게, 아닌 것은 밝고 굵게 쓴다. 정상인 서버는 따로 말하지 않는다. */
-private fun MonitorState.statusText(layout: ClassroomLayout?) = buildAnnotatedString {
+private fun MonitorState.statusText() = buildAnnotatedString {
     val (server, serverOk) = serverWord()
     val model = snapshot.model.status
     val sum = snapshot.summary
     val parts = buildList {
         if (!serverOk) add(server to false)
-        if (layout != null) add("${layout.seats().size}석" to true)
         // 아직 받은 것이 없으면 모델과 센서는 꺼진 것이 아니라 모르는 것이다.
         if (lastReceivedAt != null) {
             add("센서 ${sum.onlineSensorCount}/${sum.totalSensorCount}" to (sum.onlineSensorCount == sum.totalSensorCount))
