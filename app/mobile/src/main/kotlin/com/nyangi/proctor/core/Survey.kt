@@ -8,15 +8,9 @@ enum class MeterProblem {
 
     /** 꽂혀 있지만 값을 보내지 않는다. */
     SILENT,
-
-    /** 보드가 블루투스를 듣고 있다. 가장 센 기기가 계속 바뀌어 한 기기의 위치를 구할 수 없다. */
-    WRONG_BAND,
-
-    /** 감시할 핫스팟이 꺼져 있거나 5GHz다. */
-    NO_HOTSPOT,
 }
 
-/** ESP32를 꽂은 휴대폰을 들고 정해진 지점을 돌며 핫스팟의 위치를 찾는 일의 진행 상태. */
+/** ESP32를 꽂은 휴대폰을 들고 정해진 지점을 돌며, 고른 대역에서 들리는 기기 모두의 위치를 찾는 일의 진행 상태. */
 data class SurveyState(
     /** 잴 지점. 측정 경로의 번호 순서와 같다. */
     val stops: List<GridPoint>,
@@ -37,7 +31,7 @@ data class SurveyState(
 
     companion object {
         /** 한 곳에서 이만큼(초) 잰다. */
-        const val SECONDS = 10
+        const val SECONDS = 5
 
         /** 이보다 적게 재면 위치를 구할 수 없다. */
         const val MIN_STOPS = 3

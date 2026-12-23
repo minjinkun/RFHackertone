@@ -24,16 +24,19 @@ import kotlinx.coroutines.flow.Flow
 interface SignalMeter {
     val problem: Flow<MeterProblem?>
 
+    /** 지금 듣는 대역. 바뀌면 재던 것을 이어 쓸 수 없다. */
+    val band: Flow<SignalKind>
+
     /** USB 사용을 거절했을 때 다시 묻는다. */
     fun askPermission()
 
-    /** [SurveyState.SECONDS]초 동안 잰다. 제대로 못 들었으면 [ZoneMeasurement.unmeasured]에 모든 신호가 들어 있다. */
+    /** [SurveyState.SECONDS]초 동안 그 대역에서 들리는 기기를 모두 잰다. 보드와 끊겨 재지 못했으면 [ZoneMeasurement.unmeasured]에 모든 신호가 들어 있다. */
     suspend fun measure(zoneId: String): ZoneMeasurement
 }
 
 /**
  * 교실에서 들리는 신호를 모두 듣는 장치. 시험 전 점검에 쓴다.
- * ESP32 보드는 이름을 정한 핫스팟 하나만 들으므로, 보드가 목록을 보낼 수 있게 되면 여기에 잇는다. 그때까지 앱은 점검을 내놓지 않는다.
+ * 이제 ESP32 보드가 한 대역의 목록을 보내므로 여기에 이을 수 있다. 아직 잇지 않았고, 그때까지 앱은 점검을 내놓지 않는다.
  */
 interface RoomListener {
     fun problems(): Set<ScanProblem>
@@ -44,8 +47,8 @@ interface RoomListener {
     suspend fun measure(zoneId: String): ZoneMeasurement
 }
 
-/** 기기 하나마다 계산이 길어서 세게 들린 것만 구한다. */
-private const val MOST_DEVICES = 12
+/** 기기마다 계산이 걸려서 세게 들린 것부터 이만큼만 구한다. */
+private const val MOST_DEVICES = 40
 
 /** 교실 밖일 확률이 이보다 크면 구조도에 놓지 않는다. */
 private const val OUTSIDE = .5
@@ -55,7 +58,7 @@ const val CIRCLE_CHANCE = .8
 
 /**
  * 지점마다 잰 신호로 기기의 위치를 구한다. 세게 들린 순서다. [measured]의 열쇠는 [stops]의 번호다.
- * 시험 전에 점검한 [before]가 있으면 그 뒤에 새로 나타난 기기를 앞에 둔다. 약해도 열두 개에서 밀려나지 않는다.
+ * 시험 전에 점검한 [before]가 있으면 그 뒤에 새로 나타난 기기를 앞에 둔다. 약해도 [MOST_DEVICES]개에서 밀려나지 않는다.
  * 기기가 많으면 오래 걸리므로 화면 스레드에서 부르지 않는다.
  */
 fun ClassroomLayout.findDevices(stops: List<GridPoint>, measured: Map<Int, ZoneMeasurement>, at: Long, before: Baseline? = null): List<FoundDevice> {

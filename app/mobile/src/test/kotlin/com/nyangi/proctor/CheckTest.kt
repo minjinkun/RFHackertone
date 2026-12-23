@@ -30,6 +30,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -83,6 +84,7 @@ class CheckTest {
 
     /** 위치를 찾을 때 재는 장치. 점검과 같은 비밀값을 쓰는 것으로 친다. */
     private val board = object : SignalMeter {
+        override val band = MutableStateFlow(SignalKind.WIFI_AP)
         override val problem = flowOf(null)
         override fun askPermission() = Unit
         override suspend fun measure(zoneId: String) = meter.answer(zoneId)
@@ -150,10 +152,10 @@ class CheckTest {
     }
 
     @Test
-    fun `점검하지 않으면 새 기기라고 하지 않고, 점검하면 약한 새 기기도 열두 개에 든다`() {
-        val crowd = List(20) { "공유기 $it" }
+    fun `점검하지 않으면 새 기기라고 하지 않고, 점검하면 약한 새 기기도 밀려나지 않는다`() {
+        val crowd = List(60) { "공유기 $it" }
         val zones = (0..2).associateWith { i ->
-            zone(crowd.mapIndexed { n, key -> heard(key, GridPoint(3f, 3f), stops[i], power = -30.0 - n) } + heard("핫스팟", GridPoint(3f, 3f), stops[i], power = -55.0))
+            zone(crowd.mapIndexed { n, key -> heard(key, GridPoint(3f, 3f), stops[i], power = -30.0 - n / 4.0) } + heard("핫스팟", GridPoint(3f, 3f), stops[i], power = -55.0))
         }
         val plain = room.findDevices(stops, zones, 0)
         assertTrue(plain.all { it.arrival == null } && plain.none { it.key == "핫스팟" })
@@ -161,7 +163,7 @@ class CheckTest {
         val memory = CheckMemory(prefs) { time }
         val before = memory.add(zone(crowd.map { reading(it, -40.0) }))
         val found = room.findDevices(stops, zones, 0, before)
-        assertEquals(12, found.size)
+        assertEquals(40, found.size)
         assertEquals("핫스팟" to Arrival.NEW, found.first().let { it.key to it.arrival })
     }
 

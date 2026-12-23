@@ -18,15 +18,12 @@ import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,6 +38,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.BOARD_HISTORY
 import com.nyangi.proctor.data.BoardPanel
 import com.nyangi.proctor.data.Strength
@@ -54,7 +52,7 @@ private const val WEAK = -90f
 private const val STRONG = -10f
 private val DISTANCES = listOf(1, 2, 3, 5, 8)
 
-/** USB로 꽂은 ESP32가 재는 핫스팟 하나의 세기. 기준보다 세면 지금 확인할 일이라 분홍이다. */
+/** USB로 꽂은 ESP32가 재는 것 가운데 가장 센 기기의 세기. 기준보다 세면 지금 확인할 일이라 분홍이다. */
 @Composable
 fun BoardScreen(panel: BoardPanel, onBack: () -> Unit, modifier: Modifier = Modifier) {
     val now = panel.state.now
@@ -78,9 +76,8 @@ fun BoardScreen(panel: BoardPanel, onBack: () -> Unit, modifier: Modifier = Modi
             Hint("최근 20초. 점선은 경보 기준", Modifier.padding(horizontal = EdgePadding))
             Bands(panel.target.band, panel::listenTo)
             Threshold(panel.target, panel::aim)
-            if (panel.target.band == BoardBand.BLE) Skips(panel::skipNearby)
+            Skips(panel.target.band, panel::skipNearby)
             Distances(panel, canMeasure = now != null)
-            if (panel.target.band == BoardBand.HOTSPOT) HotspotName(panel.target, panel::aim)
         }
     }
 }
@@ -119,16 +116,16 @@ private fun Bands(band: BoardBand, onBand: (BoardBand) -> Unit) {
             RadioDot(on)
             Column(Modifier.weight(1f)) {
                 Text(if (one == BoardBand.BLE) "블루투스 (BLE)" else "2.4GHz 핫스팟", style = MaterialTheme.typography.titleMedium)
-                Hint(if (one == BoardBand.BLE) "가장 가까운 기기 하나의 세기. 신호를 내지 않는 이어폰은 잡히지 않습니다" else "이름을 정한 핫스팟 하나. 위치도 찾을 수 있습니다")
+                Hint(if (one == BoardBand.BLE) "들리는 기기를 모두 잽니다. 신호를 내지 않는 이어폰은 잡히지 않습니다" else "들리는 핫스팟과 공유기를 모두 잽니다")
             }
         }
     }
 }
 
 @Composable
-private fun Skips(onSkip: (Boolean) -> Unit) {
+private fun Skips(band: BoardBand, onSkip: (Boolean) -> Unit) {
     SectionTitle("원래 있던 기기 빼기")
-    Hint("이 휴대폰도 블루투스 신호를 냅니다. 찾을 기기를 멀리 둔 채 누르세요. 주소가 바뀌는 기기는 15분쯤 뒤 다시 잡힐 수 있습니다", Modifier.padding(horizontal = EdgePadding))
+    Hint(if (band == BoardBand.BLE) "이 휴대폰도 블루투스 신호를 냅니다. 재기 전에, 찾을 기기를 꺼 둔 채 누르세요. 주소가 바뀌는 기기는 15분쯤 뒤 다시 잡힐 수 있습니다" else "학교 공유기도 함께 잡힙니다. 재기 전에, 찾을 핫스팟을 꺼 둔 채 누르세요. 빠진 기기는 위치도 구하지 않습니다", Modifier.padding(horizontal = EdgePadding))
     Row(Modifier.padding(horizontal = EdgePadding, vertical = 10.dp), Arrangement.spacedBy(10.dp)) {
         MainButton("지금 들리는 기기 빼기", { onSkip(true) }, Modifier.weight(2f))
         SideButton("되돌리기", { onSkip(false) }, Modifier.weight(1f))
@@ -151,13 +148,13 @@ private fun Threshold(target: BoardTarget, onTarget: (BoardTarget) -> Unit) {
     }
 }
 
-/** 거리마다 10초씩 재고, 고른 거리의 세기를 경보 기준으로 쓴다. */
+/** 거리마다 재고, 고른 거리의 세기를 경보 기준으로 쓴다. */
 @Composable
 private fun Distances(panel: BoardPanel, canMeasure: Boolean) {
     val measuring = panel.measuring
     SectionTitle("거리별로 재기")
     Hint(
-        panel.message ?: if (measuring != null) "${measuring}m 재는 중. 10초 동안 그대로 서 있으세요" else "${if (panel.target.band == BoardBand.BLE) "기기" else "핫스팟"}에서 그만큼 떨어져 서서 재기를 누르세요",
+        panel.message ?: if (measuring != null) "${measuring}m 재는 중. ${SurveyState.SECONDS}초 동안 그대로 서 있으세요" else "가장 센 기기의 세기를 잽니다. 그 기기에서 그만큼 떨어져 서서 재기를 누르세요",
         Modifier.padding(horizontal = EdgePadding),
         if (panel.message != null || measuring != null) Bright else Dim,
     )
@@ -173,17 +170,6 @@ private fun Distances(panel: BoardPanel, canMeasure: Boolean) {
             SideButton(if (found == null) "재기" else "다시", { panel.measure(meters) }, enabled = canMeasure && measuring == null)
             if (found != null) MainButton(if (on) "경보 기준" else "여기부터 경보", { panel.aim(panel.target.copy(alertDbm = found.median)) }, enabled = !on)
         }
-    }
-}
-
-@Composable
-private fun HotspotName(target: BoardTarget, onTarget: (BoardTarget) -> Unit) {
-    var name by rememberSaveable(target.ssid) { mutableStateOf(target.ssid) }
-    val changed = runCatching { target.copy(ssid = name.trim()) }.getOrNull()
-    SectionTitle("감시할 핫스팟 이름")
-    Row(Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 24.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        OutlinedTextField(name, { name = it }, Modifier.weight(1f).semantics { contentDescription = "감시할 핫스팟 이름" }, singleLine = true, isError = changed == null)
-        MainButton("적용", { changed?.let(onTarget) }, enabled = changed != null && changed != target)
     }
 }
 
@@ -210,7 +196,7 @@ private fun BoardState.title() = when (this) {
     BoardState.NeedsPermission -> "USB 사용을 허용해 주세요"
     BoardState.Silent -> "보드의 응답을 기다리는 중"
     is BoardState.Failed -> "보드와 연결하지 못했습니다"
-    is BoardState.Searching -> if (band == BoardBand.BLE) "블루투스 신호가 없습니다" else "핫스팟을 찾는 중"
+    is BoardState.Searching -> if (band == BoardBand.BLE) "들리는 블루투스 기기가 없습니다" else "들리는 핫스팟이 없습니다"
     is BoardState.Hearing -> if (now == null) "신호가 끊겼습니다" else "감시 중"
 }
 
@@ -220,6 +206,6 @@ private fun BoardState.help() = when (this) {
     BoardState.NeedsPermission -> "허용해야 보드의 값을 읽을 수 있습니다"
     BoardState.Silent -> "대역을 바꾸면 몇 초 걸립니다. 계속 이러면 보드에 최신 hotspot_alarm 펌웨어를 넣어 주세요"
     is BoardState.Failed -> "$reason. 다시 연결하는 중입니다"
-    is BoardState.Searching -> if (band == BoardBand.BLE) "들리지 않아도 이어폰이 없다는 뜻은 아닙니다" else "${ssid.orEmpty()} 핫스팟이 켜져 있고 2.4GHz인지 확인하세요"
-    is BoardState.Hearing -> if (band == BoardBand.BLE) "가장 센 기기: ${name ?: "이름 없음"}, 들리는 기기 ${devices ?: 0}대" else "${ssid.orEmpty()} 채널 $channel, 지연 %.1f초".format((heardMsAgo + lateMs) / 1000.0).trim()
+    is BoardState.Searching -> if (band == BoardBand.BLE) "들리지 않아도 이어폰이 없다는 뜻은 아닙니다" else "5GHz 핫스팟은 들리지 않습니다"
+    is BoardState.Hearing -> "가장 센 기기: ${name ?: "이름 없음"}" + devices?.let { ", 들리는 기기 ${it}대" }.orEmpty()
 }

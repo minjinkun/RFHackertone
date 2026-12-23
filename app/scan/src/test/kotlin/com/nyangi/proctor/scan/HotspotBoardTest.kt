@@ -23,6 +23,8 @@ class HotspotBoardTest {
     private var rssi: Int? = -42
     private var band = "wifi"
     private var old = false
+    private var seen: String? = null
+    private var focus = ""
     private var opened = 0
     private var closed = 0
     private val written = ArrayList<String>()
@@ -41,9 +43,10 @@ class HotspotBoardTest {
                     if (!plugged) throw IOException("보드가 빠짐")
                     if (!talking) return 0
                     val now = rssi
-                    val line = if (now == null) """{"state":"searching","ssid":"$ssid","limit":$limit,"band":"$band"}""" else
-                        """{"state":"ok","rssi":$now,"raw":$now,"count":9,"ago":80,"ch":6,"alarm":${now >= limit}${if (clock > 0) ""","t":${clock * ++said}""" else ""},"ssid":"$ssid","limit":$limit,"band":"$band","name":"","devices":3}"""
-                    val bytes = (line + "\r\n").toByteArray()
+                    val fw = if (old) 3 else 4
+                    val line = if (now == null) """{"state":"searching","ssid":"$ssid","focus":"$focus","fw":$fw,"limit":$limit,"band":"$band"}""" else
+                        """{"state":"ok","rssi":$now,"raw":$now,"count":9,"ago":80,"ch":6,"alarm":${now >= limit}${if (clock > 0) ""","t":${clock * ++said}""" else ""},"ssid":"$ssid","focus":"$focus","fw":$fw,"limit":$limit,"band":"$band","name":"","devices":3}"""
+                    val bytes = (line + "\r\n" + seen.orEmpty()).toByteArray()
                     bytes.copyInto(into)
                     return bytes.size
                 }
@@ -56,6 +59,7 @@ class HotspotBoardTest {
                         if (command.startsWith("T")) limit = command.drop(1).toInt()
                         if (command.startsWith("B") && !old) band = if (command == "B1") "ble" else "wifi"
                         if (command.startsWith("S")) ssid = command.drop(1)
+                        if (command.startsWith("F")) focus = command.drop(1)
                     }
                 }
 
@@ -65,7 +69,7 @@ class HotspotBoardTest {
     }
 
     /** 가짜 보드는 기다리지 않으므로 읽기 [steps]번만큼만 돌리고 멈춘다. */
-    private fun board(steps: Int, target: BoardTarget = BoardTarget("ms1234", -50), at: (Int, HotspotBoard) -> Unit = { _, _ -> }): Pair<HotspotBoard, List<BoardState>> {
+    private fun board(steps: Int, target: BoardTarget = BoardTarget(-50), at: (Int, HotspotBoard) -> Unit = { _, _ -> }): Pair<HotspotBoard, List<BoardState>> {
         val seen = ArrayList<BoardState>()
         lateinit var board: HotspotBoard
         var n = 0
@@ -93,30 +97,31 @@ class HotspotBoardTest {
     @Test
     fun readsTheStrength() {
         val (_, seen) = board(3)
-        assertEquals(BoardState.Hearing("ms1234", -42, 80, 6, -50, true, devices = 3), seen.last())
+        assertEquals(BoardState.Hearing(-42, 80, 6, -50, true, devices = 3), seen.last())
         assertEquals(1, closed)
     }
 
     @Test
     fun sendsSettingsOnceWhenTheBoardAgrees() {
-        val (_, seen) = board(100, BoardTarget("다른 폰", -35))
-        assertEquals(listOf("T-35\nS다른 폰\nB0\n"), written)
-        assertEquals(BoardState.Hearing("다른 폰", -42, 80, 6, -35, false, devices = 3), seen.last())
+        val (_, seen) = board(100, BoardTarget(-35))
+        assertEquals(listOf("T-35\nS\nF\nB0\n"), written)
+        assertEquals("이름 하나로 좁혀 둔 것을 푼다", "", ssid)
+        assertEquals(BoardState.Hearing(-42, 80, 6, -35, false, devices = 3), seen.last())
     }
 
     @Test
     fun repeatsSettingsTheBoardMissed() {
         deaf = true
-        board(65, BoardTarget("ms1234", -35)) { n, _ -> if (n == 40) deaf = false }
+        board(65, BoardTarget(-35)) { n, _ -> if (n == 40) deaf = false }
         assertEquals(3, written.size)
         assertEquals(-35, limit)
     }
 
     @Test
     fun changesTheTargetWhileConnected() {
-        board(20) { n, board -> if (n == 10) board.target = BoardTarget("b", -60) }
-        assertEquals("T-60\nSb\nB0\n", written.last())
-        assertEquals("b", ssid)
+        board(20) { n, board -> if (n == 10) board.target = BoardTarget(-60) }
+        assertEquals("T-60\nS\nF\nB0\n", written.last())
+        assertEquals(-60, limit)
     }
 
     @Test
@@ -130,11 +135,12 @@ class HotspotBoardTest {
         assertEquals(BoardBand.BLE, (seen.last() as BoardState.Hearing).band)
     }
 
-    /** 대역을 모르는 예전 펌웨어가 보낸 핫스팟 값을 블루투스 값으로 보여 주지 않는다. */
+    /** 예전 펌웨어는 이름 하나만 듣는다. 들리는 기기가 그것뿐인 것처럼 보여 주지 않는다. */
     @Test
-    fun anOldBoardNeverPassesHotspotValuesAsBluetooth() {
+    fun anOldBoardIsNotUsed() {
         old = true
-        val (_, seen) = board(20, BoardTarget("ms1234", -50, BoardBand.BLE))
+        val (_, seen) = board(20)
+        assertEquals(BoardState.Silent, seen.last())
         assertTrue(seen.none { it is BoardState.Hearing })
     }
 
@@ -177,7 +183,7 @@ class HotspotBoardTest {
     @Test
     fun showsSearchingWithoutAValue() {
         rssi = null
-        assertEquals(BoardState.Searching("ms1234"), board(3).second.last())
+        assertEquals(BoardState.Searching(), board(3).second.last())
     }
 
     @Test
@@ -193,8 +199,31 @@ class HotspotBoardTest {
     }
 
     @Test
-    fun refusesNamesThatCouldInjectCommands() {
-        for (bad in listOf("", "a\nT-1", "가".repeat(11))) assertThrows(IllegalArgumentException::class.java) { BoardTarget(bad, -35) }
-        assertThrows(IllegalArgumentException::class.java) { BoardTarget("a", 0) }
+    fun refusesAnImpossibleThreshold() {
+        assertThrows(IllegalArgumentException::class.java) { BoardTarget(0) }
+    }
+
+    @Test
+    fun passesOnEveryDeviceWithItsName() {
+        val names = """{"state":"names","band":"wifi","names":{"aa":"한글 \"폰\"","bb":"공유기"}}"""
+        seen = names + "\n" + """{"state":"seen","band":"wifi","t":5,"seen":[["aa",-40,6,30],["bb",-71,11,250],["cc",-60]]}""" + "\n"
+        val (board, states) = board(6)
+        assertEquals(mapOf("aa" to "한글 \"폰\"", "bb" to "공유기"), board.names)
+        assertTrue("목록이 와도 가장 센 기기는 그대로 보인다", states.last() is BoardState.Hearing)
+    }
+
+    /** 값이 빠진 기기는 0으로 채우지 않고 빼고, 다른 대역의 목록은 그 대역으로 남는다. */
+    @Test
+    fun readsTheListOfDevices() {
+        val got = boardMessage("""{"state":"seen","band":"ble","t":5,"seen":[["aa",-40,0,30],["bb",-71,0,250],["cc",-60]]}""")!!
+        assertEquals(listOf(BoardSighting("aa", BoardBand.BLE, -40, 970), BoardSighting("bb", BoardBand.BLE, -71, 750)), got.sightings(1000))
+        assertNull(got.state())
+    }
+
+    @Test
+    fun followsAllDevicesEvenIfTheBoardWasNarrowed() {
+        focus = "aa"
+        board(20)
+        assertEquals("", focus)
     }
 }

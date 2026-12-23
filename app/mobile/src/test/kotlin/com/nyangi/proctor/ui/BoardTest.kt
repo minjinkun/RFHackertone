@@ -6,15 +6,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
-import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.data.BoardPanel
@@ -22,7 +19,9 @@ import com.nyangi.proctor.data.DistanceStore
 import com.nyangi.proctor.data.Strength
 import com.nyangi.proctor.data.strengthOf
 import com.nyangi.proctor.data.problem
+import com.nyangi.proctor.data.readings
 import com.nyangi.proctor.scan.BoardBand
+import com.nyangi.proctor.scan.BoardSighting
 import com.nyangi.proctor.scan.BoardState
 import com.nyangi.proctor.scan.BoardTarget
 import org.junit.Assert.assertEquals
@@ -41,7 +40,7 @@ class BoardTest {
 
     private class Fake(override val state: BoardState, band: BoardBand = BoardBand.HOTSPOT) : BoardPanel {
         override val history = List(200) { if (it in 60..75) null else -72 + it / 5 }
-        override val target = BoardTarget("ms1234", -35, band)
+        override val target = BoardTarget(-35, band)
         override val strengths = mapOf(1 to Strength(-35, -38, -33), 3 to Strength(-52, -57, -49))
         override val measuring: Int? = null
         override val message: String? = null
@@ -55,7 +54,7 @@ class BoardTest {
         override fun askPermission() = Unit
     }
 
-    private val near = BoardState.Hearing("ms1234", -33, 80, 6, -35, true)
+    private val near = BoardState.Hearing(-33, 80, 6, -35, true, name = "예시 핫스팟", devices = 7)
 
     private fun show(name: String, state: BoardState, band: BoardBand = BoardBand.HOTSPOT) = Fake(state, band).also { panel ->
         compose.setContent { NyangiTheme { Surface { BoardScreen(panel, {}) } } }
@@ -69,25 +68,24 @@ class BoardTest {
     }
 
     @Test fun oldValueIsNotShownAsCurrent() {
-        show("board-lost", near.copy(heardMsAgo = 1500))
+        show("board-lost", near.copy(heardMsAgo = 2500))
         compose.onNodeWithText("신호가 끊겼습니다").assertExists()
         compose.onNodeWithText("-33").assertDoesNotExist()
     }
 
     @Test fun choosesTheBand() {
         val panel = show("board-hotspot", near)
-        compose.onNodeWithText("지금 들리는 기기 빼기").assertDoesNotExist()
+        compose.onNodeWithText("기준보다 셉니다", substring = true).assertExists()
         compose.onNodeWithText("블루투스 (BLE)").performScrollTo().performClick()
         assertEquals(listOf("BLE"), panel.calls)
     }
 
-    @Test fun bluetoothHasNoNameToFillIn() {
+    @Test fun devicesCanBeLeftOut() {
         val panel = show("board-ble", near.copy(band = BoardBand.BLE, name = "Buds", devices = 4), BoardBand.BLE)
         compose.onNodeWithText("가장 센 기기: Buds", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("감시할 핫스팟 이름").assertDoesNotExist()
         compose.onNodeWithText("지금 들리는 기기 빼기").performScrollTo().performClick()
         assertEquals(listOf("skip true"), panel.calls)
-        assertEquals(MeterProblem.WRONG_BAND, panel.state.problem())
+        assertNull("블루투스도 위치를 잰다", panel.state.problem())
     }
 
     @Test fun unplugged() {
@@ -99,12 +97,11 @@ class BoardTest {
         val panel = show("board-watching", near.copy(rssiDbm = -48, alarm = false))
         compose.onNodeWithText("경보 기준").assertIsNotEnabled()
         compose.onNodeWithText("여기부터 경보").performScrollTo().performClick()
-        assertEquals(BoardTarget("ms1234", -52), panel.aimed)
+        assertEquals(BoardTarget(-52), panel.aimed)
         compose.onAllNodesWithText("재기")[0].performScrollTo().performClick()
         assertEquals(2, panel.measured)
-        compose.onNodeWithContentDescription("감시할 핫스팟 이름").performScrollTo().performTextReplacement("다른 폰")
-        compose.onNodeWithText("적용").performClick()
-        assertEquals(BoardTarget("다른 폰", -35), panel.aimed)
+        compose.onNodeWithText("가장 센 기기: 예시 핫스팟, 들리는 기기 7대").assertExists()
+        compose.onNodeWithText("이름", substring = true).assertDoesNotExist()
     }
 
     /** 감독 화면을 보는 동안에도 알리고, 누르면 감시 화면이 열린다. 보드가 없으면 감독 화면은 그대로다. */
@@ -127,7 +124,14 @@ class BoardTest {
         assertNull(strengthOf(List(100) { if (it < 60) null else -50 }))
     }
 
-    @Test fun strengthsAreKeptPerHotspot() {
+    @Test fun everyDeviceGetsItsOwnReading() {
+        val heard = listOf("a" to -50, "b" to -71, "a" to -40, "a" to -44).map { (id, rssi) -> BoardSighting(id, BoardBand.HOTSPOT, rssi, 0) }
+        val (a, b) = readings(heard, mapOf("a" to "폰")::get) { "k-${it.id}" }
+        assertEquals(listOf("k-a", "폰", -44.0, -40, 3), listOf(a.deviceKey, a.name, a.medianRssiDbm, a.maxRssiDbm, a.sampleCount))
+        assertEquals(listOf("k-b", null, -71.0, 1), listOf(b.deviceKey, b.name, b.medianRssiDbm, b.sampleCount))
+    }
+
+    @Test fun strengthsAreKeptPerBand() {
         val saved = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("t", Context.MODE_PRIVATE)
         DistanceStore(saved).save("a", 2, Strength(-50, -55, -45))
         assertEquals(mapOf(2 to Strength(-50, -55, -45)), DistanceStore(saved).load("a"))
