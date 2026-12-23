@@ -1,7 +1,15 @@
 # RFHackertone Copilot Instructions
 
-항상 루트의 `AGENTS.md`를 먼저 읽고 따른다.
+항상 루트의 `AGENTS.md`와 `docs/TEAM.md`를 먼저 읽는다.
 
-사용자가 `난 B 역할이야`라고 말하면 대시보드 구현 역할을 맡는다. `docs/roles/B_DASHBOARD.md`, `docs/CONTRACTS.md`, JSON Schema와 예시를 읽고 `TASKS.md`의 우선순위대로 구현한다.
+사용자의 역할 선언에 따라 다음 문서를 적용한다.
 
-CSS, 화면 배치, 프레임워크와 차트 라이브러리는 자유롭게 선택한다. 계약 필드, API 경로, 상태 의미, 이벤트 생명주기는 임의로 바꾸지 않는다. 백엔드가 없어도 예시 JSON을 이용한 mock 모드로 작업을 진행한다.
+- A: `docs/roles/A_MODEL.md`
+- B: `docs/roles/B_BACKEND.md`
+- C: `docs/roles/C_DATA.md`
+- D1: `docs/roles/D1_EXPLAINER.md`
+- D2: `docs/roles/D2_APP_UI.md`
+
+`TASKS.md`에서 해당 역할의 미완료 작업만 선택한다. 다른 역할의 소유 영역을 대규모로 수정하지 않는다. 계약 변경이 필요하면 영향을 받는 생산자와 소비자를 밝히고 스키마와 예시를 함께 수정한다.
+
+A와 C는 `model.feature-window` 계약을 공유한다. B와 D2는 dashboard REST/SSE 계약을 공유한다. D1은 A·B·C가 확인한 기능과 수치만 설명에 사용한다.
