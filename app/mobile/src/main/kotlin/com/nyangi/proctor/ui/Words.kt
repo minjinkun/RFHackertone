@@ -1,0 +1,178 @@
+package com.nyangi.proctor.ui
+
+import com.nyangi.proctor.core.Connection
+import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.Place
+import com.nyangi.proctor.core.SourceMode
+import com.nyangi.proctor.core.TrackingState
+import com.nyangi.proctor.data.Evidence
+import com.nyangi.proctor.data.EventStatus
+import com.nyangi.proctor.data.ModelStatus
+import com.nyangi.proctor.data.ReviewStatus
+import com.nyangi.proctor.data.RfEvent
+import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.data.SensorStatus
+import com.nyangi.proctor.data.SessionMode
+import com.nyangi.proctor.data.SystemStatus
+import com.nyangi.proctor.place.UNKNOWN_PLACE
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+
+const val NO_VALUE = "값 없음"
+
+private val insideWord = Regex("(?<=[0-9A-Za-z가-힣)%])(?=[가-힣])|(?<=[가-힣])(?=[0-9A-Za-z(])")
+
+/** 휴대폰은 한글을 아무 글자 사이에서나 줄바꿈한다. 띄어쓰기에서만 바뀌게 낱말 안을 붙인다. */
+fun String.wholeWords() = replace(insideWord, "\u2060")
+
+val RfState.word
+    get() = when (this) {
+        RfState.NORMAL -> "평소"
+        RfState.OBSERVE -> "관찰"
+        RfState.WATCH -> "주의"
+        RfState.ALERT -> "경고"
+    }
+
+val ReviewStatus.word
+    get() = when (this) {
+        ReviewStatus.UNREVIEWED -> "확인 전"
+        ReviewStatus.ACKNOWLEDGED -> "확인함"
+        ReviewStatus.DISMISSED -> "조치 불필요"
+    }
+
+val SensorStatus.word
+    get() = when (this) {
+        SensorStatus.ONLINE -> "수신 중"
+        SensorStatus.STALE -> "수신 늦음"
+        SensorStatus.OFFLINE -> "연결 안 됨"
+        SensorStatus.ERROR -> "오류"
+    }
+
+val TrackingState.word
+    get() = when (this) {
+        TrackingState.INITIALIZING -> "위치 찾는 중"
+        TrackingState.TRACKING -> "추적 중"
+        TrackingState.LOST -> "추적 놓침"
+    }
+
+val ModelStatus.word
+    get() = when (this) {
+        ModelStatus.READY -> "모델 정상"
+        ModelStatus.WARMING -> "모델 준비 중"
+        ModelStatus.ERROR -> "모델 오류"
+        ModelStatus.OFFLINE -> "모델 꺼짐"
+    }
+
+/** 서버 연결을 한마디로. 두 번째 값은 정상인지 여부다. */
+fun MonitorState.serverWord(): Pair<String, Boolean> = when {
+    connection == Connection.LOST -> "서버 끊김" to false
+    connection == Connection.CONNECTING -> "서버 연결 중" to false
+    snapshot.system.status == SystemStatus.DEGRADED -> "서버 일부 장애" to false
+    snapshot.system.status == SystemStatus.OFFLINE -> "서버 멈춤" to false
+    mode == SourceMode.EXAMPLE -> "예시 재생 중" to true
+    else -> "서버 연결됨" to true
+}
+
+/** 실제 측정이 아닐 때 제목 옆에 붙이는 표시. */
+fun MonitorState.sourceTag(): String? = when {
+    mode == SourceMode.EXAMPLE -> "예시"
+    snapshot.session.mode == SessionMode.REPLAY -> "재생"
+    else -> null
+}
+
+fun bandWord(name: String) = when (name) {
+    "wifi-2g" -> "Wi-Fi 2.4GHz"
+    "wifi-5g" -> "Wi-Fi 5GHz"
+    "ble" -> "블루투스"
+    else -> name
+}
+
+fun RfEvent.placeWord(place: Place?) = place?.label ?: locationHint ?: UNKNOWN_PLACE
+
+fun RfEvent.isPlaceUnknown(place: Place?) = placeWord(place) == UNKNOWN_PLACE
+
+/** 이벤트를 부르는 이름. 자리를 모르는 이벤트끼리도 구분되게 대역과 센서 수로 부른다. */
+fun RfEvent.title(place: Place?) =
+    if (isPlaceUnknown(place)) "${bandWord(bandName)}, 센서 ${sensorIds.size}개" else placeWord(place)
+
+/** 감독관에게 하는 말. 확인했거나 끝난 이벤트에는 확인하라고 하지 않는다. */
+fun RfEvent.headline(place: Place?): String {
+    val request = when {
+        status == EventStatus.RESOLVED || reviewStatus != ReviewStatus.UNREVIEWED -> return title(place)
+        state == RfState.ALERT -> "확인 필요"
+        state == RfState.WATCH -> "확인 권장"
+        else -> "관찰 중"
+    }
+    // 어디인지 모르면 아는 것, 곧 몇 개의 센서가 잡았는지를 말한다. 모른다는 말은 아랫줄에 둔다.
+    return if (isPlaceUnknown(place)) "센서 ${sensorIds.size}개 감지, $request" else "${placeWord(place)} $request"
+}
+
+/** 서버의 설명에 섞인 계약 용어를 화면에서 쓰는 말로 바꾼다. */
+fun RfEvent.story() = RfState.entries.fold(explanation.replace(bandName, bandWord(bandName))) { text, s ->
+    text.replace(Regex("\\b${s.name}\\b"), s.word)
+}
+
+/** "sensor-01 대역 점유율"처럼 앞에 붙은 센서 ID를 떼어 낸다. */
+fun Evidence.split(sensorIds: List<String>): Pair<String?, String> {
+    val id = sensorIds.firstOrNull { label.startsWith("$it ") } ?: return null to label
+    return id to label.removePrefix("$id ")
+}
+
+private val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+fun clockTime(at: Instant): String = clock.format(at.atZone(ZoneId.systemDefault()))
+fun clockTime(at: Long): String = clockTime(Instant.ofEpochMilli(at))
+
+fun lengthOf(seconds: Long): String = when {
+    seconds < 60 -> "${seconds}초"
+    seconds < 3600 -> "${seconds / 60}분" + if (seconds % 60 > 0) " ${seconds % 60}초" else ""
+    else -> "${seconds / 3600}시간" + if (seconds % 3600 >= 60) " ${seconds % 3600 / 60}분" else ""
+}
+
+/** 휴대폰과 서버의 시계가 어긋나 앞선 시각이 와도 0초로 본다. */
+fun ago(now: Long, at: Long) = "${lengthOf(((now - at) / 1000).coerceAtLeast(0))} 전"
+
+fun scoreWord(score: Double?) = score?.let { BigDecimal(it).setScale(2, RoundingMode.HALF_UP).toPlainString() } ?: NO_VALUE
+
+fun Evidence.word(value: JsonPrimitive?): String {
+    val text = value?.contentOrNull ?: return NO_VALUE
+    if (value.isString) return text
+    value.booleanOrNull?.let { return if (it) "예" else "아니요" }
+    val number = text.toBigDecimalOrNull() ?: return text
+    val digits = if (unit == null) 2 else 1
+    fun plain(n: BigDecimal) = n.setScale(minOf(n.scale(), digits).coerceAtLeast(0), RoundingMode.HALF_UP)
+        .let { if (it.signum() == 0) BigDecimal.ZERO else it.stripTrailingZeros() }.toPlainString()
+    return when (unit) {
+        "ratio" -> plain(number.movePointRight(2)) + "%"
+        "count" -> plain(number) + "개"
+        null -> plain(number)
+        else -> "${plain(number)} $unit"
+    }
+}
+
+/** 확인 전인 것 먼저, 그 안에서는 단계가 높은 것, 최근 것 순서. */
+fun List<RfEvent>.byUrgency() = sortedWith(
+    compareBy<RfEvent> { it.reviewStatus != ReviewStatus.UNREVIEWED }.thenByDescending { it.state }.thenByDescending { it.startedAt },
+)
+
+/** 같은 곳에서 온 확인 전 이벤트. 기기 하나가 센서와 대역마다 이벤트를 따로 만들 수 있다. */
+fun MonitorState.together(event: RfEvent): List<RfEvent> {
+    val where = event.placeWord(places[event.eventId])
+    if (where == UNKNOWN_PLACE) return listOf(event)
+    return snapshot.activeEvents.filter { it.reviewStatus == ReviewStatus.UNREVIEWED && it.placeWord(places[it.eventId]) == where }
+}
+
+/** 이 위치를 마지막으로 확인한 시각. 서버가 끊겼으면 마지막 수신보다 나중일 수 없다. */
+fun MonitorState.placeTime(place: Place): Long? {
+    val received = lastReceivedAt.takeIf { connection == Connection.LOST }
+    return listOfNotNull(place.measuredAt, received).minOrNull()
+}
+
+/** 지금 위치로 그려도 되는지. */
+fun MonitorState.isCurrent(place: Place) = connection != Connection.LOST && !place.stale
