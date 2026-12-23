@@ -24,6 +24,7 @@ scanner.live().collect { devices -> }      // 걸으면서 보는 게이지
 - 블루투스 기기는 주소를 주기적으로 바꾸므로 시간이 지나면 다른 기기로 보일 수 있다.
 - Wi-Fi는 한 번 훑는 데 몇 초가 걸린다(S26 Ultra에서 약 6초). 걸으면서 찾기에는 느리므로 `heardMsAgo`를 함께 보여준다. 블루투스는 훨씬 자주 들린다.
 - 화면이 꺼지면 스캔 결과가 오지 않는다.
+- 학습 데이터 수집 앱([`:hotspot`](../hotspot/README.md))은 `SignalScanner.wifiOnly()`와 `wifiEvents()`로 표본을 하나씩 받는다.
 
 ## 결과
 

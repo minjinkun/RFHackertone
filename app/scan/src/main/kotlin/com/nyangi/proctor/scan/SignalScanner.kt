@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
@@ -153,7 +154,25 @@ class SignalScanner internal constructor(
         }
     }
 
+    /** Wi-Fi 표본과 검색 결과를 묶지 않고 그대로 흘려보낸다. 학습 데이터 수집에 쓴다. [run]이 도는 동안만 나온다. */
+    fun wifiEvents(): Flow<WifiEvent> = events.mapNotNull { event ->
+        when (event) {
+            is ScanEvent.Seen -> event.sighting.takeIf { it.kind == SignalKind.WIFI_AP }?.let {
+                WifiEvent.Heard(keys.keyOf(it.kind, it.address), it.name, it.frequencyMhz ?: 0, it.rssiDbm, it.at)
+            }
+            is ScanEvent.SweepDone -> WifiEvent.Swept(event.startedAt, event.endedAt, ok = true)
+            is ScanEvent.SweepFailed -> WifiEvent.Swept(event.startedAt, event.endedAt, ok = false)
+            ScanEvent.Started -> null
+        }
+    }
+
     private fun setState(kind: SignalKind, state: SourceState) = _states.update { it + (kind to state) }
 
     private fun stopped(): Map<SignalKind, SourceState> = sources.associate { it.kind to SourceState.Stopped }
+
+    companion object {
+        /** 블루투스는 듣지 않고 Wi-Fi만 검색한다. */
+        fun wifiOnly(context: Context, keys: DeviceKeys = DeviceKeys()) =
+            SignalScanner(listOf(WifiSource(context.applicationContext)), keys, SystemClock::elapsedRealtime, Instant::now)
+    }
 }
