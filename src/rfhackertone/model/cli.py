@@ -4,14 +4,18 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
+import httpx
+
 from .candidates import CANDIDATE_NAMES
-from .dataset import load_jsonl
+from .dataset import load_jsonl, read_jsonl
+from .delivery import live_frames, send_frames
 from .evaluation import assess, compare_candidates
 from .events import DashboardEvents
 from .pipeline import frames
@@ -86,6 +90,42 @@ def _score(args: argparse.Namespace) -> int:
     return 0
 
 
+def _send(args: argparse.Namespace) -> int:
+    registry = ChannelModelRegistry.load(args.artifact)
+    if args.input == "-":
+        stream = live_frames(registry, read_jsonl(sys.stdin, ordered=True))
+    else:
+        rows = load_jsonl(args.input)
+        if len({row.session_id for row in rows}) > 1:
+            raise ValueError("send requires one session")
+        stream = frames((w for w, _ in registry.score_batch(rows)), registry.policy)
+    token = os.environ.get("RF_INGEST_TOKEN")
+    headers = {"Authorization": f"Bearer {token}"} if token else {}
+    try:
+        url = httpx.URL(args.url)
+    except httpx.InvalidURL as exc:
+        raise ValueError("invalid backend URL") from exc
+    if (
+        url.scheme not in ("http", "https")
+        or not url.host
+        or url.userinfo
+        or url.query
+        or url.fragment
+    ):
+        raise ValueError("use an HTTP(S) backend URL without credentials, query or fragment")
+    with httpx.Client(base_url=url, headers=headers, timeout=10, trust_env=False) as client:
+        result = send_frames(
+            client,
+            stream,
+            registry.model_version,
+            mode=args.mode or ("LIVE" if args.input == "-" else "REPLAY"),
+            interval=args.interval,
+            end_session=args.end_session,
+        )
+    print(json.dumps(result, ensure_ascii=False))
+    return 0
+
+
 def _assess(args: argparse.Namespace) -> int:
     registry = ChannelModelRegistry.load(args.artifact)
     metrics = assess(registry, load_jsonl(args.input))
@@ -154,6 +194,19 @@ def build_parser() -> argparse.ArgumentParser:
                 "--end-session", action="store_true", help="resolve active events at end of replay"
             )
         command.set_defaults(handler=_assess if name == "assess" else _score)
+
+    send = subparsers.add_parser("send", help="score one session and send fused events to B")
+    send.add_argument("artifact", help="trusted model artifact")
+    send.add_argument("input", help="feature JSONL file or - for ordered stdin")
+    send.add_argument("--url", default="http://127.0.0.1:8000", help="B backend base URL")
+    send.add_argument(
+        "--mode", choices=("LIVE", "REPLAY"), help="default LIVE for stdin, REPLAY for files"
+    )
+    send.add_argument("--interval", type=float, default=0, help="seconds between timestamps")
+    send.add_argument(
+        "--end-session", action="store_true", help="close events and mark session FINISHED at EOF"
+    )
+    send.set_defaults(handler=_send, output=None)
 
     evaluate = subparsers.add_parser(
         "evaluate", help="compare normal-only model candidates and tune thresholds"
