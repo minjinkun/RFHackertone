@@ -88,6 +88,7 @@ class AlertStateMachine:
         alert_threshold: float = 0.995,
         release_threshold: float = 0.90,
         release_windows: int = 8,
+        confirm_pair: bool = False,
     ) -> None:
         if not 0 <= release_threshold < observe_threshold < watch_threshold < alert_threshold <= 1:
             raise ValueError("thresholds must be strictly ordered")
@@ -98,6 +99,7 @@ class AlertStateMachine:
         self.alert_threshold = alert_threshold
         self.release_threshold = release_threshold
         self.release_windows = release_windows
+        self.confirm_pair = confirm_pair
         self.state = AlertState.NORMAL
         self._bursts = _RepeatedBursts()
         self._scores: deque[float] = deque(maxlen=self.ALERT_WINDOWS)
@@ -109,6 +111,16 @@ class AlertStateMachine:
 
     def _candidate(self) -> AlertState:
         scores = list(self._scores)
+        if self.confirm_pair:
+            # C already requires frequency-local support in both halves of each
+            # measured 2 s window. Two adjacent windows span 3 s at a 1 s stride.
+            if len(scores) >= 2 and min(scores[-2:]) >= self.alert_threshold:
+                return AlertState.ALERT
+            if scores[-1] >= self.watch_threshold:
+                return AlertState.WATCH
+            if scores[-1] >= self.observe_threshold:
+                return AlertState.OBSERVE
+            return AlertState.NORMAL
         if (
             len(scores) >= self.ALERT_WINDOWS
             and self._count(scores, self.alert_threshold, self.ALERT_WINDOWS) >= 8
