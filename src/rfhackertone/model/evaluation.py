@@ -276,6 +276,7 @@ def _compare_policies(
                 target_false_alerts_per_hour=target,
                 stride_seconds=stride,
                 require_multiple=strict,
+                confirm_pair=registry.policy.confirm_pair,
             )
         events = _event_metrics(
             normal, injected, {r.sample_id: r.scenario for r in anomalies}, search.policy
