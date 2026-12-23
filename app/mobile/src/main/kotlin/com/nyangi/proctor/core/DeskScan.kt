@@ -43,6 +43,8 @@ data class DeskScanState(
     val inView: Set<Pair<Int, Int>> = emptySet(),
     /** 보였지만 아직 확인하는 중인 책상 수. */
     val checking: Int = 0,
+    /** 카메라 장면이 화면에 나오기 시작했는지. */
+    val showing: Boolean = false,
 )
 
 /** 카메라를 비추는 동안 책상을 찾아 구조도를 만든다. */

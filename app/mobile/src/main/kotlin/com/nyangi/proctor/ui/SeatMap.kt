@@ -1,5 +1,8 @@
 package com.nyangi.proctor.ui
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.EaseOutQuart
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -17,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -35,6 +39,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -56,6 +61,8 @@ import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -73,7 +80,10 @@ data class Spot(
     val note: String?,
     /** 직접 재서 찾은 기기. 확인할 이벤트가 아니므로 흰색으로만 그린다. */
     val found: Boolean = false,
-)
+) {
+    /** 지금 가서 봐야 하는 곳. 분홍과 빨강은 여기에만 쓴다. */
+    val isNow get() = current && !reviewed
+}
 
 /** 걸어 다니며 잴 지점과 그 사이의 길. */
 data class Walk(
@@ -127,6 +137,9 @@ fun SeatMap(
     walk: Walk? = null,
     /** 고르지 않은 기기의 자리. 작은 점으로만 그린다. */
     others: List<GridPoint> = emptyList(),
+    /** 새 이벤트가 온 순간 1에서 0으로 내려오는 값. 그동안 [alerted]의 좌석으로 테두리가 좁혀 든다. */
+    pulse: () -> Float = { 0f },
+    alerted: String? = null,
     onStop: ((Int) -> Unit)? = null,
     onSpot: ((String) -> Unit)? = null,
 ) {
@@ -135,6 +148,7 @@ fun SeatMap(
     val text = rememberTextMeasurer()
     val label = MaterialTheme.typography.labelMedium
     val seatNames = remember(layout) { layout.seats().associate { (it.desk.row to it.desk.col) to it.indexInDesk to it.id } }
+    val motion = rememberSpotMotion(spots, layout)
     val seatSpots = remember(spots) { spots.flatMap { s -> s.place.seatIds.map { it to s } }.toMap() }
 
     Zoomable(modifier, zoomable, layout, onTap = { g, p ->
@@ -152,23 +166,30 @@ fun SeatMap(
             val desks = layout.desks.filter { it.found }
             fun name(desk: Desk) = { i: Int -> seatNames[(desk.row to desk.col) to i].orEmpty() }
             fun spot(desk: Desk) = { i: Int -> seatSpots[seatNames[(desk.row to desk.col) to i]] }
-            for (desk in desks) drawDesk(g, desk, live, spot(desk))
+            for (desk in desks) drawDesk(g, desk, live, spot(desk), motion::urgency)
+            val moved = spots.map(motion::moved)
             // 같은 곳의 이벤트가 여럿이어도 진해지지 않게 범위를 한 번에 칠한다.
             val ranges = Path()
-            for (spot in spots) if (spot.isNow) outlinePath(g, spot)?.let(ranges::addPath)
+            for (spot in moved) if (spot.isNow) outlinePath(g, spot)?.let(ranges::addPath)
             drawPath(ranges, Hot.copy(alpha = 0.2f))
-            for (spot in spots) if (spot.found) outlinePath(g, spot)?.let { drawPath(it, Bright.copy(alpha = 0.14f)) }
+            // 방금 확인한 것은 옅어지는 중이다.
+            for (spot in moved) if (!spot.isNow && motion.urgency(spot) > 0f) outlinePath(g, spot)?.let { drawPath(it, Hot.copy(alpha = 0.2f * motion.urgency(spot))) }
+            for (spot in moved) if (spot.found) outlinePath(g, spot)?.let { drawPath(it, Bright.copy(alpha = 0.14f)) }
             // 걸을 길과 지나온 길이 섞이지 않게, 측정 경로를 보는 동안에는 지나온 길을 뺀다.
             walk?.let { drawPath(lines(it.route.map(g::walk)), if (it.surveying) Frame else Dim, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round)) }
-            for (spot in spots) drawArea(g, spot, way = walk == null)
+            for (spot in moved) drawArea(g, spot, way = walk == null, motion.urgency(spot))
             walk?.let { plan ->
                 val seats = desks.flatMap { d -> List(d.seats) { g.seat(d, it).center } }
                 drawStops(plan, plan.stops.map(g::walk), spots.mapNotNull { it.place.center?.let(g::point) }, seats, text)
             }
             for (at in others) g.point(at).let { drawCircle(Night, 6.dp.toPx(), it); drawCircle(Bright, 4.dp.toPx(), it) }
-            for (spot in spots) drawEstimate(g, spot)
+            for (spot in moved) drawEstimate(g, spot, motion.urgency(spot))
             // 범위의 선과 십자가 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
             for (desk in desks) drawNames(g, desk, text, name(desk), spots.mapNotNull { it.place.center?.let(g::point) }, spot(desk))
+            val left = pulse()
+            if (left > 0f) spots.firstOrNull { it.eventId == alerted && it.isNow }?.let { s ->
+                drawPulse(desks.flatMap { d -> List(d.seats) { d to it } }.filter { (d, i) -> spot(d)(i)?.eventId == s.eventId }.map { (d, i) -> g.seat(d, i) }, left)
+            }
         }
         val urgent = spots.filter { it.isNow }.flatMap { it.place.seatIds }.toSet()
         for (spot in spots) drawNote(g, spot, urgent, seatNames, layout, text, label, zoom, pan)
@@ -209,14 +230,35 @@ fun Zoomable(
         val tap by rememberUpdatedState(onTap)
         val geometry by rememberUpdatedState(g)
 
-        fun move(next: Float, around: Offset, by: Offset) {
+        val scope = rememberCoroutineScope()
+        var gliding by remember { mutableStateOf<Job?>(null) }
+
+        fun goal(next: Float, around: Offset, by: Offset): Pair<Float, Offset> {
             val z = next.coerceIn(1f, 4f)
             val moved = (pan - around) * (z / zoom) + around + by
-            zoom = z
-            pan = Offset(
+            return z to Offset(
                 moved.x.coerceIn(geometry.area.width * (1 - z), 0f),
                 moved.y.coerceIn(geometry.area.height * (1 - z), 0f),
             )
+        }
+
+        /** 손가락을 따라간다. */
+        fun move(next: Float, around: Offset, by: Offset) {
+            gliding?.cancel()
+            goal(next, around, by).let { (z, p) -> zoom = z; pan = p }
+        }
+
+        /** 한 번에 확대하거나 돌아갈 때. 배율과 자리를 같은 빠르기로 바꿔야 누른 곳이 제자리에 있다. */
+        fun glide(next: Float, around: Offset) {
+            gliding?.cancel()
+            val (fromZoom, fromPan) = zoom to pan
+            val (toZoom, toPan) = goal(next, around, Offset.Zero)
+            gliding = scope.launch {
+                Animatable(0f).animateTo(1f, tween(GLIDE_MS, easing = EaseOutQuart)) {
+                    zoom = fromZoom + (toZoom - fromZoom) * value
+                    pan = fromPan + (toPan - fromPan) * value
+                }
+            }
         }
 
         val gestures = if (!zoomable) Modifier else Modifier.pointerInput(Unit) {
@@ -227,7 +269,7 @@ fun Zoomable(
                 .pointerInput(doubleTap && zoomable) {
                     detectTapGestures(
                         onDoubleTap = if (doubleTap && zoomable) {
-                            { at -> if (zoom > 1f) move(1f, at, Offset.Zero) else move(2.2f, at, Offset.Zero) }
+                            { at -> glide(if (zoom > 1f) 1f else 2.2f, at) }
                         } else {
                             null
                         },
@@ -239,7 +281,7 @@ fun Zoomable(
         if (zoom > 1f) {
             Box(Modifier.align(Alignment.TopEnd)) {
                 IconButton(
-                    { move(1f, Offset.Zero, Offset.Zero) },
+                    { glide(1f, Offset.Zero) },
                     Modifier.size(48.dp).background(Cell, ControlShape).border(1.5.dp, Frame, ControlShape),
                 ) { Icon(Icons.Whole, "구조도 전체 보기") }
             }
@@ -263,6 +305,8 @@ fun DrawScope.drawDesk(
     desk: Desk,
     live: Boolean = true,
     spot: (Int) -> Spot? = { null },
+    /** 1이면 지금 확인할 곳의 색이고, 확인하면 0까지 옅어진다. */
+    urgency: (Spot) -> Float = { if (it.isNow) 1f else 0f },
 ) {
     val round = CornerRadius(4.dp.toPx())
     val whole = g.desk(desk.row, desk.col)
@@ -277,23 +321,31 @@ fun DrawScope.drawDesk(
     for (i in 0 until desk.seats) {
         val seat = g.seat(desk, i)
         val s = spot(i) ?: continue
+        val urgent = urgency(s)
         when {
             !s.current -> {
                 drawHatch(seat)
                 drawRoundRect(Dim, seat.topLeft, seat.size, round, Stroke(1.5.dp.toPx()))
             }
             s.reviewed || s.state < RfState.WATCH -> drawRoundRect(Bright, seat.topLeft, seat.size, round, Stroke(1.8.dp.toPx()))
-            s.state == RfState.ALERT -> drawRoundRect(Alarm, seat.topLeft, seat.size, round)
-            else -> {
-                drawRoundRect(Warm, seat.topLeft, seat.size, round)
-                drawRoundRect(Now, seat.topLeft, seat.size, round, Stroke(1.8.dp.toPx()))
+        }
+        if (urgent > 0f) when {
+            s.state == RfState.ALERT -> drawRoundRect(Alarm, seat.topLeft, seat.size, round, alpha = urgent)
+            s.state == RfState.WATCH -> {
+                drawRoundRect(Warm, seat.topLeft, seat.size, round, alpha = urgent)
+                drawRoundRect(Now, seat.topLeft, seat.size, round, Stroke(1.8.dp.toPx()), alpha = urgent)
             }
         }
     }
 }
 
-/** 지금 가서 봐야 하는 곳. 분홍과 빨강은 여기에만 쓴다. */
-private val Spot.isNow get() = current && !reviewed
+/** 새 이벤트의 좌석을 둘러싼 테두리. 넓게 시작해 좌석으로 좁혀 들고, 닿으면 사라진다. 후보가 여럿이면 하나를 고른 것처럼 보이지 않게 함께 두른다. */
+private fun DrawScope.drawPulse(seats: List<Rect>, left: Float) {
+    if (seats.isEmpty()) return
+    val around = Rect(seats.minOf { it.left }, seats.minOf { it.top }, seats.maxOf { it.right }, seats.maxOf { it.bottom })
+        .inflate(2.dp.toPx() + 40.dp.toPx() * left)
+    drawRoundRect(Now, around.topLeft, around.size, CornerRadius(4.dp.toPx() + 8.dp.toPx() * left), Stroke(3.dp.toPx()), alpha = (left * 8).coerceAtMost(1f))
+}
 
 /** 좌석 이름. [marks]의 십자와 겹치면 이름을 칸의 위나 아래로 비켜서 둘 다 보이게 한다. */
 fun DrawScope.drawNames(
@@ -433,10 +485,10 @@ private fun toSegment(p: Offset, a: Offset, b: Offset): Float {
 }
 
 /** 범위의 테두리와 지나온 길. 지난 위치면 점선이다. */
-private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
+private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean, urgency: Float) {
     val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())).takeUnless { spot.current }
-    val color = if (spot.isNow || spot.found) Bright else Dim
-    outlinePath(g, spot)?.let { drawPath(it, if (spot.isNow) Now else color, style = Stroke(2.dp.toPx(), pathEffect = dash)) }
+    val color = if (spot.found) Bright else lerp(Dim, Bright, urgency)
+    outlinePath(g, spot)?.let { drawPath(it, if (spot.found) color else lerp(Dim, Now, urgency), style = Stroke(2.dp.toPx(), pathEffect = dash)) }
 
     val center = spot.place.center?.let(g::point) ?: return
     if (way && spot.place.trail.isNotEmpty()) {
@@ -445,9 +497,9 @@ private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
 }
 
 /** 추정 위치의 십자. 지난 위치면 빈 동그라미다. */
-private fun DrawScope.drawEstimate(g: MapGeometry, spot: Spot) {
+private fun DrawScope.drawEstimate(g: MapGeometry, spot: Spot, urgency: Float) {
     val center = spot.place.center?.let(g::point) ?: return
-    val color = if (spot.isNow || spot.found) Bright else Dim
+    val color = if (spot.found) Bright else lerp(Dim, Bright, urgency)
     val arm = markArm(g)
     if (spot.current) {
         for (o in listOf(Offset(arm, 0f), Offset(0f, arm))) drawLine(color, center - o, center + o, (arm * 0.22f).coerceAtLeast(2.dp.toPx()))

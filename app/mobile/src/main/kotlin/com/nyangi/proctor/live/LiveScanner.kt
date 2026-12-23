@@ -335,6 +335,7 @@ class LiveScanner(context: Context) : DeskScan {
             glViewport(0, 0, width, height)
             glDisable(GL_BLEND)
             picture.draw(frame)
+            if (!_state.value.showing) tell { it.copy(showing = true) }
             follow(frame)
             if (frame.camera.trackingState != TrackingState.TRACKING) return
 

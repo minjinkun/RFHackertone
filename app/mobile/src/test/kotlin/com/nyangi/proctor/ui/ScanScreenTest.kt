@@ -88,6 +88,7 @@ class ScanScreenTest {
         assertEquals(1, scan.restarts)
         assertNull(made)
         compose.onNodeWithText("구조도 만들기").performClick()
+        compose.passCurtain()
         assertEquals(whole, made)
         compose.onNodeWithText("처음부터 다시").assertDoesNotExist()
     }
