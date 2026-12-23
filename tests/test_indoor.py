@@ -13,8 +13,8 @@ def test_omissions_and_unheard():
     result = evaluate(
         np.array([True, True, False, False]), np.array([0.8, np.nan, 0.6, np.nan]), 0.5
     )
-    assert result["fn"] == 1 and result["fp"] == 1
-    assert result["fpr"] == 0.5 and result["fpr_heard"] == 1 and result["fnr_heard"] == 0
+    assert result["fn"] == 0 and result["fp"] == 1
+    assert result["fpr"] == 1 and result["fnr"] == 0 and result["heard"] == 2
 
 
 def test_past_only_and_per_receiver():
@@ -31,8 +31,8 @@ def test_participant_split(tmp_path):
     with path.open("w") as f:
         w = csv.writer(f)
         w.writerow(["split", "session", "second", "receiver", "truth", *SINGLE, *EXTRA])
-        w.writerow(["train", "2-1", 1, "a", "UNKNOWN"])
-        w.writerow(["dev", "2-2", 1, "a", "UNKNOWN"])
+        w.writerow(["train", "2-1", 1, "a", "NORMAL"])
+        w.writerow(["dev", "2-2", 1, "a", "NORMAL"])
     with pytest.raises(ValueError, match="participant"):
         load(path)
 
@@ -83,7 +83,8 @@ def test_measured_replay_matches_batch():
     output = list(replay(profile, samples))
     assert len(output) == 12364
     truth = np.array(targets)
-    for name, key in (("one_logistic", "above_cut"), ("one_balanced", "rolling_above_cut")):
-        pred = np.array([r[key] for r in output])
-        assert (pred & ~truth).sum() == results[name]["test"]["fp"]
-        assert (~pred & truth).sum() == results[name]["test"]["fn"]
+    assert {item["decision"] for item in output} == {"NORMAL", "ANOMALY"}
+    assert all(set(item) == {"stream", "second", "decision", "replay_only"} for item in output)
+    pred = np.array([r["decision"] == "ANOMALY" for r in output])
+    assert (pred & ~truth).sum() == results["one_balanced"]["test"]["fp"]
+    assert (~pred & truth).sum() == results["one_balanced"]["test"]["fn"]

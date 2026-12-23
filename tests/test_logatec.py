@@ -1,58 +1,48 @@
 import hashlib
 import json
-from datetime import timedelta
+import os
 from pathlib import Path
 
 import pytest
 
 from rfhackertone.model import logatec
-from rfhackertone.model.dataset import load_jsonl
-from rfhackertone.model.registry import ChannelModelRegistry
 
 
 def test_unverified_export_cannot_enter_experiment(tmp_path):
-    source = tmp_path / "unknown.jsonl"
+    source = tmp_path / "source.jsonl"
     source.write_text("{}\n")
-    with pytest.raises(ValueError, match="public-logatec"):
-        logatec.split_export(source, tmp_path / "run")
-    assert not (tmp_path / "run").exists()
+    with pytest.raises(ValueError, match="reviewed"):
+        logatec.reviewed(source)
 
 
-def test_replay_boundaries_and_frozen_artifact(tmp_path, monkeypatch):
-    fixture = Path(__file__).resolve().parents[1] / "contracts/examples/model.feature-windows.jsonl"
-    row = json.loads(fixture.read_text().splitlines()[0])
-    row["collection"].update(
-        session_id="public-logatec-20170606-v1", phase="LIVE", ground_truth="UNKNOWN"
+def test_unreviewed_rows_fail_even_if_digest_was_approved(tmp_path, monkeypatch):
+    root = Path(__file__).resolve().parents[1]
+    row = json.loads(
+        (root / "contracts/examples/model.feature-windows.jsonl").read_text().splitlines()[0]
     )
-    row["sensor_id"] = "logatec"
-    row["band"] = {"name": "srd-868", "start_mhz": 863, "end_mhz": 870}
-    source = tmp_path / "sample.jsonl"
-    # Simulate long gaps and windows crossing each boundary.
-    with source.open("w") as stream:
-        for hour, count in [(0, 20), (12, 12), (16, 12), (20, 12)]:
-            for offset in range(-2 if hour else 0, count):
-                when = logatec.ORIGIN + timedelta(hours=hour, seconds=offset)
-                row["timestamp"] = when.isoformat()
-                row["sample_id"] = str(when)
-                print(json.dumps(row), file=stream)
-    monkeypatch.setattr(logatec, "EXPORT_SHA256", hashlib.sha256(source.read_bytes()).hexdigest())
-    monkeypatch.setattr(logatec, "METHODS", ("zscore",))
-    output = tmp_path / "run"
-    report = logatec.run(source, output)
-    assert report["windows"] == {
-        "train": 21,
-        "calibration": 13,
-        "validation": 13,
-        "test": 12,
-        "purged": 3,
-    }
-    train = load_jsonl(output / "train.jsonl")
-    assert all((r.phase, r.ground_truth) == ("LIVE", "UNKNOWN") for r in train)
-    with pytest.raises(ValueError, match="no normal baseline"):
-        ChannelModelRegistry().fit(train)
-    artifact = ChannelModelRegistry.load(output / "zscore.joblib")
-    counts = artifact.training_summary[train[0].channel_key]
-    assert (counts.training_windows, counts.calibration_windows) == (21, 13)
-    assert artifact.selection_end == logatec.ORIGIN + timedelta(hours=20)
-    assert report["false_positive_rate"] is None
-    assert report["methods"]["zscore"]["test"]["alert_entries"] == 0
+    row["collection"].update(phase="LIVE", ground_truth="UNKNOWN")
+    source = tmp_path / "source.jsonl"
+    source.write_text(json.dumps(row) + "\n")
+    monkeypatch.setitem(
+        logatec.REPLAY_HASHES,
+        hashlib.sha256(source.read_bytes()).hexdigest(),
+        row["collection"]["session_id"],
+    )
+    with pytest.raises(ValueError, match="binary"):
+        logatec.reviewed(source)
+
+
+@pytest.mark.skipif(not os.getenv("RF_ADAPTIVE_DIR"), reason="unpack C logatec-v2.zip")
+def test_reviewed_replay_no_third_outcome(tmp_path):
+    model = Path(__file__).parents[1] / "model/logatec-v2/selected.joblib"
+    for split, n in (("validation", 490), ("test", 251)):
+        source = Path(os.environ["RF_ADAPTIVE_DIR"]) / f"{split}-context.jsonl"
+        target = tmp_path / "result"
+        cut = logatec.calibrate(model, source.with_name("validation-context.jsonl"))
+        with pytest.raises(ValueError, match="development"):
+            logatec.calibrate(model, source.with_name("test-context.jsonl"))
+        logatec.replay(model, source, target, cut)
+        rows = [json.loads(r) for r in target.read_text().splitlines()]
+        assert len(rows) == n and len({r["sample_id"] for r in rows}) == n
+        assert {r["decision"] for r in rows} == {"NORMAL", "ANOMALY"}
+        assert all("ground_truth" not in r and "state" not in r for r in rows)
