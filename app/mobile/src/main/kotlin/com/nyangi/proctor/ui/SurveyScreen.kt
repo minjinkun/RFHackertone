@@ -86,6 +86,7 @@ fun SurveyScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     clock: () -> Long = System::currentTimeMillis,
+    onWalk: (() -> Unit)? = null,
 ) {
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
@@ -105,13 +106,7 @@ fun SurveyScreen(
                     Text("끝내기", style = MaterialTheme.typography.labelLarge)
                 }
             }
-            if (waiting > 0) Row(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "감독 화면으로", onClick = onBack).background(Cell).heightIn(min = 48.dp).padding(start = EdgePadding, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("확인 전 이벤트 ${waiting}건", Modifier.weight(1f), color = Now, style = MaterialTheme.typography.titleMedium)
-                Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
-            }
+            Waiting(waiting, onBack)
             Column(Modifier.padding(top = 6.dp, bottom = 12.dp)) {
                 val readout = survey.readout(stop)
                 ReadoutRow(readout, listOf(readout.big, readout.side, readout.request).filter(String::isNotEmpty).joinToString(" "), elapsed.takeIf { survey.measuring != null }, now = false)
@@ -142,6 +137,7 @@ fun SurveyScreen(
                     stop == null -> MainButton("감독 화면으로", onBack, wide)
                     else -> {
                         MainButton(if (stop in survey.measured) "여기서 다시 재기" else "여기서 재기", { picked = null; onMeasure(stop) }, wide)
+                        if (picked == null && survey.measured.isEmpty() && onWalk != null) SideButton("걸으면서 재기", onWalk, Modifier.weight(1.4f).heightIn(min = 58.dp))
                         if (picked != null) SideButton("취소", { picked = null }, Modifier.weight(1f).heightIn(min = 58.dp))
                     }
                 }
@@ -151,6 +147,18 @@ fun SurveyScreen(
 
     if (ending) Ask("측정을 끝낼까요?", "${survey.measured.size}곳에서 잰 값과 찾은 기기 위치가 사라집니다. 뒤로 가면 남겨 두고 나중에 이어서 잴 수 있습니다.", { ending = false }) {
         MainButton("끝내고 지우기", { ending = false; onEnd() }, Modifier.fillMaxWidth())
+    }
+}
+
+/** 재는 화면을 보는 동안에도 이벤트를 놓치지 않게 알린다. */
+@Composable
+internal fun Waiting(waiting: Int, onBack: () -> Unit) {
+    if (waiting > 0) Row(
+        Modifier.fillMaxWidth().clickable(onClickLabel = "감독 화면으로", onClick = onBack).background(Cell).heightIn(min = 48.dp).padding(start = EdgePadding, end = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text("확인 전 이벤트 ${waiting}건", Modifier.weight(1f), color = Now, style = MaterialTheme.typography.titleMedium)
+        Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
     }
 }
 
@@ -178,7 +186,7 @@ private fun guide(survey: SurveyState, stop: Int?, elapsed: Long): String = when
 }
 
 /** 구조도에 그릴 위치. 확인할 이벤트가 아니므로 분홍과 빨강을 쓰지 않는다. */
-private fun FoundDevice.spot() = Spot(key, RfState.NORMAL, place, current = true, reviewed = true, note = null, found = true)
+internal fun FoundDevice.spot() = Spot(key, RfState.NORMAL, place, current = true, reviewed = true, note = null, found = true)
 
 /** 찾은 기기. 고른 것을 구조도에 그린다. */
 @Composable
@@ -200,7 +208,7 @@ private fun Found(survey: SurveyState, selected: FoundDevice?, short: Boolean, o
 }
 
 @Composable
-private fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
+internal fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
     LineRow(Modifier.selectable(on, role = Role.RadioButton, onClick = onClick).background(if (on) Cell else Night)) {
         Canvas(Modifier.size(18.dp)) {
             drawCircle(if (on) Bright else Frame, size.width / 2 - 1.dp.toPx(), style = Stroke(2.dp.toPx()))
@@ -220,7 +228,7 @@ private fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
 
 /** 풀어야 할 문제 하나. 보드를 꽂거나 핫스팟을 켜면 저절로 넘어간다. */
 @Composable
-private fun Problem(problem: MeterProblem, onAskPermission: () -> Unit, modifier: Modifier) = Column(modifier) {
+internal fun Problem(problem: MeterProblem, onAskPermission: () -> Unit, modifier: Modifier) = Column(modifier) {
     LineRow(Modifier) {
         Column(Modifier.weight(1f)) {
             Sentence(problem.title, style = MaterialTheme.typography.titleMedium)
