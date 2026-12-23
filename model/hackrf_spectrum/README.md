@@ -28,3 +28,11 @@ pytest -v model/hackrf_spectrum/test_hackrf_cue.py
 - `is_alert`: 2연속 임계값 초과 여부
 - `signal_class`: `NORMAL` | `NARROWBAND_WIFI_CANDIDATE` | `WIDEBAND_FHSS_CANDIDATE`
 - `top_channel` / `top_channel_prob` / `channel_probs`: 2.4 GHz 1~13채널 확률 분포 (E가 휴대 수신기 채널 락온에 사용)
+
+## 실측 성능 그래프
+
+![10세션 A10 진화 비교](reports/charts/a10_evolution_v1_to_v2.svg)
+
+![v2 AUROC 비교](reports/charts/v2_auroc_comparison.svg)
+
+![구석 Active 시계열](reports/charts/corner_active_timeline.svg)
