@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import math
 import re
 import secrets
 import sqlite3
@@ -21,9 +20,10 @@ from starlette.exceptions import HTTPException
 
 from . import demo
 from .config import Settings
-from .contract import SNAPSHOT, ApiError, bad_request, check, check_message, iso
+from .contract import SNAPSHOT, ApiError, bad_request, check, check_message, iso, parse_json
 from .predictions import parse_prediction
 from .service import Service, dumps
+from .training_api import Training, training_router
 
 log = logging.getLogger("rf_backend")
 MAX_BATCH = 5000
@@ -94,24 +94,13 @@ async def location_stream(service: Service, last_event_id: str | None) -> AsyncI
 
 
 async def read_json(request: Request) -> Any:
-    def reject(value: str) -> None:
-        raise ValueError(value)
-
-    def finite(value: str) -> float:
-        number = float(value)
-        if not math.isfinite(number):
-            reject(value)
-        return number
-
-    try:
-        return json.loads(await request.body(), parse_constant=reject, parse_float=finite)
-    except (ValueError, RecursionError):
-        raise bad_request("body must be valid JSON") from None
+    return parse_json(await request.body())
 
 
 def create_app(settings: Settings | None = None, service: Service | None = None) -> FastAPI:
     settings = settings or Settings.from_env()
     service = service or Service(settings)
+    training = Training(settings)
     tasks: dict[str, asyncio.Task[None]] = {}
 
     async def watch_health() -> None:
@@ -140,6 +129,7 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
             with suppress(asyncio.CancelledError):
                 await task
         service.close()
+        training.close()
 
     app = FastAPI(title="RF supervisor backend", version="0.1.0", lifespan=lifespan)
     app.state.service = service
@@ -276,6 +266,8 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
     @app.post("/internal/v1/location/estimates", dependencies=internal)
     async def post_estimate(request: Request) -> dict[str, str]:
         return {"result": service.location.ingest(await read_json(request))}
+
+    app.include_router(training_router(service, training, internal))
 
     if settings.demo:
         @app.post("/internal/v1/demo/restart", dependencies=internal)

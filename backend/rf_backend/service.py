@@ -489,6 +489,21 @@ class Service:
     def event_row(self, event_id: str) -> sqlite3.Row | None:
         return self.db.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
 
+    def stored_event(self, event_id: str) -> tuple[str, dict[str, Any]] | None:
+        """이전 세션까지 포함해 (세션 ID, 이벤트)를 찾는다."""
+        row = self.event_row(event_id)
+        return None if row is None else (row["session"], json.loads(row["doc"]))
+
+    def reviewed_events(self) -> list[dict[str, Any]]:
+        """리뷰한 적이 있는 모든 이벤트와 마지막 리뷰. 학습용 DB로 복사할 때 읽기만 한다."""
+        rows = self.db.execute(
+            "SELECT e.session, e.doc, r.response FROM reviews r JOIN events e USING (event_id) "
+            "WHERE r.id IN (SELECT MAX(id) FROM reviews GROUP BY event_id) ORDER BY r.id")
+        return [{
+            "session_id": row["session"], "event": json.loads(row["doc"]),
+            **{k: json.loads(row["response"])[k] for k in ("reviewed_at", "note")},
+        } for row in rows]
+
     def _save_event(self, event: dict[str, Any], channel: str | None = None) -> str:
         event = dict(event)
         for field in ("started_at", "updated_at", "ended_at"):
