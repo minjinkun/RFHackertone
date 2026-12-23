@@ -77,7 +77,9 @@ fun NyangiApp(
     cameraPreview: @Composable (Modifier) -> Unit,
 ) = NyangiTheme {
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
-    var page by rememberSaveable { mutableStateOf<String?>(null) }
+    // 앱을 켜면 강의실부터 고른다. 지금 교실은 한 번 눌러 그대로 이어 간다. 고른 것이 없으면 교실 탭이 곧 그 화면이다.
+    var page by rememberSaveable { mutableStateOf(if (setup.rooms.isNotEmpty() && (setup.layout != null || setup.room != null)) ROOMS else null) }
+    var newIn by remember { mutableStateOf<RoomName?>(null) }
     val close = { page = null }
     val flashed = rememberSaveable { mutableStateOf<String?>(null) }
     // 사진이 있으면 줄 수를 바꿀 때 책상을 다시 찾아 구조도를 통째로 바꾼다. 손으로 고친 뒤에는 고친 것을 지킨다.
@@ -88,8 +90,11 @@ fun NyangiApp(
     fun leave(then: () -> Unit) { if (setup.losesWork) leaving = then else then() }
     fun choose(name: RoomName) {
         // 저장한 구조도는 이미 확인한 것이므로 손으로 고친 것처럼 지킨다.
-        edited.value = setup.rooms.named(name) != null
+        val known = setup.rooms.named(name) != null
+        edited.value = known
         actions.chooseRoom(name)
+        // 구조도가 있으면 바로 감독으로, 없으면 책상 인식으로 간다.
+        tab = if (known) Tab.MONITOR else Tab.ROOM
     }
     fun save(name: RoomName) {
         actions.saveRoom(name)
@@ -102,8 +107,8 @@ fun NyangiApp(
         RoomListScreen(
             setup,
             now = remember { System.currentTimeMillis() },
-            onChoose = { name -> if (setup.layout != null && name.sameAs(setup.room)) close() else leave { choose(name); close() } },
-            onNew = { leave { page = NEW_ROOM } },
+            onChoose = { name -> if (setup.layout != null && name.sameAs(setup.room)) { tab = Tab.MONITOR; close() } else leave { choose(name); close() } },
+            onNew = { school, building -> leave { newIn = if (school != null) RoomName(school, building.orEmpty(), "") else null; page = NEW_ROOM } },
             onSaveAs = { page = SAVE_ROOM },
             onDelete = actions::deleteRoom,
             onBack = onBack,
@@ -150,7 +155,7 @@ fun NyangiApp(
                 SurveyScreen(layout, survey, waiting, actions::measureStop, actions::recheckSurvey, { actions.endSurvey(); close() }, close, whole)
             }
             ROOMS -> rooms(back, whole)
-            NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); tab = Tab.ROOM; close() }, back, whole)
+            NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); close() }, back, whole, newIn)
             SAVE_ROOM -> RoomNameScreen(setup, saving = true, remember { System.currentTimeMillis() }, { name ->
                 save(name)
                 val next = afterSave
@@ -222,7 +227,11 @@ private fun Tabs(
             onEdit = edit,
             onCamera = { onOpen(CAMERA) },
             onScale = { onOpen(SCALE) },
-            onDone = { onTab(Tab.MONITOR) },
+            onDone = {
+                // 처음 만든 구조도는 고른 이름으로 저장하고 넘어간다. 이름을 다시 묻지 않는다.
+                setup.room?.takeIf { setup.rooms.named(it) == null }?.let(onSave)
+                onTab(Tab.MONITOR)
+            },
             modifier = modifier,
         )
         // 어디서 신호를 받을지 아직 고르지 않았다.
