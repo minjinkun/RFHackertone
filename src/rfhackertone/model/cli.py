@@ -9,6 +9,7 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .dataset import load_jsonl
+from .evaluation import compare_candidates
 from .registry import ChannelModelRegistry
 from .state_machine import AlertStateMachine
 
@@ -63,6 +64,23 @@ def _score(args: argparse.Namespace) -> int:
     return 0
 
 
+def _evaluate(args: argparse.Namespace) -> int:
+    report = compare_candidates(
+        load_jsonl(args.input),
+        candidate_names=args.candidates,
+        calibration_fraction=args.calibration_fraction,
+        random_state=args.random_state,
+        target_false_alerts_per_hour=args.target_false_alerts_per_hour,
+        stride_seconds=args.stride_seconds,
+    )
+    rendered = json.dumps(report.to_dict(), ensure_ascii=False, indent=2)
+    if args.output:
+        Path(args.output).write_text(f"{rendered}\n", encoding="utf-8")
+    else:
+        print(rendered)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="rf-model")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -80,6 +98,22 @@ def build_parser() -> argparse.ArgumentParser:
     score.add_argument("input", help="canonical feature JSONL")
     score.add_argument("--output", help="prediction JSONL; stdout when omitted")
     score.set_defaults(handler=_score)
+
+    evaluate = subparsers.add_parser(
+        "evaluate", help="compare normal-only model candidates and tune thresholds"
+    )
+    evaluate.add_argument("input", help="JSONL containing baseline, validation, and anomaly data")
+    evaluate.add_argument("--output", help="evaluation report JSON; stdout when omitted")
+    evaluate.add_argument(
+        "--candidates",
+        nargs="+",
+        default=["robust", "isolation_forest", "ensemble", "one_class_svm", "lof"],
+    )
+    evaluate.add_argument("--calibration-fraction", type=float, default=0.25)
+    evaluate.add_argument("--random-state", type=int, default=42)
+    evaluate.add_argument("--target-false-alerts-per-hour", type=float, default=1.0)
+    evaluate.add_argument("--stride-seconds", type=float, default=1.0)
+    evaluate.set_defaults(handler=_evaluate)
     return parser
 
 

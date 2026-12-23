@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/minjinkun/RFHackertone/contracts/location.observation.schema.json",
+  "title": "RSSI location observation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "session_id", "timestamp", "band_name", "coordinate_system", "sensors"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "event_id": {"type": "string", "minLength": 1},
+    "session_id": {"type": "string", "minLength": 1},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "band_name": {"type": "string", "minLength": 1},
+    "coordinate_system": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "unit", "origin_description"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "unit": {"const": "m"},
+        "origin_description": {"type": "string", "minLength": 1}
+      }
+    },
+    "sensors": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sensor_id", "position", "rssi_dbm", "reference_rssi_dbm_1m", "path_loss_exponent", "quality"],
+        "properties": {
+          "sensor_id": {"type": "string", "minLength": 1},
+          "position": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["x_m", "y_m", "z_m"],
+            "properties": {
+              "x_m": {"type": "number"},
+              "y_m": {"type": "number"},
+              "z_m": {"type": ["number", "null"]}
+            }
+          },
+          "rssi_dbm": {"type": "number"},
+          "reference_rssi_dbm_1m": {"type": "number"},
+          "path_loss_exponent": {"type": "number", "exclusiveMinimum": 0, "maximum": 10},
+          "quality": {"type": "number", "minimum": 0, "maximum": 1}
+        }
+      }
+    }
+  }
+}
