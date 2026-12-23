@@ -1,169 +1,80 @@
-"""Offline LOG-a-TEC model training for the pinned C → B export."""
-
-from __future__ import annotations
+"""Binary replay of reviewed LOG-a-TEC v1/v2 samples. Training uses the normal selector."""
 
 import argparse
-import csv
 import hashlib
 import json
-from contextlib import ExitStack
-from dataclasses import asdict
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 
 import numpy as np
-import sklearn
 
-from .benchmark import METHODS
-from .dataset import FeatureRecord, read_jsonl
-from .pipeline import ScoredWindow, ThresholdPolicy, frames
+from .dataset import read_jsonl
 from .registry import ChannelModelRegistry
-from .thresholds import tune_thresholds
+from .thresholds import binary_threshold
 
-EXPORT_SHA256 = "e74ffbb3de4271c54f53f1b07bd69743271d26bc953e1ae809bc04e0237c1858"
-ORIGIN = datetime(2000, 1, 9, tzinfo=UTC)  # C's replay clock
-END_HOURS = {"train": 12, "calibration": 16, "validation": 20, "test": 24}
-SEED = 42
-ALERT_BUDGET = 1.0
-
-
-def partition(row: FeatureRecord) -> str:
-    """Discard windows straddling a boundary, even when other readings are missing."""
-    if (
-        row.session_id != "public-logatec-20170606-v1"
-        or row.channel_key != ("logatec", "srd-868")
-        or (row.phase, row.ground_truth) != ("LIVE", "UNKNOWN")
-        or row.window_seconds != 2
-        or row.timestamp < ORIGIN
-    ):
-        raise ValueError("expected an unlabeled two-second LOG-a-TEC replay")
-    start = row.timestamp - ORIGIN
-    end = start + timedelta(seconds=row.window_seconds)
-    if end > timedelta(hours=24):
-        raise ValueError("observation outside replay day")
-    for name, hour in END_HOURS.items():
-        if start < timedelta(hours=hour):
-            return name if end <= timedelta(hours=hour) else "purged"
-    raise ValueError("observation outside replay day")
+ORIGIN = datetime(2000, 1, 9, tzinfo=UTC)
+REPLAY_HASHES = {
+    "6c9b828386e6979e308d1773b1001819faa36c0bb9e12dc0f3175ad296ec5142": "logatec-persistent-v1-validation",
+    "4faa17e8eedf0214b42979086a578fcefb836ec9b81f4ff1994fcfae38df4321": "logatec-persistent-v1-test",
+    "cb5f1c2bded7883931277c88c61e56feef3866f8b85a62e50f8ad4f6ba9e835d": "logatec-persistent-v2-validation",
+    "b3389bc1b42476dcf2f43e36e192e1d135690bfd88b28fe055b2646cf2b5716c": "logatec-persistent-v2-test",
+}
 
 
-def split_export(source: Path, output: Path) -> dict[str, list[FeatureRecord]]:
-    # Only this verified public replay may bypass the normal-only training selector.
-    data = source.read_bytes()
-    if hashlib.sha256(data).hexdigest() != EXPORT_SHA256:
-        raise ValueError("expected C's public-logatec-replay-v1.jsonl export from B")
-    lines = data.decode("utf-8").splitlines(keepends=True)
-    rows = read_jsonl(lines, str(source), ordered=True)
-    groups: dict[str, list[FeatureRecord]] = {key: [] for key in (*END_HOURS, "purged")}
-    output.mkdir(parents=True, exist_ok=False)
-    with ExitStack() as stack:
-        files = {key: stack.enter_context((output / f"{key}.jsonl").open("wb")) for key in groups}
-        for line, row in zip(lines, rows, strict=True):
-            key = partition(row)
-            groups[key].append(row)
-            files[key].write(line.encode("utf-8"))
-    return groups
+def reviewed(path):
+    data = path.read_bytes()
+    expected = REPLAY_HASHES.get(hashlib.sha256(data).hexdigest())
+    if not expected:
+        raise ValueError("expected reviewed C validation or test replay")
+    rows = list(read_jsonl(data.decode().splitlines(), str(path), ordered=True))
+    for row in rows:
+        if (
+            row.session_id != expected
+            or row.window_seconds != 2
+            or (row.ground_truth, row.phase)
+            not in (("NORMAL", "VALIDATION_NORMAL"), ("ANOMALY", "INJECTED_ANOMALY"))
+        ):
+            raise ValueError("inconsistent binary labels")
+    return rows
 
 
-def measure(windows: list[ScoredWindow], policy: ThresholdPolicy, path: Path) -> dict:
-    entries = 0
-    alert_seconds = 0
-    # One sensor and a one-second grid. Missing steps do not count as monitoring.
-    hours = len(windows) * policy.stride_seconds / 3600
-    with path.open("w", newline="", encoding="utf-8") as stream:
-        writer = csv.writer(stream)
-        writer.writerow(["sample_id", "elapsed_s", "score", "state", "first_alert"])
-        for frame in frames(windows, policy):
-            window, _ = frame.updates[0]
-            entries += frame.first_alert
-            state = frame.fused.state.name
-            alert_seconds += (state == "ALERT") * policy.stride_seconds
-            elapsed = int((window.timestamp - ORIGIN).total_seconds())
-            writer.writerow(
-                [window.sample_id, elapsed, window.score, state, int(frame.first_alert)]
-            )
-    return {
-        "observed_hours": hours,
-        "above_threshold_windows": sum(w.score >= policy.alert for w in windows),
-        "alert_entries": entries,
-        "alerts_per_observed_hour": entries / hours,
-        "seconds_in_alert": alert_seconds,
-    }
+def calibrate(model, validation):
+    rows = reviewed(validation)
+    if not rows[0].session_id.endswith("-validation"):
+        raise ValueError("calibration requires the development split")
+    registry = ChannelModelRegistry.load(model)
+    scores = registry.score_batch(rows)
+    if [w.sample_id for w, _ in scores] != [r.sample_id for r in rows]:
+        raise ValueError("score order changed")
+    y = np.array([r.ground_truth == "ANOMALY" for r in rows])
+    return binary_threshold(y, np.array([w.score for w, _ in scores]))
 
 
-def run(source: Path, output: Path, *, methods=None) -> dict:
-    if methods is None:
-        methods = METHODS
-    groups = split_export(source, output)
-    summary = {
-        "source": "LOG-a-TEC, SensorLab, Jožef Stefan Institute, CC BY-NC-SA 4.0",
-        "source_url": "https://log-a-tec.eu/dataset-files/ws_traffic_20170606.zip",
-        "export_sha256": EXPORT_SHA256,
-        "origin_replay_utc": ORIGIN.isoformat(),
-        "end_hours": END_HOURS,
-        "windows": {key: len(rows) for key, rows in groups.items()},
-        "assumption": "Unlabeled background replay for training and calibration only.",
-        "ground_truth": "UNKNOWN",
-        "false_positive_rate": None,
-        "recall": None,
-        "alert_budget_per_observed_hour": ALERT_BUDGET,
-        "seed": SEED,
-        "sklearn": sklearn.__version__,
-        "numpy": np.__version__,
-        "methods": {},
-    }
-    print(summary["windows"], flush=True)
-    baseline = groups["train"] + groups["calibration"]
-    key = baseline[0].channel_key
-    for name in methods:
-        registry = ChannelModelRegistry(
-            candidate=name,
-            model_version=f"rf-logatec-v1-{name}",
-            baseline="public-logatec-v1",
-        )
-        registry._fit_channels({key: baseline}, {key: len(groups["train"])}, random_state=SEED)
-        validation = [w for w, _ in registry.score_batch(groups["validation"])]
-        if name != "fixed":
-            # Budget all notifications on this unlabeled trace, regardless of correctness.
-            search = tune_thresholds(validation, target_false_alerts_per_hour=ALERT_BUDGET)
-            registry.policy = search.policy
-        registry.selection_end = ORIGIN + timedelta(hours=END_HOURS["validation"])
-        registry.save(output / f"{name}.joblib")
-        metrics = measure(validation, registry.policy, output / f"{name}-validation.csv")
-        summary["methods"][name] = {
-            "policy": asdict(registry.policy),
-            "validation": metrics,
-            "budget_met": metrics["alerts_per_observed_hour"] <= ALERT_BUDGET,
-        }
-        if name == "lstm":
-            import torch
-
-            from .lstm import STEPS
-
-            summary["methods"][name].update(
-                sequence_steps=STEPS,
-                torch=torch.__version__,
-                epoch_loss=registry.detectors[key].losses,
-            )
-        print(name, registry.policy.alert, metrics, flush=True)
-
-    # Freeze every method before scoring the holdout. No ranking without labeled events.
-    for name in methods:
-        registry = ChannelModelRegistry.load(output / f"{name}.joblib")
-        test = [w for w, _ in registry.score_batch(groups["test"])]
-        metrics = measure(test, registry.policy, output / f"{name}-test.csv")
-        summary["methods"][name]["test"] = metrics
-        print(name, "test", metrics, flush=True)
-    (output / "summary.json").write_text(
-        json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8"
-    )
-    return summary
+def replay(model, source, output, cut):
+    if not 0 <= cut <= 1:
+        raise ValueError("invalid decision threshold")
+    rows = reviewed(source)
+    registry = ChannelModelRegistry.load(model)
+    scores = registry.score_batch(rows)
+    with output.open("w", encoding="utf-8") as dest:
+        for window, _ in scores:
+            item = {
+                "sample_id": window.sample_id,
+                "sensor_id": window.sensor_id,
+                "band_name": window.band_name,
+                "session_id": window.session_id,
+                "timestamp": window.timestamp.isoformat(),
+                "model_version": registry.model_version,
+                "anomaly_score": window.score,
+                "decision": "ANOMALY" if window.score >= cut else "NORMAL",
+            }
+            print(json.dumps(item, allow_nan=False), file=dest)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("source", type=Path, help="B's public-logatec-replay-v1.jsonl")
-    parser.add_argument("output", type=Path, help="new directory for splits, models and results")
-    parser.add_argument("--methods", nargs="+", choices=(*METHODS, "lstm"))
+    for name in ("model", "source", "output"):
+        parser.add_argument(name, type=Path)
+    parser.add_argument("--validation", type=Path, required=True)
     args = parser.parse_args()
-    run(args.source, args.output, methods=args.methods)
+    replay(args.model, args.source, args.output, calibrate(args.model, args.validation))

@@ -6,11 +6,8 @@
     "negative": 13276,
     "fp": 7850,
     "fn": 10,
-    "positive_silent": 0,
     "fpr": 0.591293,
     "fnr": 0.004907,
-    "fpr_heard": 0.591293,
-    "fnr_heard": 0.004907,
     "auc_heard": 0.948181
   },
   "logistic_frozen": {
@@ -20,11 +17,8 @@
     "negative": 13276,
     "fp": 3033,
     "fn": 31,
-    "positive_silent": 0,
     "fpr": 0.228457,
     "fnr": 0.015211,
-    "fpr_heard": 0.228457,
-    "fnr_heard": 0.015211,
     "auc_heard": 0.955325
   },
   "logistic_room_cv": {
@@ -34,11 +28,8 @@
     "negative": 13276,
     "fp": 1638,
     "fn": 286,
-    "positive_silent": 0,
     "fpr": 0.123381,
     "fnr": 0.140334,
-    "fpr_heard": 0.123381,
-    "fnr_heard": 0.140334,
     "auc_heard": 0.955325
   },
   "cuts_by_room": {

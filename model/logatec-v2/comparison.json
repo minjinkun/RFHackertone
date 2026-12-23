@@ -14,51 +14,47 @@
   "credit": "SensorLab, Jožef Stefan Institute © 2019. Gale et al., Automatic Detection of Wireless Transmissions, IEEE Access 2020. https://log-a-tec.eu/datasets.html Derived windows, consensus labels and time splits. CC BY-NC-SA 4.0 https://creativecommons.org/licenses/by-nc-sa/4.0/",
   "models": {
     "lstm-v1": {
+      "decision_cut": 0.75,
       "validation": {
         "split": "validation",
         "model": "rf-lstm-v1",
         "scored_windows": 490,
-        "window_roc_auc": 0.6610457516339869,
-        "window_average_precision": 0.3267129050696151,
-        "states_by_truth": {
+        "window_roc_auc": 0.6709077705156136,
+        "window_average_precision": 0.33440919760742954,
+        "decisions_by_truth": {
           "NORMAL": {
-            "NORMAL": 360,
-            "OBSERVE": 27,
-            "ALERT": 6,
-            "WATCH": 12
+            "NORMAL": 246,
+            "ANOMALY": 159
           },
           "ANOMALY": {
-            "NORMAL": 72,
-            "OBSERVE": 9,
-            "ALERT": 4
+            "NORMAL": 30,
+            "ANOMALY": 55
           }
         },
-        "alert_run_starts": {
-          "NORMAL": 1,
-          "ANOMALY": 0,
-          "UNKNOWN": 0
+        "anomaly_run_starts": {
+          "NORMAL": 74,
+          "ANOMALY": 24
         }
       },
       "test": {
         "split": "test",
         "model": "rf-lstm-v1",
         "scored_windows": 251,
-        "window_roc_auc": 0.5168828264758497,
-        "window_average_precision": 0.203871293397889,
-        "states_by_truth": {
+        "window_roc_auc": 0.5277839892665473,
+        "window_average_precision": 0.20773017931299126,
+        "decisions_by_truth": {
           "NORMAL": {
-            "NORMAL": 189,
-            "OBSERVE": 19
+            "NORMAL": 107,
+            "ANOMALY": 101
           },
           "ANOMALY": {
-            "NORMAL": 31,
-            "OBSERVE": 12
+            "NORMAL": 18,
+            "ANOMALY": 25
           }
         },
-        "alert_run_starts": {
-          "NORMAL": 0,
-          "ANOMALY": 0,
-          "UNKNOWN": 0
+        "anomaly_run_starts": {
+          "NORMAL": 40,
+          "ANOMALY": 8
         }
       },
       "isolated_test": {
@@ -68,52 +64,47 @@
       }
     },
     "lstm-v2": {
+      "decision_cut": 0.6875,
       "validation": {
         "split": "validation",
         "model": "rf-lstm-v2",
         "scored_windows": 490,
-        "window_roc_auc": 0.690079883805374,
-        "window_average_precision": 0.3399306129292639,
-        "states_by_truth": {
+        "window_roc_auc": 0.7249237472766884,
+        "window_average_precision": 0.35327609362548457,
+        "decisions_by_truth": {
           "NORMAL": {
-            "NORMAL": 356,
-            "OBSERVE": 28,
-            "ALERT": 6,
-            "WATCH": 15
+            "NORMAL": 253,
+            "ANOMALY": 152
           },
           "ANOMALY": {
-            "NORMAL": 72,
-            "OBSERVE": 9,
-            "ALERT": 4
+            "NORMAL": 28,
+            "ANOMALY": 57
           }
         },
-        "alert_run_starts": {
-          "NORMAL": 1,
-          "ANOMALY": 0,
-          "UNKNOWN": 0
+        "anomaly_run_starts": {
+          "NORMAL": 77,
+          "ANOMALY": 24
         }
       },
       "test": {
         "split": "test",
         "model": "rf-lstm-v2",
         "scored_windows": 251,
-        "window_roc_auc": 0.6190183363148478,
-        "window_average_precision": 0.23452544602758174,
-        "states_by_truth": {
+        "window_roc_auc": 0.6402616279069767,
+        "window_average_precision": 0.24261563652504392,
+        "decisions_by_truth": {
           "NORMAL": {
-            "NORMAL": 189,
-            "OBSERVE": 19
+            "NORMAL": 112,
+            "ANOMALY": 96
           },
           "ANOMALY": {
-            "NORMAL": 25,
-            "WATCH": 4,
-            "OBSERVE": 14
+            "NORMAL": 16,
+            "ANOMALY": 27
           }
         },
-        "alert_run_starts": {
-          "NORMAL": 0,
-          "ANOMALY": 0,
-          "UNKNOWN": 0
+        "anomaly_run_starts": {
+          "NORMAL": 40,
+          "ANOMALY": 9
         }
       },
       "isolated_test": {
@@ -123,30 +114,26 @@
       }
     },
     "selected": {
+      "decision_cut": 0.8098958333333333,
       "validation": {
         "split": "validation",
         "model": "rf-persistence-pooled-0.2.0",
         "scored_windows": 490,
         "window_roc_auc": 0.9220334059549745,
         "window_average_precision": 0.6757416574484851,
-        "states_by_truth": {
+        "decisions_by_truth": {
           "NORMAL": {
-            "NORMAL": 283,
-            "WATCH": 58,
-            "OBSERVE": 63,
-            "ALERT": 1
+            "NORMAL": 322,
+            "ANOMALY": 83
           },
           "ANOMALY": {
-            "WATCH": 30,
-            "ALERT": 34,
-            "OBSERVE": 9,
-            "NORMAL": 12
+            "ANOMALY": 74,
+            "NORMAL": 11
           }
         },
-        "alert_run_starts": {
-          "NORMAL": 0,
-          "ANOMALY": 9,
-          "UNKNOWN": 24
+        "anomaly_run_starts": {
+          "NORMAL": 59,
+          "ANOMALY": 22
         }
       },
       "test": {
@@ -155,24 +142,19 @@
         "scored_windows": 251,
         "window_roc_auc": 0.851185152057245,
         "window_average_precision": 0.47701757271314427,
-        "states_by_truth": {
+        "decisions_by_truth": {
           "NORMAL": {
-            "NORMAL": 131,
-            "WATCH": 38,
-            "OBSERVE": 34,
-            "ALERT": 5
+            "NORMAL": 170,
+            "ANOMALY": 38
           },
           "ANOMALY": {
-            "NORMAL": 9,
-            "WATCH": 20,
-            "OBSERVE": 10,
-            "ALERT": 4
+            "NORMAL": 8,
+            "ANOMALY": 35
           }
         },
-        "alert_run_starts": {
-          "NORMAL": 1,
-          "ANOMALY": 1,
-          "UNKNOWN": 6
+        "anomaly_run_starts": {
+          "NORMAL": 23,
+          "ANOMALY": 9
         }
       },
       "isolated_test": {
