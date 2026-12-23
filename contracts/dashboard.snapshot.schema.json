@@ -1,0 +1,134 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/minjinkun/RFHackertone/contracts/dashboard.snapshot.schema.json",
+  "title": "Dashboard snapshot",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "generated_at", "system", "session", "model", "summary", "sensors", "score_history", "active_events", "recent_events"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "generated_at": {"type": "string", "format": "date-time"},
+    "system": {"$ref": "#/$defs/system"},
+    "session": {"$ref": "#/$defs/session"},
+    "model": {"$ref": "#/$defs/model"},
+    "summary": {"$ref": "#/$defs/summary"},
+    "sensors": {"type": "array", "items": {"$ref": "#/$defs/sensor"}},
+    "score_history": {"type": "array", "items": {"$ref": "#/$defs/scorePoint"}},
+    "active_events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+    "recent_events": {"type": "array", "items": {"$ref": "#/$defs/event"}}
+  },
+  "$defs": {
+    "rfState": {"enum": ["NORMAL", "OBSERVE", "WATCH", "ALERT"]},
+    "system": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "overall_state", "last_update_at"],
+      "properties": {
+        "status": {"enum": ["RUNNING", "DEGRADED", "OFFLINE"]},
+        "overall_state": {"$ref": "#/$defs/rfState"},
+        "last_update_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "session": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "required": ["session_id", "display_name", "mode", "status", "started_at"],
+      "properties": {
+        "session_id": {"type": "string", "minLength": 1},
+        "display_name": {"type": "string", "minLength": 1},
+        "mode": {"enum": ["BASELINE", "LIVE", "REPLAY"]},
+        "status": {"enum": ["PREPARING", "RUNNING", "FINISHED"]},
+        "started_at": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "version", "last_inference_at"],
+      "properties": {
+        "status": {"enum": ["READY", "WARMING", "ERROR", "OFFLINE"]},
+        "version": {"type": ["string", "null"]},
+        "last_inference_at": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["online_sensor_count", "total_sensor_count", "active_event_count"],
+      "properties": {
+        "online_sensor_count": {"type": "integer", "minimum": 0},
+        "total_sensor_count": {"type": "integer", "minimum": 0},
+        "active_event_count": {"type": "integer", "minimum": 0}
+      }
+    },
+    "bandStatus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["band_name", "anomaly_score", "state", "updated_at"],
+      "properties": {
+        "band_name": {"type": "string", "minLength": 1},
+        "anomaly_score": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "state": {"$ref": "#/$defs/rfState"},
+        "updated_at": {"type": ["string", "null"], "format": "date-time"}
+      }
+    },
+    "sensor": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sensor_id", "display_name", "location", "status", "last_seen_at", "bands"],
+      "properties": {
+        "sensor_id": {"type": "string", "minLength": 1},
+        "display_name": {"type": "string", "minLength": 1},
+        "location": {"type": ["string", "null"]},
+        "status": {"enum": ["ONLINE", "STALE", "OFFLINE", "ERROR"]},
+        "last_seen_at": {"type": ["string", "null"], "format": "date-time"},
+        "bands": {"type": "array", "items": {"$ref": "#/$defs/bandStatus"}}
+      }
+    },
+    "scorePoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sensor_id", "band_name", "timestamp", "anomaly_score", "state"],
+      "properties": {
+        "sensor_id": {"type": "string", "minLength": 1},
+        "band_name": {"type": "string", "minLength": 1},
+        "timestamp": {"type": "string", "format": "date-time"},
+        "anomaly_score": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+        "state": {"$ref": "#/$defs/rfState"}
+      }
+    },
+    "evidenceItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "current", "baseline", "unit"],
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "current": {"type": ["number", "string", "boolean", "null"]},
+        "baseline": {"type": ["number", "string", "boolean", "null"]},
+        "unit": {"type": ["string", "null"]}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "status", "state", "review_status", "started_at", "updated_at", "ended_at", "duration_seconds", "anomaly_score", "band_name", "sensor_ids", "location_hint", "reason_codes", "explanation", "evidence"],
+      "properties": {
+        "event_id": {"type": "string", "minLength": 1},
+        "status": {"enum": ["ACTIVE", "RESOLVED"]},
+        "state": {"enum": ["OBSERVE", "WATCH", "ALERT"]},
+        "review_status": {"enum": ["UNREVIEWED", "ACKNOWLEDGED", "DISMISSED"]},
+        "started_at": {"type": "string", "format": "date-time"},
+        "updated_at": {"type": "string", "format": "date-time"},
+        "ended_at": {"type": ["string", "null"], "format": "date-time"},
+        "duration_seconds": {"type": "number", "minimum": 0},
+        "anomaly_score": {"type": "number", "minimum": 0, "maximum": 1},
+        "band_name": {"type": "string", "minLength": 1},
+        "sensor_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "location_hint": {"type": ["string", "null"]},
+        "reason_codes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "explanation": {"type": "string", "minLength": 1},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidenceItem"}}
+      }
+    }
+  }
+}

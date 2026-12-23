@@ -1,0 +1,26 @@
+{
+  "schema_version": "1.0",
+  "message_id": "msg-000044",
+  "type": "event_upsert",
+  "emitted_at": "2026-12-23T13:20:20.050Z",
+  "payload": {
+    "event_id": "evt-20261223-0042",
+    "status": "ACTIVE",
+    "state": "ALERT",
+    "review_status": "UNREVIEWED",
+    "started_at": "2026-12-23T13:20:08.000Z",
+    "updated_at": "2026-12-23T13:20:20.000Z",
+    "ended_at": null,
+    "duration_seconds": 12,
+    "anomaly_score": 0.998,
+    "band_name": "wifi-2g",
+    "sensor_ids": ["sensor-01", "sensor-02"],
+    "location_hint": "교실 중앙 앞쪽",
+    "reason_codes": ["OCCUPANCY_INCREASE", "PERSISTENT_SIGNAL", "MULTI_SENSOR_CORROBORATION"],
+    "explanation": "두 센서에서 높은 대역 점유가 12초 동안 함께 관측됨",
+    "evidence": [
+      {"label": "대역 점유율", "current": 0.31, "baseline": 0.04, "unit": "ratio"},
+      {"label": "동시 감지 센서", "current": 2, "baseline": 1, "unit": "count"}
+    ]
+  }
+}

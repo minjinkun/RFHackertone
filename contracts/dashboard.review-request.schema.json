@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/minjinkun/RFHackertone/contracts/dashboard.review-request.schema.json",
+  "title": "Event review request",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "action", "note"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "action": {"enum": ["ACKNOWLEDGE", "DISMISS", "RESET"]},
+    "note": {"type": ["string", "null"], "maxLength": 500}
+  }
+}

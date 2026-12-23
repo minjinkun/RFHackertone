@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/minjinkun/RFHackertone/contracts/dashboard.review-response.schema.json",
+  "title": "Event review response",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "review_status", "reviewed_at", "reviewed_by", "note"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "event_id": {"type": "string", "minLength": 1},
+    "review_status": {"enum": ["UNREVIEWED", "ACKNOWLEDGED", "DISMISSED"]},
+    "reviewed_at": {"type": ["string", "null"], "format": "date-time"},
+    "reviewed_by": {"type": ["string", "null"]},
+    "note": {"type": ["string", "null"], "maxLength": 500}
+  }
+}
