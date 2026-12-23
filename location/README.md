@@ -1,6 +1,31 @@
 # HackRF 경고의 시험장 안팎 분류
 
-고정 HackRF 한 대의 스펙트럼으로 [기존 탐지기](../model/hackrf_spectrum/hackrf_cue_model.py)가 낸 경고마다 `INSIDE`(시험장 안) 또는 `OUTSIDE`(시험장 밖)를 추정한다. 경고가 없는 구간은 출력하지 않는다. 이 모듈은 실험용이며 서버로 경고를 전송하거나 차단하지 않는다. ESP32 측정, 위치 계산, 앱, 경로에는 관여하지 않는다.
+고정 HackRF 한 대의 스펙트럼으로 [기존 탐지기](../model/hackrf_spectrum/hackrf_cue_model.py)가 낸 Wi-Fi 경고의 송신 위치를 `INSIDE`(시험장 안) 또는 `OUTSIDE`(시험장 밖)로 추정한다. 좌석 위치를 계산하지 않는다.
+
+## Windows 실시간 감시
+
+`HackRF Pro → Windows PC → 서버 → 감독관 모바일 앱`
+
+1. 최신 실행 파일을 받았으면 바로 2단계로 간다. 직접 빌드하려면 Windows PC에서 Python과 프로젝트 의존성을 설치한 뒤 저장소의 [빌드 스크립트](../model/hackrf_spectrum/build_exe.cmd)를 실행한다. 결과는 `model\hackrf_spectrum\dist\RFHackertone_Monitor.exe`다. Python으로 직접 실행할 때는 [desktop_app.py](../model/hackrf_spectrum/desktop_app.py)를 사용한다.
+2. HackRF Pro를 PC의 USB에 연결한다. 수신 도구가 내장되지 않았다면 실행 파일 옆 `bin` 폴더에 HackRF Pro 호환 `hackrf_sweep.exe`와 필요한 DLL을 둔다. 기존 PATH에서도 찾는다. 별도 수집기를 동시에 실행하면 USB를 점유할 수 있다.
+3. Windows에서 **로그인 / 서버**를 열어 모바일 앱과 같은 서버를 선택하고 로그인한다. **실시간 탐지 시작**을 누르고 기본 60초(10초 × 6개) 동안 시험용 송신기를 끈다. **시연 리플레이**는 내장 자료의 첫 배경 8개를 사용한다. 두 모드 모두 실제로 설정한 서버로 보낸다.
+
+Windows에서 수집기 하나가 만든 10초 구간을 이상 탐지기와 안팎 분류기가 동시에 읽는다. 점수는 매번 서버에 보낸다. 아래 상태는 서버가 모바일에 알릴지 결정하는 데 쓰인다.
+
+| Windows 판정 | 서버와 모바일 동작 |
+|---|---|
+| Wi-Fi 이상 + `INSIDE` | `ALERT`로 보내고 모바일에 실내 추정 이벤트를 표시한다. |
+| Wi-Fi 이상 + `OUTSIDE` | Windows 화면과 로그에 외부 판정을 남긴다. 원래 점수와 `NORMAL`을 보내서 기존 이벤트를 닫고 새 경고를 만들지 않는다. |
+| 독립적인 광대역 FHSS 후보 | Wi-Fi 안팎 필터를 적용하지 않고 기존 BLE 탐색 제안을 유지한다. |
+| 10초 이외의 실시간 창 | 안팎 판정을 생략하고 이상 탐지 결과를 사용한다. |
+
+외부 신호 직후 전력이 임계값 아래로 떨어져도 기존 탐지기는 한 구간 더 경고 상태를 유지할 수 있다. 이 구간에서는 외부 판정을 유지해 같은 신호로 새 경고를 만들지 않는다. 배경이나 전파 환경이 달라지면 약한 실내 신호도 제외될 수 있으므로 실제 배치 전 같은 채널로 검증한다.
+
+**모바일로 채널 번호까지 보내려면 서버 프로세스에 `RF_EVENT_SOURCE=model`을 설정한다.** Windows는 기존 `event_upsert`와 `event_closed`를 통해 실내 추정 설명과 채널 힌트를 전달한다. 앱은 기존 `/api/v1/dashboard/stream`을 구독한다. Windows의 전송 성공 표시는 서버 응답까지 확인한 결과다.
+
+기본 `derive` 모드에서는 서버가 상태로 이벤트를 만들고 `room_inside`를 설명에 표시한다. 이 모드는 채널 번호를 전달하지 않는다. 첫 임계값 초과만으로 모바일 경고가 생기지 않도록 확인 전까지 `NORMAL`을 보낸다. 대역이 바뀌면 이전 대역의 이벤트도 종료한다.
+
+아래 `room_test.sh`와 `location.replay`는 로컬 실험용이며 서버에 전송하지 않는다.
 
 ## 앞문과 뒤쪽 벽의 경계 검증
 

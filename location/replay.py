@@ -31,13 +31,9 @@ def parallel_windows(baseline: list[dict], rows: Iterable[dict]):
     boundary = RoomBoundary(baseline, CHANNEL_MASKS)
     detector = SpectralCueDetector()
     detector.fit_baseline(baseline)
-    # A's detector carries state between windows. Only the independent side runs off-thread.
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="room-side") as worker:
         for row in rows:
-            pending = worker.submit(boundary.classify, row)
-            cue = detector.score_window(row)
-            side = pending.result()
-            yield cue, side if cue.is_alert else None
+            yield boundary.score_with(detector, row, worker)
 
 
 def alerts(rows: Iterable[dict], baseline_windows: int = BASELINE_WINDOWS):
