@@ -213,12 +213,37 @@ class SavedRoomTest {
         shoot("rooms-shared")
         tap("지우기")
         compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
-        compose.onNodeWithText("서버에 있는 것은 남지만", substring = true).assertExists()
+        compose.onNodeWithText("다른 감독관에게는 남아 있습니다", substring = true).assertExists()
         shoot("rooms-shared-delete")
         tap("취소", "완료", "다른 이름으로 저장")
         compose.onNodeWithText("이 휴대폰에만", substring = true).assertDoesNotExist()
         compose.onNodeWithText("같은 서버를 쓰는 사람도 볼 수 있습니다", substring = true).assertExists()
         shoot("room-name-shared")
+    }
+
+    @Test
+    fun `서버에 올리지 못했어도 잃지 않았다고 먼저 알린다`() {
+        open(changed.copy(sharing = RoomSharing.FAILED))
+        tap("교실")
+        compose.onNodeWithText("저장하면 서버의 것도 바뀝니다", substring = true).assertExists()
+        shoot("room-changed-shared")
+        tap("공학관 301호")
+        compose.onNodeWithText("이 휴대폰에는 저장돼 있습니다", substring = true).assertExists()
+        shoot("rooms-share-failed")
+        tap("지우기")
+        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
+        compose.onNodeWithText("서버에 이미 올라갔으면", substring = true).assertExists()
+        shoot("rooms-share-failed-delete")
+    }
+
+    @Test
+    fun `이름은 100자까지만 받는다`() {
+        open(unnamed)
+        tap("교실", "저장")
+        compose.onNodeWithText("강의실").performTextInput("가".repeat(130))
+        compose.onNodeWithText("가".repeat(100)).assertExists()
+        tap("저장")
+        assertEquals(100, setup.room!!.room.length)
     }
 
     @Test

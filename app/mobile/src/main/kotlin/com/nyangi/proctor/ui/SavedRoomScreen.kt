@@ -43,13 +43,15 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.RoomName
-import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.named
 
 /** 이보다 많으면 최근 것만 먼저 보이고, 나머지는 학교와 건물로 좁혀 찾는다. */
 private const val RECENT = 3
+
+/** 서버가 받는 이름의 길이. RoomName.trimmed()와 같다. */
+private const val MAX_NAME = 100
 
 /**
  * 저장한 교실을 고른다. 최근에 쓴 교실은 한 번만 누르면 되고, 나머지는 학교와 건물을 좁히면 바로 아래에 나온다.
@@ -95,7 +97,7 @@ fun RoomListScreen(
         )
 
         LazyColumn(Modifier.weight(1f)) {
-            setup.sharing.listed?.let { item { Hint(it, Modifier.padding(horizontal = EdgePadding)) } }
+            setup.sharing.listed?.let { item { Hint(it, Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 8.dp)) } }
             if (rooms.isEmpty()) item {
                 Hint("저장한 교실이 없습니다. 구조도를 만들고 저장하면 다음 시험에서 여기서 고릅니다.", Modifier.padding(EdgePadding))
             }
@@ -121,9 +123,8 @@ fun RoomListScreen(
     }
 
     asked?.let { saved ->
-        val lost = if (setup.sharing == RoomSharing.OFF) "되돌릴 수 없습니다." else "서버에 있는 것은 남지만, 누군가 새로 저장하기 전에는 이 휴대폰에 다시 나오지 않습니다."
         val kept = if (setup.layout != null && saved.name.sameAs(setup.room)) " 지금 화면에 있는 구조도는 남습니다." else ""
-        Ask("${saved.name.short} 구조도를 지울까요?", "이 휴대폰에 저장한 구조도(${saved.layout.summary()})가 사라집니다. $lost$kept", { asked = null }) {
+        Ask("${saved.name.short} 구조도를 지울까요?", "이 휴대폰에 저장한 구조도(${saved.layout.summary()})가 사라집니다. ${setup.sharing.afterDelete}$kept", { asked = null }) {
             MainButton("구조도 지우기", { onDelete(saved.name); asked = null }, Modifier.fillMaxWidth())
         }
     }
@@ -210,7 +211,7 @@ fun RoomNameScreen(setup: SetupState, saving: Boolean, now: Long, onDone: (RoomN
 @Composable
 private fun NameField(label: String, value: String, onChange: (String) -> Unit, modifier: Modifier = Modifier, onGo: (() -> Unit)? = null) = OutlinedTextField(
     value,
-    onChange,
+    { onChange(it.take(MAX_NAME)) },
     modifier.fillMaxWidth(),
     label = { Text(label) },
     singleLine = true,

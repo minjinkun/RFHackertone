@@ -202,7 +202,16 @@ val RoomSharing.listed
         RoomSharing.OFF -> null
         RoomSharing.WORKING -> "서버에 저장된 교실을 받아 오는 중입니다"
         RoomSharing.ON -> "같은 서버를 쓰는 감독관이 저장한 교실도 보입니다"
-        RoomSharing.FAILED -> "서버와 연결되지 않아 이 휴대폰에 있는 교실만 보입니다"
+        RoomSharing.FAILED -> "이 휴대폰에는 저장돼 있습니다. 서버와는 아직 맞추지 못했습니다"
+    }
+
+/** 지워도 어디에 남는지. 서버에는 지우는 기능이 없다. */
+val RoomSharing.afterDelete
+    get() = when (this) {
+        RoomSharing.OFF -> "되돌릴 수 없습니다."
+        RoomSharing.ON -> "다른 감독관에게는 남아 있습니다."
+        // 서버와 맞추지 못한 동안에는 이 교실이 서버에 올라갔는지 모른다.
+        RoomSharing.WORKING, RoomSharing.FAILED -> "서버에 이미 올라갔으면 다른 감독관에게는 남아 있습니다."
     }
 
 private val monthDay = DateTimeFormatter.ofPattern("M월 d일")
