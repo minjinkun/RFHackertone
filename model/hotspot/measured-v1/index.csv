@@ -1,0 +1,8 @@
+file,session_id,zone_id,target_location,placement,v1_role,windows,valid_rows,normal_rows,target_rows,unknown_rows
+front-02.zip,20261223T142743Z-a65f29,front-02,INSIDE,fixed,train,36,4281,4273,6,2
+middle-01.zip,20261223T143702Z-3d247c,middle-01,INSIDE,fixed,train,36,4269,4259,6,4
+back-01.zip,20261223T144748Z-1f0fca,back-01,INSIDE,fixed,train,36,4433,4426,6,1
+corner-01.zip,20261223T150516Z-889c40,corner-01,INSIDE,fixed,calibrate_normal_only,36,4258,4234,6,18
+front-01.zip,20261223T141740Z-92edf2,front-01,INSIDE,moving,prior_motion_challenge,36,4271,4256,6,9
+hall-01.zip,20261223T151325Z-11ab4a,hall-01,OUTSIDE,fixed,prior_outside_challenge,36,4446,4439,6,1
+random-01.zip,20261223T152212Z-e48a4c,random-01,INSIDE,fixed,final,36,4313,4304,6,3
