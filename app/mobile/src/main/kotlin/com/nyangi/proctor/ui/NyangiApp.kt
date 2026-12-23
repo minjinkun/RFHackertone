@@ -216,7 +216,7 @@ private fun Tabs(
     val layout = setup.layout
     val edit = { next: ClassroomLayout -> edited.value = true; actions.editLayout(next) }
     when {
-        tab == Tab.ROOM && layout == null && setup.room == null && setup.rooms.isNotEmpty() -> rooms(null, modifier)
+        tab == Tab.ROOM && layout == null && setup.room == null -> rooms(null, modifier)
         tab == Tab.ROOM && layout == null -> RoomStartScreen(setup, { onOpen(ROOMS) }, { onOpen(CAMERA) }, { r, c -> edit(gridLayout(r, c)) }, modifier)
         tab == Tab.ROOM && layout != null -> RoomEditScreen(
             layout,
