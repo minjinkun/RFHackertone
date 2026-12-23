@@ -1,5 +1,7 @@
 # 핫스팟 탐지 모델 2차 실험 계획
 
+**고정 HackRF 1대로 정상·비정상을 판정하는 실험**은 [실행 방법과 한계](BINARY_SDR.md), [실측 7회 결과](binary-sdr-v1.csv)에 정리했다. 아래 AP 기반 실험과 입력 및 평가 단위가 다르다.
+
 [실측 ZIP 7개와 세션 목록](measured-v1/) · [1차 평가 결과](comparison-v1.csv) · [비교 기준 실행 코드](baseline.py)
 
 **다음 실험에서 확인할 질문은 하나다. 실내 구석의 약한 신호를 놓치지 않으면서 복도에서 온 신호의 경보를 줄일 수 있을까?** 후보를 찾는 규칙은 그대로 두고, A는 후보별 우선순위를 정하는 모델을 비교한다. C는 모든 모델이 같은 관측값으로 비교되도록 전처리와 품질 관리를 맡는다.
@@ -24,7 +26,7 @@
 ```bash
 (cd model/hotspot/measured-v1 && sha256sum -c SHA256SUMS)
 python3 model/hotspot/baseline.py
-python3 -m unittest discover -s model/hotspot
+PYTHONPATH=src python3 -m unittest discover -s model/hotspot
 ```
 
 ## C와 A가 주고받을 자료
