@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-from collections import defaultdict
+from collections import defaultdict, deque
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -62,6 +62,7 @@ class ChannelModelRegistry:
         *,
         calibration_fraction: float = 0.25,
         random_state: int = 42,
+        stride_seconds: float = 1.0,
     ) -> ChannelModelRegistry:
         if not 0.2 <= calibration_fraction <= 0.5:
             raise ValueError("calibration_fraction must be between 0.2 and 0.5")
@@ -73,6 +74,23 @@ class ChannelModelRegistry:
         if not grouped:
             raise ValueError("no normal baseline records were provided")
 
+        split_indices = {
+            key: int(len(rows) * (1 - calibration_fraction)) for key, rows in grouped.items()
+        }
+        return self._fit_channels(
+            grouped, split_indices, random_state=random_state, stride_seconds=stride_seconds
+        )
+
+    def _fit_channels(
+        self,
+        grouped: dict[tuple[str, str], list[FeatureRecord]],
+        split_indices: dict[tuple[str, str], int],
+        *,
+        random_state: int,
+        stride_seconds: float = 1.0,
+    ) -> ChannelModelRegistry:
+        """Fit preselected channels at explicit chronological calibration boundaries."""
+        policy = replace(policy_from_alert_threshold(0.995), stride_seconds=stride_seconds)
         detectors: dict[tuple[str, str], CandidateDetector] = {}
         summaries: dict[tuple[str, str], ChannelTrainingSummary] = {}
         specs = {}
@@ -80,7 +98,7 @@ class ChannelModelRegistry:
         ends = {}
         for channel_key, channel_records in sorted(grouped.items()):
             channel_records.sort(key=lambda record: record.timestamp)
-            split_at = int(len(channel_records) * (1 - calibration_fraction))
+            split_at = split_indices[channel_key]
             specs[channel_key] = (channel_records[0].band_limits, channel_records[0].window_seconds)
             if any(
                 (r.band_limits, r.window_seconds) != specs[channel_key] for r in channel_records
@@ -106,6 +124,11 @@ class ChannelModelRegistry:
             medians[channel_key] = np.median(training, axis=0)
             calibration = np.asarray([record.features for record in calibration_records])
             detector = build_candidate(self.candidate, random_state=random_state)
+            if self.candidate == "lstm":
+                from .lstm import sequences
+
+                training = sequences(training_records, stride=stride_seconds)
+                calibration = sequences(calibration_records, stride=stride_seconds)
             detector.fit(training, calibration)
             detectors[channel_key] = detector
             summaries[channel_key] = ChannelTrainingSummary(
@@ -118,7 +141,7 @@ class ChannelModelRegistry:
         self.channel_specs = specs
         self.medians = medians
         self.selection_end = None
-        self.policy = policy_from_alert_threshold(0.995)
+        self.policy = policy
         self.baseline_end = ends
         self.detectors = detectors
         self.training_summary = summaries
@@ -126,7 +149,10 @@ class ChannelModelRegistry:
         return self
 
     def score_batch(
-        self, records: Iterable[FeatureRecord]
+        self,
+        records: Iterable[FeatureRecord],
+        *,
+        history: dict[tuple[str, str, str], deque[FeatureRecord]] | None = None,
     ) -> list[tuple[ScoredWindow, ScoreExplanation]]:
         grouped = defaultdict(list)
         for record in records:
@@ -138,7 +164,14 @@ class ChannelModelRegistry:
             grouped[key].append(record)
         result = []
         for key, rows in grouped.items():
-            explanations = self.detectors[key].explain([r.features for r in rows])
+            if self.candidate == "lstm":
+                from .lstm import sequences
+
+                rows.sort(key=lambda r: r.timestamp)
+                values = sequences(rows, history, stride=self.policy.stride_seconds)
+            else:
+                values = [r.features for r in rows]
+            explanations = self.detectors[key].explain(values)
             for r, explanation in zip(rows, explanations, strict=True):
                 name = explanation.strongest_features[0]
                 index = FEATURE_NAMES.index(name)
@@ -180,7 +213,12 @@ class ChannelModelRegistry:
 
     @classmethod
     def load(cls, path: str | Path) -> ChannelModelRegistry:
-        artifact = joblib.load(Path(path))
+        try:
+            artifact = joblib.load(Path(path))
+        except ModuleNotFoundError as exc:
+            if exc.name != "torch":
+                raise
+            raise ValueError("LSTM requires PyTorch. Install rfhackertone[lstm].") from exc
         if not isinstance(artifact, dict) or artifact.get("artifact_version") != ARTIFACT_VERSION:
             raise ValueError("unsupported model artifact version")
         if tuple(artifact.get("feature_names", ())) != FEATURE_NAMES:

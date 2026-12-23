@@ -1,0 +1,159 @@
+{
+  "source": "LOG-a-TEC, SensorLab, Jo\u017eef Stefan Institute, CC BY-NC-SA 4.0",
+  "source_url": "https://log-a-tec.eu/dataset-files/ws_traffic_20170606.zip",
+  "modification": "Synthetic narrowband power added to measured spectrum bins",
+  "holdout_sha256": "14fa2a1a771d7fb048699a77560172264a7568515931e1be58f374ad54243581",
+  "threshold_dbm": -112.0,
+  "sigma_bins": 2.0,
+  "seed": 42,
+  "onset_s": 20,
+  "decision_horizon_s": 20,
+  "signals": [
+    {
+      "name": "continuous_120",
+      "peak_dbm": -120,
+      "on_seconds": 20,
+      "period": 20
+    },
+    {
+      "name": "continuous_112",
+      "peak_dbm": -112,
+      "on_seconds": 20,
+      "period": 20
+    },
+    {
+      "name": "continuous_105",
+      "peak_dbm": -105,
+      "on_seconds": 20,
+      "period": 20
+    },
+    {
+      "name": "continuous_95",
+      "peak_dbm": -95,
+      "on_seconds": 20,
+      "period": 20
+    },
+    {
+      "name": "periodic_95",
+      "peak_dbm": -95,
+      "on_seconds": 1,
+      "period": 4
+    },
+    {
+      "name": "brief_95",
+      "peak_dbm": -95,
+      "on_seconds": 1,
+      "period": 20
+    }
+  ],
+  "models": {
+    "lstm": {
+      "artifact_sha256": "07d00b3b24d718406413a112616e320e7dc90a836dbacd96ff0338e0b80134d7",
+      "alert_threshold": 0.965,
+      "results": {
+        "continuous_120": {
+          "pairs": 74,
+          "control_alert_or_already_active": 0,
+          "eligible_pairs": 74,
+          "watch_or_higher": 10,
+          "new_alerts": 1,
+          "median_delay_s": 14.0
+        },
+        "continuous_112": {
+          "pairs": 74,
+          "control_alert_or_already_active": 0,
+          "eligible_pairs": 74,
+          "watch_or_higher": 74,
+          "new_alerts": 74,
+          "median_delay_s": 8.0
+        },
+        "continuous_105": {
+          "pairs": 74,
+          "control_alert_or_already_active": 0,
+          "eligible_pairs": 74,
+          "watch_or_higher": 74,
+          "new_alerts": 74,
+          "median_delay_s": 8.0
+        },
+        "continuous_95": {
+          "pairs": 74,
+          "control_alert_or_already_active": 0,
+          "eligible_pairs": 74,
+          "watch_or_higher": 74,
+          "new_alerts": 74,
+          "median_delay_s": 8.0
+        },
+        "periodic_95": {
+          "pairs": 74,
+          "control_alert_or_already_active": 0,
+          "eligible_pairs": 74,
+          "watch_or_higher": 70,
+          "new_alerts": 40,
+          "median_delay_s": 15.0
+        },
+        "brief_95": {
+          "pairs": 74,
+          "control_alert_or_already_active": 0,
+          "eligible_pairs": 74,
+          "watch_or_higher": 6,
+          "new_alerts": 2,
+          "median_delay_s": 13.5
+        }
+      }
+    },
+    "ensemble": {
+      "artifact_sha256": "731881fd66578b7697adc3c86165c7c02869510845f528a49435680e28822e9b",
+      "alert_threshold": 0.964,
+      "results": {
+        "continuous_120": {
+          "pairs": 74,
+          "control_alert_or_already_active": 1,
+          "eligible_pairs": 73,
+          "watch_or_higher": 7,
+          "new_alerts": 0,
+          "median_delay_s": null
+        },
+        "continuous_112": {
+          "pairs": 74,
+          "control_alert_or_already_active": 1,
+          "eligible_pairs": 73,
+          "watch_or_higher": 10,
+          "new_alerts": 0,
+          "median_delay_s": null
+        },
+        "continuous_105": {
+          "pairs": 74,
+          "control_alert_or_already_active": 1,
+          "eligible_pairs": 73,
+          "watch_or_higher": 73,
+          "new_alerts": 73,
+          "median_delay_s": 9.0
+        },
+        "continuous_95": {
+          "pairs": 74,
+          "control_alert_or_already_active": 1,
+          "eligible_pairs": 73,
+          "watch_or_higher": 73,
+          "new_alerts": 73,
+          "median_delay_s": 8.0
+        },
+        "periodic_95": {
+          "pairs": 74,
+          "control_alert_or_already_active": 1,
+          "eligible_pairs": 73,
+          "watch_or_higher": 19,
+          "new_alerts": 15,
+          "median_delay_s": 9.0
+        },
+        "brief_95": {
+          "pairs": 74,
+          "control_alert_or_already_active": 1,
+          "eligible_pairs": 73,
+          "watch_or_higher": 10,
+          "new_alerts": 2,
+          "median_delay_s": 9.0
+        }
+      }
+    }
+  }
+}
