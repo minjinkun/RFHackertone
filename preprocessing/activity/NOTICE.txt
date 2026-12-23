@@ -1,0 +1,17 @@
+wifi.csv
+Sure, Pallaviram, K, Raghu, Reddy, Rohan Supraj and S, Suchith Reddy (2026).
+Spectrograms of SDR Acquired Wireless Frames, Mendeley Data, V1.
+https://data.mendeley.com/datasets/cnpcymjysj/1
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+Five tiles per parent summarized together. NORMAL is Bluetooth file transfer alone.
+ANOMALY means Wi-Fi transfer (alone or simultaneous with Bluetooth).
+
+lte.csv
+Keith Forsyth et al., NIST High-SNR I/Q Recordings of FDD LTE User Equipment Emissions.
+https://doi.org/10.18434/mds2-3177
+https://www.nist.gov/director/copyright-fair-use-and-licensing-statements-srd-data-and-software
+Derived normalized spectral and time statistics for 2 s windows from conducted 1.4 MHz captures.
+NORMAL is 1-2 allocated resource blocks. ANOMALY is 3-6. All recordings are active.
+
+These experimental contrasts are independent. Neither dataset establishes application use,
+classroom location or misconduct. No endorsement by authors or institutions is implied.

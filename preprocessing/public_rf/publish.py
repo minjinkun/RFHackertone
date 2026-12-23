@@ -48,12 +48,24 @@ def request(client, method, path, **kwargs):
         time.sleep(2**attempt)
 
 
+def require_binary(lines):
+    count = 0
+    for line in lines:
+        if json.loads(line)["collection"].get("ground_truth") not in ("NORMAL", "ANOMALY"):
+            raise ValueError("Unreviewed data cannot enter B")
+        count += 1
+    if not count:
+        raise ValueError("No labeled windows")
+
+
 def upload(client, capture, out):
     directory = out / capture.session_id
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     session, sensor = manifest["session"], manifest["sensor"]
     path = directory / "windows.jsonl"
     quality = manifest["quality"]
+    if not path.exists():
+        raise ValueError("No reviewed windows. Build preprocessing.ground_truth for B.")
     if not (
         session["session_id"] == sensor["session_id"] == capture.session_id
         and sensor["sensor_id"] == capture.sensor_id
@@ -63,6 +75,8 @@ def upload(client, capture, out):
         and digest(path) == quality["windows_sha256"]
     ):
         raise ValueError(f"{directory}: source or file integrity check failed")
+    with path.open(encoding="utf-8") as data:
+        require_binary(data)
     request(client, "PUT", "sessions", json=session)
     request(client, "PUT", "sensors", json=sensor)
     counts = Counter(accepted=0, duplicate=0)
@@ -121,7 +135,6 @@ def publish(captures, out, port):
         for source, items in groupby(captures, key=lambda c: c.dataset):
             group = list(items)
             total = sum(upload(client, item, out) for item in group)
-            # Do not request B's default NORMAL/ANOMALY training selection.
             spec = {
                 "name": f"public-{source}-replay",
                 "created_by": "C",
@@ -129,8 +142,7 @@ def publish(captures, out, port):
                 "filters": {
                     "session_ids": [c.session_id for c in group],
                     "sources": ["REAL"],
-                    "phases": ["LIVE"],
-                    "ground_truths": ["UNKNOWN"],
+                    "ground_truths": ["NORMAL", "ANOMALY"],
                 },
             }
             dataset = request(client, "POST", "datasets", json=spec).json()["dataset"]

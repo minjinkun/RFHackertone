@@ -17,7 +17,7 @@ No endorsement by the source authors. These are not attendance or cheating label
 jaen.csv
 José Luis López Ruiz and Macarena Espinilla, UJALoc-BLE-NLOS.
 https://doi.org/10.5281/zenodo.19076975
-Room assignments manually read from plane.pdf. Ambiguous point groups are UNKNOWN.
+Room assignments manually read from plane.pdf. Excluded ambiguous points. ANOMALY means same room, NORMAL means other room.
 Replaced transmitter addresses with published numbers and timestamps with relative seconds.
 For each beacon the fields are median dBm, count, IQR dB and peak dBm over 2 and 8 seconds.
 The 2 s windows advance 1 s. Only windows with a measurement are included.

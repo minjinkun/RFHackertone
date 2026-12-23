@@ -14,8 +14,9 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(root, download=False):
-    manifest = json.loads(Path(__file__).with_name("sources.json").read_text())
+def verify(root, download=False, *, manifest=None):
+    if manifest is None:
+        manifest = json.loads(Path(__file__).with_name("sources.json").read_text())
 
     def fetch(name):
         file = root / name

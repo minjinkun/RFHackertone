@@ -109,7 +109,6 @@ def windows(capture, path, report, excluded):
                     "collection": {
                         "session_id": capture.session_id,
                         "phase": "LIVE",
-                        "ground_truth": "UNKNOWN",
                         "scenario": f"public replay / {capture.dataset} / {capture.name}",
                     },
                 }
@@ -120,7 +119,7 @@ def build(capture, path, out, validate):
     target = out / capture.session_id
     target.mkdir(parents=True, exist_ok=True)
     quality = {"candidates": capture.seconds - 1, "accepted": 0}
-    feature_path = target / "windows.jsonl"
+    feature_path = target / "measurements.jsonl"
     temp = feature_path.with_suffix(".part")
     with (
         temp.open("w", encoding="utf-8") as rows,

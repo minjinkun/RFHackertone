@@ -31,7 +31,7 @@ export OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2
 python -m preprocessing.ground_truth.retrain --out "$WORK/run"
 ```
 
-이 절차는 새 폴더에서 v1·v2 LSTM을 재학습하고 v2의 후보 7개를 비교한다. 선택 후 두 종류의 평가를 실시한다. `assess`는 사건마다 초기화하고, `score`는 이전 실측 이력과 보류 구간을 함께 재생한다. `comparison.json`의 `alert_run_starts`는 후자의 경고 시작 시점이 속한 라벨을 표시한다. UNKNOWN은 점수 지표나 정상 오경고에 포함하지 않는다. 기존 라벨의 의미는 지속 송신이다. 실제 시험실의 허용 여부와 단말 사용은 판별할 수 없다.
+두 LSTM과 후보 7개를 비교한다. 검토가 끝난 창만 사용하고 공백을 건너뛰어 이어 붙이지 않는다. `comparison.json`의 `decision_cut`은 검증 자료로 정한 구간별 기준이다. 최종 251개에서 지속성 모델의 정상 오탐 38/208, 이상 미탐 8/43, ROC-AUC 0.851이다. 별도의 기존 대시보드 연속 경고 정책은 6개 사건 중 1개를 경고했다. 실제 시험실의 허용 여부나 앱 사용은 판별할 수 없다.
 
 ## 원본에서 다시 만들기
 

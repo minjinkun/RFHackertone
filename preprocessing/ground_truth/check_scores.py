@@ -1,4 +1,4 @@
-"""Join A's blind score output to selected labels, without scoring the context as normal."""
+"""Check that every replay decision maps one to one to a reviewed binary label."""
 
 import argparse
 import json
@@ -24,7 +24,7 @@ def check(folder, split, scores):
     context = folder / f"{split}-context.jsonl"
     if (
         digest(labeled) != report["datasets"][name]["sha256"]
-        or digest(context) != report["blind_context"][split]["sha256"]
+        or digest(context) != report["replay"][split]["sha256"]
     ):
         raise ValueError("Ground truth or context hash mismatch")
     session = f"{report['policy']}-{split}"
@@ -35,8 +35,8 @@ def check(folder, split, scores):
     }
     labels, values = [], []
     states = {key: Counter() for key in ("NORMAL", "ANOMALY")}
-    starts = Counter(NORMAL=0, ANOMALY=0, UNKNOWN=0)
-    last_alert = None
+    starts = Counter(NORMAL=0, ANOMALY=0)
+    last_positive = None
     versions = set()
     for row, pred in zip(read(context), read(scores), strict=True):
         if (
@@ -49,25 +49,22 @@ def check(folder, split, scores):
             raise ValueError(f"Wrong split, order or sample at {row['sample_id']}")
         versions.add(pred["model_version"])
         target = truth.pop(row["sample_id"], None)
-        # Track new ALERT runs on the complete single-channel replay before
-        # removing unscored history. A state carried into another label is not a new alert.
-        if pred["fused_state"] == "ALERT":
+        if target not in states or target != row["collection"]["ground_truth"]:
+            raise ValueError("missing or conflicting binary truth")
+        decision = pred["decision"]
+        if decision not in states:
+            raise ValueError("expected exactly one binary decision")
+        if decision == "ANOMALY":
             stamp = datetime.fromisoformat(row["timestamp"])
-            if last_alert is None or (stamp - last_alert).total_seconds() > 1.5:
-                starts[target or "UNKNOWN"] += 1
-            last_alert = stamp
+            if last_positive is None or (stamp - last_positive).total_seconds() > 1.5:
+                starts[target] += 1
+            last_positive = stamp
         else:
-            last_alert = None
-        if target is None:
-            continue
+            last_positive = None
         labels.append(target == "ANOMALY")
         values.append(pred["anomaly_score"])
-        states[target][pred["fused_state"]] += 1
-    if (
-        truth
-        or len(versions) != 1
-        or len(labels) != report["blind_context"][split]["scored_labels"]
-    ):
+        states[target][decision] += 1
+    if truth or len(versions) != 1 or len(labels) != report["replay"][split]["scored_labels"]:
         raise ValueError("Missing labels or mixed models")
     return {
         "split": split,
@@ -75,8 +72,8 @@ def check(folder, split, scores):
         "scored_windows": len(labels),
         "window_roc_auc": roc_auc_score(labels, values),
         "window_average_precision": average_precision_score(labels, values),
-        "states_by_truth": states,
-        "alert_run_starts": starts,
+        "decisions_by_truth": states,
+        "anomaly_run_starts": starts,
     }
 
 

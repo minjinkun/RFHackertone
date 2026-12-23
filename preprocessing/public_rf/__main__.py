@@ -31,6 +31,10 @@ def main():
         if not args.schema.is_file():
             parser.error("pass --schema /path/to/A-or-B/contracts/model.feature-window.schema.json")
         schema = json.loads(args.schema.read_text(encoding="utf-8"))
+        # This is a private measurement cache. It is never an A/B feature window.
+        # Use the team's feature ranges here and validate the labeled export separately.
+        schema["properties"]["collection"]["required"].remove("ground_truth")
+        del schema["properties"]["collection"]["properties"]["ground_truth"]
         Draft202012Validator.check_schema(schema)
         validate = Draft202012Validator(
             schema, format_checker=Draft202012Validator.FORMAT_CHECKER

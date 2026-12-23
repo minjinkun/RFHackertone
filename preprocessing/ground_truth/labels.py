@@ -109,11 +109,11 @@ def classify(clip, settings, second):
     """Return a proxy label and source line numbers. No extrapolation outside a review."""
     start, end = second * US, (second + 2) * US
     if start < clip[0] or end > clip[1]:
-        return "UNKNOWN", "outside_review", ""
-    matches, candidates = [], []
+        return None
+    matches, marked = [], False
     for db, pair in settings.items():
         votes = []
-        for expert, boxes in enumerate(pair, 1):
+        for boxes in pair:
             hits = []
             for box in boxes:
                 if box.start >= end or box.end < start:
@@ -121,7 +121,7 @@ def classify(clip, settings, second):
                 # A short box clipped at either display edge cannot clear a negative.
                 if box.end - box.start >= MIN_SPAN or box.start == clip[0] or box.end == clip[1]:
                     hits.append(box)
-                    candidates.append(f"{db}/{expert}/{box.line}")
+                    marked = True
             votes.append(hits)
         for a in votes[0]:
             for b in votes[1]:
@@ -129,6 +129,6 @@ def classify(clip, settings, second):
                     matches.append(f"{db}/{a.line}/{b.line}")
     if matches:
         return "ANOMALY", "shared_span", " ".join(matches)
-    if candidates:
-        return "UNKNOWN", "uncertain", " ".join(candidates)
+    if marked:
+        return None
     return "NORMAL", "no_sustained_mark", ""

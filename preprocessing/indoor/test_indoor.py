@@ -74,7 +74,7 @@ def test_registration_and_expiry():
     assert decide(room, p, o) == "KEEP"
     assert decide(room, p, dict(o, key=FIXED, estimate=None)) == "DROP_ATTENDANCE"
     assert decide(room, p, dict(o, key=TEMP)) == "KEEP"
-    assert decide(room, dict(p, attendance="phone"), o) == "HOLD_ATTENDANCE"
+    assert decide(room, dict(p, attendance="phone"), o) == "DROP_ATTENDANCE"
     assert (
         decide(room, dict(p, attendance="phone", temporary=[TEMP]), dict(o, key=TEMP))
         == "DROP_ATTENDANCE"
@@ -93,7 +93,7 @@ def test_registration_and_expiry():
         {"attendance": None},
         {"name": {}},
     ):
-        assert decide(room, dict(p, **change), o).startswith("HOLD")
+        assert decide(room, dict(p, **change), o).startswith("DROP_")
     for key in (FIXED[:-1] + "65536", FIXED[:-1] + "01", "", None, TEMP[:-1]):
         assert not valid_key(key)
 
@@ -117,12 +117,12 @@ def test_registration_and_expiry():
 )
 def test_no_unverified_pass(change):
     room, p, o = context()
-    assert decide(room, p, dict(o, **change)).startswith("HOLD")
+    assert decide(room, p, dict(o, **change)).startswith("DROP_")
 
 
 def test_uncertainty_is_diameter_and_grid_is_not_wall():
     room, p, o = context()
-    assert decide(room | {"layout": {}}, p, o) == "HOLD_GEOMETRY"
+    assert decide(room | {"layout": {}}, p, o) == "DROP_GEOMETRY"
     for field, value in [
         ("tracking_state", "LOST"),
         ("quality", 0.69),
@@ -132,12 +132,12 @@ def test_uncertainty_is_diameter_and_grid_is_not_wall():
     ]:
         assert decide(
             room, p, dict(o, estimate={**o["estimate"], field: value})
-        ).startswith("HOLD")
+        ).startswith("DROP_")
     b = p["walls_m"]
-    assert spatial(b, 9.5, 2, 2, 1, 0) == "HOLD_BOUNDARY"
+    assert spatial(b, 9.5, 2, 2, 1, 0) == "DROP_BOUNDARY"
     assert spatial(b, 9.5, 2, 2, 1, 90) == "DROP_OUTSIDE"
-    assert spatial(b, 4, 3, 0, 0, 0) == "HOLD_GEOMETRY"
-    assert spatial(b, 4, 3, 2, 1, math.nan) == "HOLD_GEOMETRY"
+    assert spatial(b, 4, 3, 0, 0, 0) == "DROP_GEOMETRY"
+    assert spatial(b, 4, 3, 2, 1, math.nan) == "DROP_GEOMETRY"
 
 
 def test_filtered_before_features():
@@ -156,8 +156,8 @@ def test_filtered_before_features():
         "KEEP": 2,
         "DROP_ATTENDANCE": 1,
         "DROP_OUTSIDE": 1,
-        "HOLD_LOCATION": 1,
-        "HOLD_BINDING": 1,
+        "DROP_LOCATION": 1,
+        "DROP_BINDING": 1,
     }
     assert len(windows) == 1
     assert windows[0]["values"]["max2"] == -60 and windows[0]["values"]["count2"] == 2
