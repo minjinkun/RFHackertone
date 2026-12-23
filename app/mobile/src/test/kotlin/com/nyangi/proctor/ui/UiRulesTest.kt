@@ -1,0 +1,180 @@
+package com.nyangi.proctor.ui
+
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.Place
+import com.nyangi.proctor.core.RoomScale
+import com.nyangi.proctor.core.Samples
+import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.core.seats
+import com.nyangi.proctor.data.Evidence
+import com.nyangi.proctor.data.ReviewStatus
+import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.data.ScorePoint
+import java.time.Instant
+import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UiRulesTest {
+    private val event = Samples.alert.snapshot.activeEvents.single()
+
+    @Test
+    fun `확인하기 전에만 확인하라고 말한다`() {
+        val place = Place("B3 부근")
+        assertEquals("B3 부근 확인 필요", event.headline(place))
+        assertEquals("B3 부근 확인 권장", event.copy(state = RfState.WATCH).headline(place))
+        assertEquals("B3 부근", event.copy(reviewStatus = ReviewStatus.DISMISSED).headline(place))
+    }
+
+    @Test
+    fun `자리를 모르면 센서가 몇 개 잡았는지 말한다`() {
+        val unknown = Place("위치 모름")
+        assertEquals("센서 3개 감지, 확인 필요", event.copy(locationHint = null).headline(unknown))
+        assertEquals("Wi-Fi 2.4GHz, 센서 3개", event.copy(reviewStatus = ReviewStatus.ACKNOWLEDGED).headline(unknown))
+    }
+
+    @Test
+    fun `센서가 끊기지 않고 잡은 시간만 센다`() {
+        fun points(vararg states: RfState) = states.mapIndexed { i, s ->
+            ScorePoint("sensor-01", "ble", Instant.ofEpochSecond(1000L + i), if (s == RfState.NORMAL) 0.1 else 0.99, s)
+        }
+        val (n, o, w) = RfState.entries
+        assertEquals("2초", heldWord(points(w, n, o, w, w), o))
+        assertEquals("1초", heldWord(points(w, n, o, w, w), w))
+        assertEquals("지금은 평소", heldWord(points(w, w, n), w))
+        assertEquals("지금은 관찰", heldWord(points(w, w, o), w))
+        assertEquals("2초 넘게", heldWord(points(w, w, w), w))
+        assertEquals("기록 없음", heldWord(emptyList(), w))
+        assertEquals(RfState.WATCH, event.heldFrom)
+        assertEquals(o, event.copy(state = o).heldFrom)
+    }
+
+    @Test
+    fun `서버의 용어와 센서 ID를 화면의 말로 바꾼다`() {
+        val e = event.copy(bandName = "wifi-2g", explanation = "경고 단계가 WATCH 아래로 내려갔습니다. wifi-2g")
+        assertEquals("경고 단계가 주의 아래로 내려갔습니다. Wi-Fi 2.4GHz", e.story())
+        val rssi = Evidence("sensor-01 평균 신호 세기", JsonPrimitive(-45.237), JsonPrimitive(-78.91), "dBm")
+        assertEquals("sensor-01" to "평균 신호 세기", rssi.split(event.sensorIds))
+        assertEquals("-45.2 dBm", rssi.word(rssi.current))
+        assertEquals(null to "경고 단계 센서 수", Evidence("경고 단계 센서 수", null, null, "count").split(event.sensorIds))
+    }
+
+    @Test
+    fun `값이 없으면 0으로 쓰지 않는다`() {
+        val ratio = Evidence("대역 점유율", JsonPrimitive(0.31), null, "ratio")
+        assertEquals("31%", ratio.word(ratio.current))
+        assertEquals("값 없음", ratio.word(ratio.baseline))
+        assertEquals("0%", ratio.word(JsonPrimitive(0)))
+        assertEquals("3개", ratio.copy(unit = "count").word(JsonPrimitive(3)))
+        assertEquals("값 없음", scoreWord(null))
+    }
+
+    @Test
+    fun `끊기면 어떤 위치도 지금 위치가 아니다`() {
+        val place = Samples.alert.places.getValue(event.eventId)
+        assertTrue(Samples.alert.isCurrent(place))
+        assertFalse(Samples.disconnected.isCurrent(place))
+        assertEquals(Samples.disconnected.lastReceivedAt, Samples.disconnected.placeTime(place))
+    }
+
+    @Test
+    fun `확인 전 이벤트가 먼저 온다`() {
+        val sorted = Samples.busy.snapshot.activeEvents.byUrgency()
+        assertEquals(listOf(RfState.ALERT, RfState.OBSERVE, RfState.WATCH), sorted.map { it.state })
+        assertEquals(ReviewStatus.ACKNOWLEDGED, sorted.last().reviewStatus)
+    }
+
+    @Test
+    fun `같은 곳의 확인 전 이벤트만 묶는다`() {
+        val twin = event.copy(eventId = "twin", bandName = "ble")
+        val seen = event.copy(eventId = "seen", reviewStatus = ReviewStatus.ACKNOWLEDGED)
+        val place = Samples.alert.places.getValue(event.eventId)
+        val state = Samples.alert.copy(
+            snapshot = Samples.alert.snapshot.copy(activeEvents = listOf(event, twin, seen)),
+            places = listOf(event, twin, seen).associate { it.eventId to place },
+        )
+        assertEquals(listOf(event, twin), state.together(event))
+        val unknown = state.copy(places = state.places.mapValues { Place("위치 모름") })
+        assertEquals(listOf(event), unknown.together(event))
+    }
+
+    @Test
+    fun `한 번 눌러 책상을 빼고 다시 놓는다`() {
+        val room = gridLayout(2, 3)
+        val removed = room.toggleDesk(1, 1)
+        assertEquals(5, removed.seats().size)
+        assertEquals(room.seats().map { it.id }, removed.toggleDesk(1, 1).seats().map { it.id })
+        // 인식 결과에 아예 없던 칸도 놓을 수 있다.
+        assertEquals(6, room.copy(desks = room.desks.drop(1)).toggleDesk(0, 0).seats().size)
+    }
+
+    @Test
+    fun `좌석 수는 3석 다음에 1석이다`() {
+        var room = gridLayout(1, 2)
+        val counts = List(3) { room = room.nextSeats(0, 0); room.deskAt(0, 0).seats }
+        assertEquals(listOf(2, 3, 1), counts)
+        assertEquals(3, room.allSeats(3).sameSeats())
+        assertNull(room.nextSeats(0, 0).sameSeats())
+    }
+
+    @Test
+    fun `통로를 켰다 끈다`() {
+        val room = gridLayout(2, 3)
+        assertEquals(setOf(1), room.toggleAisle(1).aisles)
+        assertEquals(room, room.toggleAisle(1).toggleAisle(1))
+    }
+
+    @Test
+    fun `통로가 있어도 구조도 좌표가 칸 사이를 잇는다`() {
+        val room = Samples.large
+        val g = MapGeometry(room, Size(1000f, 1200f), 80f, 300f)
+        val left = g.point(GridPoint(1f, 0f)).x
+        val right = g.point(GridPoint(2f, 0f)).x
+        assertTrue(right - left > g.pitch * 1.5f)
+        assertEquals((left + right) / 2, g.point(GridPoint(1.5f, 0f)).x, 0.5f)
+        assertEquals(1, g.boundaryAt((left + right) / 2))
+        // 뒷줄이 위, 교탁이 아래다.
+        assertTrue(g.point(GridPoint(0f, 5f)).y < g.point(GridPoint(0f, 0f)).y)
+        assertTrue(g.podium.top > g.cell(0, 0).bottom)
+        for (row in 0 until room.rows) for (col in 0 until room.cols) assertEquals(row to col, g.cellAt(g.cell(row, col).center))
+        assertNull(g.cellAt(Offset((left + right) / 2, g.cell(0, 0).center.y)))
+    }
+
+    @Test
+    fun `자리가 아주 좁아도 구조도 계산이 멈추지 않는다`() {
+        for (area in listOf(Size(0f, 0f), Size(800f, 20f), Size(5f, 900f))) {
+            val g = MapGeometry(Samples.large, area, 80f, 300f, head = 60f)
+            assertTrue(g.pitch >= 0f)
+            assertTrue(g.desk(0, 0).height >= 0f)
+        }
+    }
+
+    @Test
+    fun `한글은 띄어쓰기에서만 줄이 바뀐다`() {
+        val text = "기준점에서 몇 m인지 (선택) 3개"
+        assertEquals(text, text.wholeWords().replace("\u2060", ""))
+        assertEquals("몇 m\u2060인\u2060지", "몇 m인지".wholeWords())
+        assertEquals("Wi-Fi 2.4GHz", "Wi-Fi 2.4GHz".wholeWords())
+    }
+
+    @Test
+    fun `위치를 재는 책상은 좌석 이름으로 부른다`() {
+        assertEquals("A1" to "C4", gridLayout(3, 4).run { firstName() to lastName() })
+        assertEquals("A1" to "B6", gridLayout(2, 2).allSeats(3).run { firstName() to lastName() })
+        assertEquals("A줄 첫 칸", gridLayout(2, 2).toggleDesk(0, 0).firstName())
+    }
+
+    @Test
+    fun `책상 위치는 네 숫자가 맞아야 저장된다`() {
+        assertNull(scaleOf("1", "", "7", "4.5"))
+        assertEquals(RoomScale(1f, 1.5f, 7f, 4.5f), scaleOf("1", "1,5", " 7 ", "4.5"))
+        assertNull(gridLayout(3, 4).problemWith(RoomScale(7f, 1.5f, 1f, 4.5f)))
+        assertNotNull(gridLayout(3, 4).problemWith(RoomScale(1f, 1.5f, 1f, 4.5f)))
+    }
+}
