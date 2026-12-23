@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -27,12 +29,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.data.ReviewStatus
 
 private enum class Tab(val word: String, val icon: ImageVector) {
     MONITOR("감독", Icons.Seats),
@@ -70,7 +75,8 @@ fun NyangiApp(
             null -> Column {
                 Tabs(tab, setup, monitor, actions, { page = it }, { tab = it }, inside.weight(1f))
                 HorizontalDivider(color = Soft)
-                TabBar(tab) { tab = it }
+                val waiting = monitor?.snapshot?.activeEvents.orEmpty().count { it.reviewStatus == ReviewStatus.UNREVIEWED }
+                TabBar(tab, waiting) { tab = it }
             }
             CAMERA -> CameraScreen(
                 setup,
@@ -133,12 +139,21 @@ private fun Tabs(
 }
 
 @Composable
-private fun TabBar(selected: Tab, onSelect: (Tab) -> Unit) = NavigationBar(containerColor = Paper, tonalElevation = 0.dp) {
+private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = NavigationBar(containerColor = Paper, tonalElevation = 0.dp) {
     for (t in Tab.entries) {
         NavigationBarItem(
             selected = t == selected,
             onClick = { onSelect(t) },
-            icon = { Icon(t.icon, null) },
+            // 다른 탭을 보는 동안 생긴 이벤트를 놓치지 않게 한다.
+            icon = {
+                if (t == Tab.MONITOR && t != selected && waiting > 0) {
+                    BadgedBox({
+                        Badge(Modifier.semantics { contentDescription = "확인 전 이벤트 ${waiting}건" }, Red, Paper) { Text("$waiting", style = MaterialTheme.typography.labelMedium) }
+                    }) { Icon(t.icon, null) }
+                } else {
+                    Icon(t.icon, null)
+                }
+            },
             label = { Text(t.word, style = MaterialTheme.typography.labelMedium) },
             colors = NavigationBarItemDefaults.colors(
                 selectedIconColor = Paper,

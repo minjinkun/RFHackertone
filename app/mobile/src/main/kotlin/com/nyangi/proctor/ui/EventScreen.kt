@@ -72,7 +72,13 @@ fun EventScreen(
                     live = monitor.connection != Connection.LOST,
                 )
             }
-            Hint(positionLine(event, place, monitor), Modifier.padding(horizontal = EdgePadding, vertical = 8.dp))
+            Hint(positionLine(event, place, monitor), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
+            if (layout != null && place?.center != null) {
+                Hint(
+                    if (monitor.isCurrent(place)) "고양이는 추정 위치, 빨간 선은 95% 범위, 점은 지나온 길입니다" else "속이 빈 고양이는 마지막 추정 위치, 점선은 그때의 95% 범위입니다",
+                    Modifier.padding(horizontal = EdgePadding),
+                )
+            }
 
             SectionTitle("감지한 센서")
             event.sensorIds.forEachIndexed { i, id -> Catcher(i, id, event, monitor, active) }

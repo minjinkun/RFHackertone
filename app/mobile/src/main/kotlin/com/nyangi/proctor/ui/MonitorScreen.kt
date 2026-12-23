@@ -1,9 +1,15 @@
 package com.nyangi.proctor.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.EaseOutQuart
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,7 +23,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +43,7 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
@@ -46,6 +59,7 @@ import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.SessionMode
 import com.nyangi.proctor.place.UNKNOWN_PLACE
+import kotlinx.coroutines.delay
 
 @Composable
 fun MonitorScreen(
@@ -59,34 +73,74 @@ fun MonitorScreen(
 ) {
     val events = monitor.snapshot.activeEvents.byUrgency()
     val lead = events.firstOrNull()?.takeIf { it.reviewStatus == ReviewStatus.UNREVIEWED }
-    Column(modifier.fillMaxSize()) {
-        Header(layout, monitor, onConnection)
-        ConnectionBand(monitor)
-        if (layout == null) {
-            Column(Modifier.weight(1f).padding(EdgePadding), Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
-                Text("책상 구조도가 없습니다", style = MaterialTheme.typography.titleLarge)
-                Hint("구조도를 만들면 어느 자리를 볼지 여기에 표시합니다. 없어도 아래에서 이벤트는 볼 수 있습니다.")
-                SideButton("구조도 만들기", onRoom)
+    BoxWithConstraints(modifier.fillMaxSize()) {
+        val short = maxHeight < 700.dp
+        // 자리를 모르는 신호뿐이면 구조도에 표시할 것이 없다. 짧은 화면에서는 여러 센서의 막대가 그 자리를 쓴다.
+        val placeless = lead != null && lead.isPlaceUnknown(monitor.places[lead.eventId]) && monitor.spots().none { it.place.seatIds.isNotEmpty() }
+        val mapless = short && placeless && layout != null && lead.sensorIds.size > 1
+        Column {
+            Header(layout, monitor, onConnection)
+            ConnectionBand(monitor)
+            if (layout == null) {
+                Column(Modifier.weight(1f).padding(EdgePadding), Arrangement.spacedBy(12.dp, Alignment.CenterVertically)) {
+                    Text("책상 구조도가 없습니다", style = MaterialTheme.typography.titleLarge)
+                    Hint("구조도를 만들면 어느 자리를 볼지 여기에 표시합니다. 없어도 아래에서 이벤트는 볼 수 있습니다.")
+                    SideButton("구조도 만들기", onRoom)
+                }
+            } else if (!mapless) {
+                SeatMap(
+                    layout,
+                    monitor.spots(),
+                    Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                    // 자리를 모르는 신호뿐이면 좌석이 평소처럼 보이지 않게 색을 뺀다.
+                    live = monitor.connection != Connection.LOST && !placeless,
+                    zoomable = true,
+                    onSpot = onEvent,
+                )
             }
-        } else {
-            SeatMap(
-                layout,
-                monitor.spots(),
-                Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                // 자리를 모르는 신호뿐이면 좌석이 평소처럼 보이지 않게 색을 뺀다.
-                live = monitor.connection != Connection.LOST &&
-                    (lead == null || monitor.places.values.any { it.seatIds.isNotEmpty() } || !lead.isPlaceUnknown(monitor.places[lead.eventId])),
-                zoomable = true,
-                onSpot = onEvent,
-            )
-        }
-        if (lead != null) {
-            val group = monitor.together(lead)
-            LeadEvent(lead, monitor, group.size, { onEvent(lead.eventId) }) {
-                group.forEach { onReview(it.eventId, ReviewAction.ACKNOWLEDGE) }
+            // 걸으면서 잘못 누를 수 있으므로 방금 한 표시는 이 화면에서 바로 되돌린다.
+            var marked by remember { mutableStateOf(emptyList<String>()) }
+            if (marked.isNotEmpty()) {
+                LaunchedEffect(marked) { delay(UNDO_MS); marked = emptyList() }
+                Undo(marked.size) {
+                    marked.forEach { onReview(it, ReviewAction.RESET) }
+                    marked = emptyList()
+                }
             }
+            // 판이 내려가는 동안에도 마지막 내용을 그린다.
+            var shown by remember { mutableStateOf(lead) }
+            if (lead != null) shown = lead
+            AnimatedVisibility(
+                lead != null,
+                if (mapless) Modifier.weight(1f) else Modifier,
+                enter = expandVertically(tween(280, easing = EaseOutQuart), Alignment.Top),
+                exit = shrinkVertically(tween(180, easing = EaseOutQuart), Alignment.Top),
+            ) {
+                shown?.let { event ->
+                    val group = monitor.together(event)
+                    LeadEvent(event, monitor, group.size, mapless, { onEvent(event.eventId) }) {
+                        val ids = group.map { it.eventId }
+                        ids.forEach { onReview(it, ReviewAction.ACKNOWLEDGE) }
+                        marked = ids
+                    }
+                }
+            }
+            if (events.isEmpty()) Quiet(monitor, onConnection) else EventRows(events - setOfNotNull(lead), monitor, if (short) 92.dp else 168.dp, onEvent)
         }
-        if (events.isEmpty()) Quiet(monitor, onConnection) else EventRows(events - setOfNotNull(lead), monitor, onEvent)
+    }
+}
+
+private const val UNDO_MS = 6_000L
+
+@Composable
+private fun Undo(count: Int, onUndo: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().background(Ink).padding(start = EdgePadding, end = 8.dp).heightIn(min = 52.dp)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(if (count > 1) "${count}건을 확인함으로 표시했습니다" else "확인함으로 표시했습니다", Modifier.weight(1f), color = Paper)
+        TextButton(onUndo, Modifier.heightIn(min = 48.dp)) { Text("되돌리기", color = Paper, style = MaterialTheme.typography.labelLarge) }
     }
 }
 
@@ -152,7 +206,7 @@ fun ConnectionBand(monitor: MonitorState) {
 }
 
 @Composable
-private fun LeadEvent(event: RfEvent, monitor: MonitorState, together: Int, onOpen: () -> Unit, onSeen: () -> Unit) {
+private fun LeadEvent(event: RfEvent, monitor: MonitorState, together: Int, tall: Boolean, onOpen: () -> Unit, onSeen: () -> Unit) {
     val place = monitor.places[event.eventId]
     val live = monitor.connection != Connection.LOST
     val alarm = live && event.state == RfState.ALERT
@@ -189,7 +243,7 @@ private fun LeadEvent(event: RfEvent, monitor: MonitorState, together: Int, onOp
             }
         }
         val unknown = event.isPlaceUnknown(place)
-        if (unknown) SensorHolds(event, monitor, text, if (alarm) Paper.copy(alpha = 0.5f) else Line)
+        if (unknown) SensorHolds(event, monitor, text, if (alarm) Paper.copy(alpha = 0.5f) else Line, if (tall) Modifier.weight(1f) else Modifier, tall)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StateLabel(event.state, text)
             val source = when {
@@ -221,9 +275,9 @@ fun positionLine(event: RfEvent, place: Place?, monitor: MonitorState): String {
 }
 
 @Composable
-private fun EventRows(events: List<RfEvent>, monitor: MonitorState, onEvent: (String) -> Unit) {
+private fun EventRows(events: List<RfEvent>, monitor: MonitorState, maxHeight: Dp, onEvent: (String) -> Unit) {
     if (events.isEmpty()) return
-    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 168.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxHeight)) {
         itemsIndexed(events, key = { _, e -> e.eventId }) { i, e -> EventRow(i, e, monitor.places[e.eventId], { onEvent(e.eventId) }) }
     }
 }
@@ -265,6 +319,6 @@ private fun Quiet(monitor: MonitorState, onConnection: () -> Unit) {
         }
         Text(title, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.titleLarge)
         Hint(detail)
-        if (monitor.lastReceivedAt == null) SideButton("서버 주소와 예시", onConnection, Modifier.fillMaxWidth().padding(top = 12.dp))
+        if (monitor.lastReceivedAt == null) SideButton("연결 설정", onConnection, Modifier.fillMaxWidth().padding(top = 12.dp))
     }
 }

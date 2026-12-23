@@ -117,7 +117,7 @@ fun SeatMap(
             for (spot in spots) drawArea(g, spot)
             // 범위의 선이 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
             for (desk in desks) drawNames(g, desk, text, name(desk), spot(desk))
-            for (spot in spots) spot.place.center?.let { drawCat(g.point(it), (g.pitch * 0.42f).coerceIn(15.dp.toPx(), 34.dp.toPx()), spot.current) }
+            for (spot in spots) spot.place.center?.let { drawCat(g.point(it), (g.pitch * 0.42f).coerceIn(12.dp.toPx(), 34.dp.toPx()), spot.current) }
         }
         for (spot in spots) drawNote(g, spot, seatNames, layout, text, label, zoom, pan)
     }
@@ -144,7 +144,7 @@ fun Zoomable(
         val density = LocalDensity.current
         val area = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
         val g = remember(layout, area, density, head) {
-            with(density) { MapGeometry(layout, area, podiumHeight.toPx(), maxPitch.toPx(), head.toPx()) }
+            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx()) }
         }
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
@@ -193,7 +193,7 @@ fun DrawScope.drawPodium(g: MapGeometry, text: TextMeasurer) {
     val r = CornerRadius(4.dp.toPx())
     drawRoundRect(Tint, g.podium.topLeft, g.podium.size, r)
     drawRoundRect(Line, g.podium.topLeft, g.podium.size, r, Stroke(1.5.dp.toPx()))
-    drawCentered(text, "교탁", g.podium, TextStyle(Print, 14.dp.toSp(), FontWeight.Bold))
+    drawCentered(text, "교탁", g.podium, TextStyle(Print, minOf(14.dp.toPx(), g.podium.height * 0.5f).toSp(), FontWeight.Bold))
 }
 
 fun DrawScope.drawDesk(
