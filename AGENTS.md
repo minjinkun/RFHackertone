@@ -44,7 +44,7 @@
 - E: `src/rfhackertone/location/`, `location/`
 - 공동: `contracts/`, `docs/CONTRACTS.md`, `docs/MODEL_INPUT_CONTRACT.md`
 
-안드로이드 패키지 기준 경로는 `app/mobile/src/main/kotlin/com/nyangi/proctor/`다. B와 D는 `team/room-routing`에서 분기한다. `core/`와 `place/`의 파일별 담당 및 경로 예시는 `docs/ROOM_ROUTING.md`를 따른다.
+안드로이드 패키지 기준 경로는 `app/mobile/src/main/kotlin/com/nyangi/proctor/`다. B와 D는 `main`에서 분기한다. `core/`와 `place/`의 파일별 담당 및 경로 예시는 `docs/ROOM_ROUTING.md`를 따른다.
 
 공유 계약을 임의로 바꾸지 않는다. 변경이 필요하면 이유, 기존 형식, 제안 형식, 영향을 받는 역할, 호환 방법과 검증 방법을 기록한다.
 
