@@ -322,4 +322,4 @@ private fun withoutStray(cols: List<Double>, pieces: List<Piece>): List<Double> 
     }
 }
 
-private fun List<Double>.middle() = if (isEmpty()) null else sorted()[size / 2]
+internal fun List<Double>.middle() = if (isEmpty()) null else sorted()[size / 2]

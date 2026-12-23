@@ -149,6 +149,63 @@ class LiveMapTest {
     }
 
     @Test
+    fun `안내가 좌우로 깜박이지 않는다`() {
+        for (seed in 0L..2L) {
+            val walk = walk(long, seed, forward = true)
+            val room = roomAt(walk)
+            val guide = ScanGuide()
+            val aims = walk.looks.map { (look, boxes) ->
+                room.add(look, boxes)
+                guide.saw(look)
+                guide.check(room.plan(), look).aim
+            }
+            val changes = aims.zipWithNext().count { (a, b) -> a != b }
+            assertTrue("90장면에 $changes 번 바뀌었다", changes <= 14)
+        }
+    }
+
+    private fun boxAt(left: Double, right: Double, cutRight: Boolean = false) = SeenBox(left, right, -0.1, false, cutRight, 0.8)
+
+    @Test
+    fun `나란한 책상 둘을 따로 찾았으면 둘을 묶은 상자는 버린다`() {
+        val left = boxAt(-0.2, 0.0)
+        val right = boxAt(0.01, 0.2)
+        assertEquals(listOf(left, right), withoutPairs(listOf(boxAt(-0.2, 0.2), left, right)))
+        // 한쪽만 찾았으면 묶은 상자가 나머지 책상을 알려 준다.
+        assertEquals(2, withoutPairs(listOf(boxAt(-0.2, 0.2), left)).size)
+    }
+
+    @Test
+    fun `눈앞의 책상은 이름이 정해지기 전에도 칸을 깐다`() {
+        val room = RoomMap().apply { axis.force(0.0) }
+        val look = Look(0.0, 0.0, 0.0, 0.0, -0.3, 0.73, 0.41)
+        val at = checkNotNull(look.show(0.2, 2.5, 0.7, 0.45, -0.75))
+        room.add(look, listOf(SeenBox(at.left, at.right, at.top, false, false, 0.8)))
+        val plan = room.plan()
+        assertNull(plan.grid)
+        assertEquals(0.2, plan.loose.single().u, 0.05)
+        // 점수가 낮은 것은 책상인지 더 본다.
+        val doubtful = RoomMap().apply { axis.force(0.0) }
+        doubtful.add(look, listOf(SeenBox(at.left, at.right, at.top, false, false, 0.45)))
+        assertTrue(doubtful.plan().loose.isEmpty())
+    }
+
+    @Test
+    fun `화면 끝에서 잘린 책상은 다른 책상의 폭을 빌려 자리를 짐작한다`() {
+        val room = RoomMap().apply { axis.force(0.0) }
+        val spots = listOf(-0.9 to 2.6, -0.1 to 2.6, -0.9 to 3.7, -0.1 to 3.7, 0.7 to 3.7)
+        val look = Look(0.0, 0.0, 0.0, 0.0, -0.25, 0.5, 0.41)
+        fun boxes(all: List<Pair<Double, Double>>) = all.map { (u, v) -> checkNotNull(look.show(u, v, 0.7, 0.45, -0.75)).let { SeenBox(it.left, it.right, it.top, false, false, 0.8) } }
+        repeat(4) { room.add(look, boxes(spots)) }
+        val cut = checkNotNull(look.show(1.2, 2.6, 0.7, 0.45, -0.75))
+        assertTrue(cut.left < look.tanX && cut.right > look.tanX)
+        room.add(look, boxes(spots) + SeenBox(cut.left, look.tanX, cut.top, false, true, 0.8))
+        val found = room.plan().desks.minBy { hypot(it.u - 1.2, it.v - 2.6) }
+        assertEquals(1.2, found.u, 0.15)
+        assertEquals(0.7, found.width, 0.15)
+    }
+
+    @Test
     fun `책상을 하나도 못 찾으면 구조도도 없다`() {
         val room = RoomMap().apply { axis.force(0.3) }
         val look = Look(0.0, 0.0, 0.0, 0.0, -0.2, 0.7, 0.4)
