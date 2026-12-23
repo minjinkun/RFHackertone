@@ -1,5 +1,6 @@
 package com.nyangi.proctor.ui
 
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -32,6 +33,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -57,6 +60,9 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.DeskScan
@@ -110,6 +116,7 @@ fun ScanScreen(
     modifier: Modifier = Modifier,
 ) {
     val scan by scanner.state.collectAsStateWithLifecycle()
+    WholeScreen()
     Row(modifier.fillMaxSize().background(Color.Black)) {
         Box(Modifier.weight(1f).fillMaxHeight()) {
             scanner.View(Modifier.fillMaxSize())
@@ -129,6 +136,23 @@ fun ScanScreen(
             }
         }
         Panel(room, scan, onDone, scanner::restart, onPhotos)
+    }
+}
+
+/** 두 손으로 들고 훑는 동안에는 화면을 누르지 않는다. 저절로 꺼지지 않게 하고, 카메라를 가리는 시계와 알림도 치운다. */
+@Composable
+private fun WholeScreen() {
+    val view = LocalView.current
+    val window = LocalActivity.current?.window
+    DisposableEffect(view, window) {
+        val bars = window?.let { WindowCompat.getInsetsController(it, view) }
+        view.keepScreenOn = true
+        bars?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        bars?.hide(WindowInsetsCompat.Type.systemBars())
+        onDispose {
+            view.keepScreenOn = false
+            bars?.show(WindowInsetsCompat.Type.systemBars())
+        }
     }
 }
 
