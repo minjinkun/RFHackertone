@@ -4,7 +4,8 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Desk
 import com.nyangi.proctor.core.seats
 
-const val MAX_SEATS = 3
+/** 가로로 긴 책상 하나에 앉는 사람 수의 상한. */
+const val MAX_SEATS = 4
 
 /** 구조도의 그 칸. 인식 결과에 아예 없는 칸도 못 찾은 칸으로 본다. */
 fun ClassroomLayout.deskAt(row: Int, col: Int) =
@@ -18,7 +19,7 @@ private fun ClassroomLayout.with(desk: Desk) = copy(desks = desks.filterNot { it
 /** 책상이면 빼고, 빈 칸이면 책상을 놓는다. */
 fun ClassroomLayout.toggleDesk(row: Int, col: Int) = deskAt(row, col).let { with(it.copy(found = !it.found)) }
 
-/** 좌석 수를 1, 2, 3석으로 돌아가며 바꾼다. 빈 칸이면 책상부터 놓는다. */
+/** 좌석 수를 1석부터 [MAX_SEATS]석까지 돌아가며 바꾼다. 빈 칸이면 책상부터 놓는다. */
 fun ClassroomLayout.nextSeats(row: Int, col: Int) = deskAt(row, col).let {
     with(if (it.found) it.copy(seats = it.seats % MAX_SEATS + 1) else it.copy(found = true))
 }

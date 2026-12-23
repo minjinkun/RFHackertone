@@ -139,10 +139,10 @@ class UiRulesTest {
     }
 
     @Test
-    fun `좌석 수는 3석 다음에 1석이다`() {
+    fun `좌석 수는 4석 다음에 1석이다`() {
         var room = gridLayout(1, 2)
-        val counts = List(3) { room = room.nextSeats(0, 0); room.deskAt(0, 0).seats }
-        assertEquals(listOf(2, 3, 1), counts)
+        val counts = List(4) { room = room.nextSeats(0, 0); room.deskAt(0, 0).seats }
+        assertEquals(listOf(2, 3, 4, 1), counts)
         assertEquals(3, room.allSeats(3).sameSeats())
         assertNull(room.nextSeats(0, 0).sameSeats())
     }
