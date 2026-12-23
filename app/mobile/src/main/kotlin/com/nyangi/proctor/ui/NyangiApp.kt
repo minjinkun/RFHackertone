@@ -187,13 +187,31 @@ fun NyangiApp(
             SCALE -> if (layout == null) LaunchedEffect(Unit) { close() } else {
                 ScaleScreen(layout, { actions.editLayout(layout.copy(scale = it)); close() }, close, whole)
             }
-            CONNECTION -> ConnectionScreen(
-                monitor,
-                onServer = { actions.useServer(it); tab = Tab.MONITOR; close() },
-                onExample = { actions.useExample(); tab = Tab.MONITOR; close() },
-                onBack = close,
-                modifier = whole,
-            )
+            CONNECTION -> {
+                var waitingLogin by remember { mutableStateOf(false) }
+                LaunchedEffect(waitingLogin, setup.authBusy, setup.authError, setup.authUser) {
+                    if (waitingLogin && !setup.authBusy && setup.authError == null && setup.authUser != null) {
+                        waitingLogin = false
+                        tab = Tab.MONITOR
+                        close()
+                    } else if (waitingLogin && !setup.authBusy && setup.authError != null) {
+                        waitingLogin = false
+                    }
+                }
+                ConnectionScreen(
+                    monitor,
+                    onServer = { actions.useServer(it); tab = Tab.MONITOR; close() },
+                    onExample = { actions.useExample(); tab = Tab.MONITOR; close() },
+                    onBack = close,
+                    modifier = whole,
+                    setup = setup,
+                    onLogin = { addr, user, pw ->
+                        waitingLogin = true
+                        actions.login(addr, user, pw)
+                    },
+                    onLogout = actions::logout,
+                )
+            }
             // 앱이 꺼졌다 켜지면 재던 값은 남지 않으므로 감독 화면으로 돌아간다.
             SURVEY -> if (survey == null || layout == null) LaunchedEffect(Unit) { delay(1_000); close() } else {
                 Column(whole) {
@@ -292,7 +310,17 @@ private fun Tabs(
             modifier = modifier,
         )
         // 어디서 신호를 받을지 아직 고르지 않았다.
-        monitor == null -> ConnectionScreen(null, actions::useServer, actions::useExample, onBack = null, modifier, setup) { onOpen(ROOMS) }
+        monitor == null -> ConnectionScreen(
+            null,
+            actions::useServer,
+            actions::useExample,
+            onBack = null,
+            modifier = modifier,
+            setup = setup,
+            onRooms = { onOpen(ROOMS) },
+            onLogin = actions::login,
+            onLogout = actions::logout,
+        )
         tab == Tab.SENSORS -> SensorScreen(monitor, modifier)
         tab == Tab.RECORDS -> RecordScreen(monitor, onOpen, modifier)
         else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, { onTab(Tab.RECORDS) }, check, { onOpen(CHECK) }, survey, { stops ->
