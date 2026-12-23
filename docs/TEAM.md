@@ -5,14 +5,22 @@
 | 역할 | 책임 | 주 소유 영역 |
 |---|---|---|
 | A | 이상치 모델, 점수 보정, 탐지 상태 | `src/rfhackertone/model/`, `model/` |
-| B | 백엔드 API, 실시간 이벤트, 통합 | `backend/`, `service/` |
+| B | 촬영·책상 인식, 시험실 구조도 생성, 감독관 이동 경로 계산, 백엔드와 DB 유지 | 앱의 `capture/`, `detect/`, `layout/`, `route/`, `backend/`, `service/` |
 | C | RF 데이터 수집, 윈도우 생성, 특징 전처리 | `collector/`, `preprocessing/` |
-| D | 설명 애니메이션과 감독관용 애플리케이션 UI | `assets/explainer/`, `app/`, `dashboard/` |
-| E | RSSI 다변측량 기반 위치추정과 추적 | `src/rfhackertone/location/`, `location/` |
+| D | 앱 UI 전체, 구조도 수정, 감독관 경로 표시, 설명 애니메이션 | 앱의 `ui/`, 화면 연결과 리소스, `assets/explainer/`, `dashboard/` |
+| E | RSSI 다변측량 기반 RF 신호원 위치추정과 추적 | `src/rfhackertone/location/`, `location/` |
 
 `contracts/`와 계약 문서는 공동 소유다. 계약 변경은 생산자와 소비자가 모두 확인한 뒤 반영한다.
 
 ## 연결 관계
+
+[구조도와 감독관 경로](ROOM_ROUTING.md)에 안드로이드 파일별 담당과 공동 테스트 예시가 있다. B는 B9부터, D는 D9부터 진행한다.
+
+```text
+D 촬영 화면 → B 사진 촬영과 책상 인식 → B 구조도 초안 → D 수정·확정 화면
+D 출발점과 방문 지점 선택 → B 통로 경로 계산 → D 구조도 위에 경로 표시
+E 신호원 추정 범위 → B 위치 API → D 구조도 위에 별도 표시
+```
 
 ```text
 C 데이터 수집·전처리 ─────► A 이상치 모델·탐지 상태
@@ -41,7 +49,11 @@ A 이벤트 ──────────────────────�
 - 이벤트 ID, 시작·종료 시각, 탐지 근거
 - 모델 버전과 지원하는 특징 계약 버전
 
-### B → D
+### B ↔ D
+
+- B가 촬영한 사진에서 구조도 초안을 만든다. D가 감독관의 수정 사항과 이동 계획을 전달한다.
+- B가 확인된 통로를 따라 경유점과 계산 상태를 반환한다. D가 이를 그린다. 촬영과 경로 계산에는 앱 내부 형식을 사용한다.
+- 기존 서버 연결에는 다음 API와 스키마를 사용한다.
 
 - `GET /api/v1/dashboard/snapshot`
 - `GET /api/v1/dashboard/stream` SSE

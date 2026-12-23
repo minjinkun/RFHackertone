@@ -1,6 +1,8 @@
 # A 모델에서 B 서버로 이벤트 보내기
 
-## B 담당자에게 전달할 프롬프트
+## 이전 연동 작업 기록
+
+아래 요청은 B가 `eba8c78`에서 완료했다. 현재 작업은 [B 역할 문서](roles/B_BACKEND.md)에서 확인한다.
 
 ```text
 난 B 역할이야. b/backend에서 AGENTS.md와 B 역할 문서를 읽고 A 모델 연동을 마무리해줘.
@@ -44,7 +46,7 @@ rf-model send artifacts/best.joblib data/replay.jsonl --interval 1 --end-session
 | `GET /api/v1/dashboard/snapshot` | 세션 ID, 모델 버전, 센서별 점수 이력이 입력과 일치한다. |
 | `GET /api/v1/dashboard/stream` | 같은 대역에서 두 센서가 함께 경고하면 같은 이벤트 ID로 통합 경고 한 건을 갱신한다. |
 | 리뷰 후 재전송 | 같은 센서·대역·시각의 점수와 메시지 ID가 중복되지 않고 기존 리뷰가 유지된다. |
-| `--end-session` 실행 후 | 열린 이벤트가 최근 이벤트로 이동하고 세션은 `FINISHED`가 된다. 전체 경고 잔존 문제는 B의 수정 대상이다. |
+| `--end-session` 실행 후 | 열린 이벤트가 최근 이벤트로 이동하고 세션은 `FINISHED`가 된다. 활성 이벤트가 없으면 전체 경고가 해제된다. |
 
 B가 `X-RF-Event-Source: derive`를 반환하면 A는 데이터를 보내기 전에 중단한다. B의 `6840ec8` 버전에는 이 헤더가 없다. 이 버전에서는 경고를 출력하고 전송을 계속하므로 **실행 전에 B의 model 설정을 확인한다.** derive로 실행하면 첫 통합 이벤트가 HTTP 409 `EVENT_SOURCE_MISMATCH`로 거부되기 전에 센서별 이벤트가 생성될 수 있다.
 
