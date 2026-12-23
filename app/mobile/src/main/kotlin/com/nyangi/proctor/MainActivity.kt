@@ -25,7 +25,6 @@ class MainActivity : ComponentActivity() {
                 AppViewModel(
                     saved = getSharedPreferences("proctor", MODE_PRIVATE),
                     camera = CaptureSession(applicationContext),
-                    scan = LiveScanner(applicationContext),
                     recognizer = PhotoDeskRecognizer(applicationContext),
                     meter = PhoneSignalMeter(applicationContext),
                     known = knownRooms,
@@ -43,13 +42,13 @@ class MainActivity : ComponentActivity() {
             val monitor by model.monitor.collectAsStateWithLifecycle()
             val survey by model.survey.collectAsStateWithLifecycle()
             val watching = monitor != null
-            // 화면이 다시 만들어져도 찾던 책상을 잃지 않게 모델이 들고 있는다.
-            val scan = model.scan
             LaunchedEffect(watching) {
                 // 시험 내내 켜 두는 화면이라 감독 중에는 저절로 꺼지지 않게 한다.
                 if (watching) window.addFlags(KEEP_ON) else window.clearFlags(KEEP_ON)
             }
-            NyangiApp(setup, monitor, model, survey, scan) { modifier -> model.camera.Preview(modifier) }
+            NyangiApp(setup, monitor, model, survey, newScan = { LiveScanner(this) }) { modifier ->
+                model.camera.Preview(modifier)
+            }
         }
     }
 

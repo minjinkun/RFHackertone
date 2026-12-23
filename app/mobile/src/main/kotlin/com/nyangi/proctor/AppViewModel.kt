@@ -8,7 +8,6 @@ import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.DeskRecognizer
-import com.nyangi.proctor.core.DeskScan
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.LocationResult
 import com.nyangi.proctor.core.LocationSource
@@ -83,8 +82,6 @@ class AppViewModel(
     val camera: PhotoCamera,
     private val recognizer: DeskRecognizer,
     private val readExample: (String) -> String,
-    /** 카메라를 비추며 실시간으로 책상을 찾는 것. 화면이 바뀌어도 이어지게 여기서 들고 있는다. */
-    val scan: DeskScan? = null,
     /** 휴대폰 하나로 위치를 찾는 방식이 정해지면 여기에 넣는다. */
     private val phoneLocation: LocationSource? = null,
     private val meter: SignalMeter? = null,
