@@ -48,9 +48,11 @@ Emilio Sansano-Sansano, [BLE room location](https://doi.org/10.5281/zenodo.47531
 
 원본 13,584행 중 완전히 같은 행을 한 번씩만 세면 10,742행이다. 표는 중복을 보존했다. 두 RSSI 열이 원본의 **13,584행 모두에서 동일**해서 이 파일로 두 폰의 차이를 검증하지 않는다. 위치 라벨은 구역을 가리키며 복도 통과나 이상 여부를 나타내지 않는다. 원본의 식별자를 내보내지 않는다.
 
-### 4. A에게 전달할 별도 경계 사례
+### 4. 모델 버전별 정상 상수 입력 비교
 
-팀 [모델 9937bcc](https://github.com/minjinkun/RFHackertone/tree/9937bcc)에서 기본 테스트 6개가 통과했다. 아래는 **해당 커밋의 루트에서만** 실행하는 별도 합성 입력 시험이다. Python 3.12.3, NumPy 2.5.5, scikit-learn 1.10.0에서 확인했다. 위 공개 데이터를 모델에 넣은 결과가 아니다.
+[PR #1의 afe9b21](https://github.com/minjinkun/RFHackertone/blob/afe9b21/docs/MODEL_DESIGN.md#L33)에서는 동률에 중간 순위를 사용한다. 아래 합성 예시를 같은 방식으로 다시 실행해 12개 모두 0.5점, NORMAL을 확인했다. 아래 ALERT는 이전 커밋의 결과다.
+
+팀 [모델 9937bcc](https://github.com/minjinkun/RFHackertone/tree/9937bcc)에서 기본 테스트 6개가 통과했다. 다음 합성 입력 시험은 각 커밋의 저장소 루트에서 실행한다. Python 3.12.3, NumPy 2.5.5, scikit-learn 1.10.0에서 확인했다. 위 공개 데이터를 모델에 넣은 결과가 아니다.
 
 ```bash
 PYTHONPATH=src python3 - <<'PY'
@@ -65,4 +67,4 @@ for i, score in enumerate(model.score_samples([x]*12), 1):
 PY
 ```
 
-같은 벡터로 학습·보정·평가하면 모든 점수가 1.0이고 5번째 OBSERVE, 8번째 WATCH, 12번째 ALERT로 전환됐다. [경험적 순위 계산](https://github.com/minjinkun/RFHackertone/blob/9937bcc/src/rfhackertone/model/detector.py)은 동률 전부를 오른쪽 끝 순위로 보낸다. A에게 상수 특징·동률 보정과 판단 보류 정책을 검토 요청한다. C는 분산과 고유 벡터 수를 보고하고 데이터에 임의 잡음을 넣지 않는다.
+9937bcc에서 같은 벡터로 학습·보정·평가하면 모든 점수가 1.0이고 5번째 OBSERVE, 8번째 WATCH, 12번째 ALERT로 전환됐다. [경험적 순위 계산](https://github.com/minjinkun/RFHackertone/blob/9937bcc/src/rfhackertone/model/detector.py)은 동률 전부를 오른쪽 끝 순위로 보낸다. C는 분산과 고유 벡터 수를 보고하고 데이터에 임의 잡음을 넣지 않는다.
