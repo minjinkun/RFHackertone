@@ -7,12 +7,21 @@
 | 역할 | 담당 |
 |---|---|
 | A | 이상치 모델, 점수 보정, 탐지 상태 |
-| B | 백엔드 API, 실시간 이벤트, 시스템 통합 |
+| B | 사진 촬영·책상 인식, 시험실 구조도 생성, 감독관 이동 경로 계산, 백엔드·DB 유지 |
 | C | RF 데이터 수집, 윈도우 생성, 특징 전처리 |
-| D | 설명 애니메이션과 감독관용 애플리케이션 UI |
-| E | RSSI 다변측량 기반 위치추정·추적 |
+| D | 감독관 앱 UI 전체, 구조도 편집·동선 표시, 발표용 애니메이션 |
+| E | RSSI 다변측량 기반 RF 신호원 위치추정·추적 |
 
 세부 경계와 인수인계는 [`docs/TEAM.md`](docs/TEAM.md)에 정리돼 있다.
+
+### B와 D의 작업 시작점
+
+`team/room-routing`에는 기존 백엔드, 안드로이드 촬영·인식 코드와 UI가 함께 있다. [구조도와 감독관 경로 작업 안내](docs/ROOM_ROUTING.md)에 파일별 담당과 두 사람이 같은 화면으로 검증할 예시를 정리했다.
+
+처음 시작할 때 `git fetch origin`을 실행하고 본인 역할에 맞는 명령 하나만 실행한다. 이미 분기했다면 본인 작업 브랜치에서 이어간다.
+
+- B는 `git switch --no-track -c b/room-routing origin/team/room-routing`으로 시작한다.
+- D는 `git switch --no-track -c d/room-ui origin/team/room-routing`로 시작한다.
 
 ## AI 에이전트로 시작하기
 
@@ -20,9 +29,9 @@
 
 ```text
 난 A 역할이야. AGENTS.md와 A 역할 문서를 읽고 다음 미완료 작업을 진행해줘.
-난 B 역할이야. AGENTS.md와 B 역할 문서를 읽고 다음 미완료 작업을 진행해줘.
+난 B 역할이야. AGENTS.md와 B 역할 문서를 읽고 기존 촬영·인식 코드를 이어받아 B9부터 진행해줘.
 난 C 역할이야. AGENTS.md와 C 역할 문서를 읽고 다음 미완료 작업을 진행해줘.
-난 D 역할이야. AGENTS.md와 D 역할 문서를 읽고 다음 미완료 작업을 진행해줘.
+난 D 역할이야. AGENTS.md와 D 역할 문서를 읽고 D9부터 촬영 화면, 구조도 편집과 경로 표시를 연결해줘.
 난 E 역할이야. AGENTS.md와 E 역할 문서를 읽고 다음 미완료 작업을 진행해줘.
 ```
 
@@ -31,9 +40,9 @@
 ## 역할 문서
 
 - [A: 모델 및 탐지 정책](docs/roles/A_MODEL.md)
-- [B: 백엔드 및 통합 API](docs/roles/B_BACKEND.md)
+- [B: 촬영, 구조도, 감독관 경로 및 백엔드](docs/roles/B_BACKEND.md)
 - [C: RF 데이터 수집 및 전처리](docs/roles/C_DATA.md)
-- [D: 설명 애니메이션 및 애플리케이션 UI](docs/roles/D_PRODUCT_UI.md)
+- [D: 감독관 앱 UI 및 설명 애니메이션](docs/roles/D_PRODUCT_UI.md)
 - [E: RF 위치추정 및 추적](docs/roles/E_LOCATION.md)
 
 ## 주요 계약
