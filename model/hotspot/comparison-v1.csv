@@ -1,0 +1,27 @@
+zone,role,method,normal_eval_s,normal_false_alerts,on_other_notifications,indoor_delay_s,outside_false_alert_s
+front-02,train,Rule,120,8,0,20,
+front-02,train,New AP >= -75 dBm,120,0,0,20,
+middle-01,train,Rule,120,8,0,40,
+middle-01,train,New AP >= -75 dBm,120,0,0,20,
+back-01,train,Rule,120,8,0,20,
+back-01,train,New AP >= -75 dBm,120,0,0,20,
+corner-01,calibrate_normal_only,Rule,120,8,0,60,
+corner-01,calibrate_normal_only,New AP >= -75 dBm,120,0,0,20,
+front-01,prior_motion_challenge,Rule,120,8,0,20,
+front-01,prior_motion_challenge,New AP >= -75 dBm,120,0,1,20,
+front-01,prior_motion_challenge,k-NN,120,2,0,30,
+front-01,prior_motion_challenge,Isolation Forest,120,4,0,20,
+front-01,prior_motion_challenge,One-Class SVM,120,1,0,30,
+front-01,prior_motion_challenge,Logistic Regression,120,4,3,30,
+hall-01,prior_outside_challenge,Rule,120,8,0,,50
+hall-01,prior_outside_challenge,New AP >= -75 dBm,120,0,0,,20
+hall-01,prior_outside_challenge,k-NN,120,0,0,,30
+hall-01,prior_outside_challenge,Isolation Forest,120,0,0,,30
+hall-01,prior_outside_challenge,One-Class SVM,120,0,0,,30
+hall-01,prior_outside_challenge,Logistic Regression,120,0,0,,30
+random-01,final,Rule,120,8,0,20,
+random-01,final,New AP >= -75 dBm,120,0,0,20,
+random-01,final,k-NN,120,0,0,20,
+random-01,final,Isolation Forest,120,0,0,20,
+random-01,final,One-Class SVM,120,0,1,20,
+random-01,final,Logistic Regression,120,1,2,20,
