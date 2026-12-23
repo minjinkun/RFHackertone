@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -173,12 +173,13 @@ def parse_record(raw: Mapping[str, Any]) -> FeatureRecord:
     )
 
 
-def load_jsonl(path: str | Path) -> list[FeatureRecord]:
-    records: list[FeatureRecord] = []
+def read_jsonl(
+    lines: Iterable[str], source: str = "stdin", *, ordered: bool = False
+) -> Iterator[FeatureRecord]:
     seen_ids: set[str] = set()
     observed = set()
-    source = Path(path)
-    for line_number, line in enumerate(source.read_text(encoding="utf-8").splitlines(), 1):
+    previous = None
+    for line_number, line in enumerate(lines, 1):
         if not line.strip():
             continue
         try:
@@ -191,12 +192,21 @@ def load_jsonl(path: str | Path) -> list[FeatureRecord]:
                 f"{source}:{line_number}: duplicate sample_id {record.sample_id}"
             )
         seen_ids.add(record.sample_id)
+        if ordered and record.timestamp != previous:
+            if previous is not None and record.timestamp < previous:
+                raise FeatureValidationError(f"{source}:{line_number}: timestamps out of order")
+            previous = record.timestamp
+            observed.clear()
         key = (record.session_id, record.channel_key, record.timestamp)
         if key in observed:
             raise FeatureValidationError(f"{source}:{line_number}: duplicate channel timestamp")
         observed.add(key)
-        records.append(record)
-    return records
+        yield record
+
+
+def load_jsonl(path: str | Path) -> list[FeatureRecord]:
+    with Path(path).open(encoding="utf-8") as lines:
+        return list(read_jsonl(lines, str(path)))
 
 
 def baseline_records(records: Iterable[FeatureRecord]) -> list[FeatureRecord]:

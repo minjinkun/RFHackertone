@@ -77,6 +77,8 @@ rf-model events artifacts/best.joblib data/replay.jsonl --output artifacts/event
 
 ## B 연동
 
+[`rf-model send` 실행 방법](A_TO_B.md)에 따라 B 서버로 점수와 통합 이벤트를 보낸다. B가 센서별 점수에서 `score_update`를 발행하므로 A가 같은 메시지를 추가로 보내지 않는다.
+
 `events`는 [대시보드 계약 1.0](CONTRACTS.md)의 SSE 데이터 객체를 한 줄씩 쓴다. 실시간 처리에서는 세션 동안 아래 객체를 유지한다.
 
 ```python
