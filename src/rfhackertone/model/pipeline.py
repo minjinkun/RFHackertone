@@ -10,7 +10,7 @@ from datetime import datetime
 from itertools import groupby
 
 from .fusion import FusedDetection, SensorDetection, fuse_latest
-from .state_machine import AlertState, AlertStateMachine, Transition
+from .state_machine import AlertState, AlertStateMachine, PowerChange, Transition
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +22,7 @@ class ScoredWindow:
     score: float
     sample_id: str = ""
     feature_comparison: tuple[str, float, float] | None = None
+    power_change: PowerChange | None = None
 
     @property
     def channel_key(self) -> tuple[str, str, str]:
@@ -106,11 +107,13 @@ class EventPipeline:
             old = latest.get(w.sensor_id)
             if old is None or (now - old.timestamp).total_seconds() > gap:
                 self._machines[w.channel_key] = self.policy.build_state_machine()
-            transition = self._machines[w.channel_key].update(w.score)
+            transition = self._machines[w.channel_key].update(w.score, w.power_change)
             if self.policy.require_multiple:
                 before = min(transition.previous, AlertState.WATCH)
                 after = min(transition.current, AlertState.WATCH)
-                transition = Transition(before, after, before != after, w.score)
+                transition = Transition(
+                    before, after, before != after, w.score, transition.repeated
+                )
             updates.append((w, transition))
             latest[w.sensor_id] = SensorDetection(
                 now, w.session_id, w.sensor_id, w.band_name, w.score, transition.current

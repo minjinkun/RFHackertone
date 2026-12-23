@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime
 from enum import IntEnum
 
 
@@ -20,6 +21,60 @@ class Transition:
     current: AlertState
     changed: bool
     score: float
+    repeated: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class PowerChange:
+    timestamp: datetime
+    delta_db: float
+    peak_dbm: float
+
+
+class _RepeatedBursts:
+    """Pair opposite edges in overlapping 2 s windows and count separate excursions."""
+
+    EDGE_DB = 2.0
+    STRONG_EDGE_DB = 3.0
+    LEVEL_SPAN_DB = 3.0
+    MAX_WIDTH_S = 2.0
+    MIN_SPACING_S = 3.0
+    HORIZON_S = 20.0
+
+    def __init__(self):
+        self.rise: tuple[PowerChange, float] | None = None
+        self.peaks: deque[tuple[datetime, float, bool]] = deque(maxlen=4)
+
+    def update(self, change: PowerChange, score: float, threshold: float) -> bool:
+        now = change.timestamp
+        if change.delta_db >= self.EDGE_DB:
+            self.rise = change, score
+            return False
+        if self.rise is None or change.delta_db > -self.EDGE_DB:
+            return False
+        rise, first_score = self.rise
+        self.rise = None  # a second falling edge cannot reuse this rise
+        if (
+            (now - rise.timestamp).total_seconds() > self.MAX_WIDTH_S
+            or abs(change.peak_dbm - rise.peak_dbm) > self.LEVEL_SPAN_DB
+            or max(first_score, score) < threshold
+            or (self.peaks and (now - self.peaks[-1][0]).total_seconds() < self.MIN_SPACING_S)
+        ):
+            return False
+        strong = min(rise.delta_db, -change.delta_db) >= self.STRONG_EDGE_DB
+        self.peaks.append((now, max(change.peak_dbm, rise.peak_dbm), strong))
+        # A fourth observation is required if weaker edges contribute.
+        if len(self.peaks) < 3:
+            return False
+        peaks = list(self.peaks)
+        if all(strong for _, _, strong in peaks[-3:]):
+            peaks = peaks[-3:]
+        elif len(peaks) < 4:
+            return False
+        levels = [level for _, level, _ in peaks]
+        return (now - peaks[0][0]).total_seconds() <= self.HORIZON_S and max(levels) - min(
+            levels
+        ) <= self.LEVEL_SPAN_DB
 
 
 class AlertStateMachine:
@@ -44,6 +99,7 @@ class AlertStateMachine:
         self.release_threshold = release_threshold
         self.release_windows = release_windows
         self.state = AlertState.NORMAL
+        self._bursts = _RepeatedBursts()
         self._scores: deque[float] = deque(maxlen=self.ALERT_WINDOWS)
         self._low_streak = 0
 
@@ -64,12 +120,13 @@ class AlertStateMachine:
             return AlertState.OBSERVE
         return AlertState.NORMAL
 
-    def update(self, score: float) -> Transition:
+    def update(self, score: float, change: PowerChange | None = None) -> Transition:
         if not 0 <= score <= 1:
             raise ValueError("score must be between 0 and 1")
         previous = self.state
         self._scores.append(score)
-        candidate = self._candidate()
+        repeated = change is not None and self._bursts.update(change, score, self.alert_threshold)
+        candidate = AlertState.ALERT if repeated else self._candidate()
 
         if score < self.release_threshold:
             self._low_streak += 1
@@ -90,4 +147,5 @@ class AlertStateMachine:
             current=self.state,
             changed=previous != self.state,
             score=score,
+            repeated=repeated and score >= self.release_threshold,
         )
