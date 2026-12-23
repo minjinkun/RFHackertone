@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import math
+import re
 import secrets
 import sqlite3
 from collections.abc import AsyncIterator
@@ -69,12 +71,40 @@ async def stream(service: Service, last_event_id: str | None) -> AsyncIterator[s
             yield heartbeat()
 
 
+async def location_stream(service: Service, last_event_id: str | None) -> AsyncIterator[str]:
+    generation = service.generation
+    store = service.location
+    position, rows = store.resume_from(last_event_id)
+    # 계약에 위치 스트림의 heartbeat가 없으므로 클라이언트가 무시하는 SSE 주석을 보낸다.
+    yield ": keep-alive\n\n"
+    for seq, doc in rows:
+        yield sse("location_estimate", doc, store.message_id(seq))
+    while service.generation == generation:
+        changed = service.change_signal("location")
+        rows = store.after(position)
+        for seq, doc in rows:
+            position = seq
+            yield sse("location_estimate", doc, store.message_id(seq))
+        if rows:
+            continue
+        try:
+            await asyncio.wait_for(changed.wait(), service.settings.heartbeat_s)
+        except TimeoutError:
+            yield ": keep-alive\n\n"
+
+
 async def read_json(request: Request) -> Any:
     def reject(value: str) -> None:
         raise ValueError(value)
 
+    def finite(value: str) -> float:
+        number = float(value)
+        if not math.isfinite(number):
+            reject(value)
+        return number
+
     try:
-        return json.loads(await request.body(), parse_constant=reject)
+        return json.loads(await request.body(), parse_constant=reject, parse_float=finite)
     except (ValueError, RecursionError):
         raise bad_request("body must be valid JSON") from None
 
@@ -168,6 +198,20 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
         body = await read_json(request)
         return JSONResponse(service.review(event_id, body, request.headers.get("idempotency-key")))
 
+    @app.get("/api/v1/events/{event_id}/location")
+    async def get_location(event_id: str) -> JSONResponse:
+        return JSONResponse(
+            service.location.current(event_id), headers={"Cache-Control": "no-cache"}
+        )
+
+    @app.get("/api/v1/location/stream")
+    async def get_location_stream(request: Request) -> StreamingResponse:
+        return StreamingResponse(
+            location_stream(service, request.headers.get("last-event-id")),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
     # --- 입력용 내부 API --------------------------------------------------
 
     async def authorize(request: Request) -> None:
@@ -211,6 +255,22 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
     @app.post("/internal/v1/messages", dependencies=internal)
     async def post_message(request: Request) -> dict[str, str]:
         return {"result": service.ingest_message(await read_json(request))}
+
+    # 계약 경로지만 데이터를 넣는 요청이므로 내부 API와 같은 권한을 요구한다.
+    @app.post("/api/v1/location/observations", dependencies=internal, status_code=202)
+    async def post_observation(request: Request) -> dict[str, str]:
+        return {"result": service.location.observe(await read_json(request))}
+
+    @app.get("/internal/v1/location/observations", dependencies=internal)
+    async def get_observations(request: Request) -> dict[str, Any]:
+        after = request.query_params.get("after", "0")
+        if not re.fullmatch(r"[0-9]{1,18}", after):
+            raise bad_request("after must be a non-negative integer")
+        return service.location.observations_after(int(after))
+
+    @app.post("/internal/v1/location/estimates", dependencies=internal)
+    async def post_estimate(request: Request) -> dict[str, str]:
+        return {"result": service.location.ingest(await read_json(request))}
 
     if settings.demo:
         @app.post("/internal/v1/demo/restart", dependencies=internal)
