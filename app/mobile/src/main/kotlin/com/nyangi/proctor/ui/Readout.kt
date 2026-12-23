@@ -44,7 +44,8 @@ fun RfEvent.request() = when {
 }
 
 fun RfEvent.readout(place: Place?): Readout {
-    if (isPlaceUnknown(place)) return Readout("${sensorIds.size}개", "센서 감지", request())
+    // 휴대폰 하나로 재면 센서가 늘 하나라 수를 크게 써도 뜻이 없다.
+    if (isPlaceUnknown(place)) return if (sensorIds.size > 1) Readout("${sensorIds.size}개", "센서 감지", request()) else Readout("신호", "감지", request())
     val where = placeWord(place)
     val seat = seatPlace.matchEntire(where) ?: return Readout(where, request = request())
     return Readout(seat.groupValues[1], seat.groupValues[2], request())

@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -63,7 +64,9 @@ import com.nyangi.proctor.data.SessionMode
 import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.route.MeasurePlan
 import com.nyangi.proctor.route.planMeasurement
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 @Composable
 fun MonitorScreen(
@@ -83,9 +86,12 @@ fun MonitorScreen(
     var measuring by rememberSaveable { mutableStateOf(false) }
     val target = events.firstOrNull()?.let { e -> monitor.places[e.eventId]?.takeIf { it.seatIds.isNotEmpty() } }
     // 걷는 동안 추정 위치가 조금씩 바뀌어도 잴 곳은 그대로 둔다. 다른 이벤트로 바뀔 때만 다시 고른다.
-    val measure = remember(layout, measuring, events.firstOrNull()?.eventId, target == null) {
-        if (measuring) layout?.planMeasurement(target?.seatIds.orEmpty()) else null
+    // 큰 교실은 고르는 데 오래 걸려서 화면이 멈칫하지 않게 따로 계산하고, 구조도가 바뀌면 이전 경로부터 지운다.
+    val choice by produceState<Choice?>(null, layout, measuring, events.firstOrNull()?.eventId, target == null) {
+        value = null
+        if (measuring && layout != null) value = withContext(Dispatchers.Default) { Choice(layout.planMeasurement(target?.seatIds.orEmpty())) }
     }
+    val measure = choice?.plan
     BoxWithConstraints(modifier.fillMaxSize()) {
         val short = maxHeight < 700.dp
         val unknown = lead != null && lead.isPlaceUnknown(monitor.places[lead.eventId])
@@ -100,13 +106,13 @@ fun MonitorScreen(
             }
             HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
             // 자리를 모를 때가 직접 재러 갈 때다. 경로를 보는 동안에는 막대 대신 구조도를 보여 준다.
-            if (unknown && measure == null) {
+            if (unknown && !measuring) {
                 val lanes = if (placeless && lead.sensorIds.size > 1) Modifier.weight(1f) else Modifier.height((lead.sensorIds.size * 76).coerceIn(110, 228).dp)
                 SensorLanes(lead, monitor, lanes.padding(top = 14.dp))
             }
             when {
                 layout == null -> NoLayout(onRoom, Modifier.weight(1f))
-                !placeless || lead.sensorIds.size == 1 || measure != null -> SeatMap(
+                !placeless || lead.sensorIds.size == 1 || measuring -> SeatMap(
                     layout,
                     monitor.spots(),
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
@@ -121,15 +127,15 @@ fun MonitorScreen(
                 Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,
             ) {
-                if (measure != null) {
-                    MeasureText(measure, events.isEmpty(), target?.label, Modifier.weight(1f))
+                if (measuring) {
+                    MeasureText(choice, events.isEmpty(), target?.label, Modifier.weight(1f))
                 } else if (unknown) {
-                    Hint("센서를 들고 잴 곳", Modifier.weight(1f))
+                    Hint("걸어 다니며 잴 곳", Modifier.weight(1f))
                 } else {
                     RecentBars(lead, monitor, Modifier.weight(1f).height(if (short) 28.dp else 40.dp))
                 }
                 if (layout != null && layout.desks.any { it.found }) TextButton({ measuring = !measuring }, Modifier.heightIn(min = 48.dp)) {
-                    Text(if (measure == null) "측정 경로" else "숨기기", style = MaterialTheme.typography.labelLarge)
+                    Text(if (measuring) "숨기기" else "측정 경로", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -222,11 +228,20 @@ private fun RestReadout(events: List<RfEvent>, monitor: MonitorState) {
     }
 }
 
-/** 센서를 들고 어디서 몇 초씩 잴지. 자세한 자리는 구조도의 번호로 보여 준다. */
+/** 잴 곳을 고른 결과. 구조도에 걸을 길이 모자라면 [plan]이 없다. */
+private class Choice(val plan: MeasurePlan?)
+
+/** 걸어 다니며 어디서 몇 초씩 잴지. 자세한 자리는 구조도의 번호로 보여 준다. */
 @Composable
-private fun MeasureText(plan: MeasurePlan, quiet: Boolean, around: String?, modifier: Modifier) = Column(modifier) {
+private fun MeasureText(choice: Choice?, quiet: Boolean, around: String?, modifier: Modifier) = Column(modifier) {
+    val plan = choice?.plan
+    if (plan == null) {
+        Hint(if (choice == null) "잴 곳을 고르는 중입니다" else "이 구조도에서는 잴 곳을 고를 수 없습니다. 통로를 확인해 주세요")
+        return@Column
+    }
     Text("번호 순서로 ${plan.stops.size}곳, ${plan.dwellSeconds}초씩 멈추기", style = MaterialTheme.typography.titleMedium)
-    Hint("약 ${lengthOf(plan.totalSeconds.toLong())}, " + if (quiet) "신호가 잡히는 동안 재야 합니다" else around?.let { "$it 기준" } ?: "교실 전체 기준")
+    val time = "약 ${lengthOf(plan.totalSeconds.toLong())}"
+    Hint(if (quiet) "신호가 없어 미리 보기입니다. $time" else "$time, ${around?.let { "$it 기준" } ?: "교실 전체 기준"}")
 }
 
 /** 최근 1분의 막대 한 줄. 이벤트가 있으면 그것을 잡은 센서들의, 없으면 모든 센서의 가장 높은 값이다. */

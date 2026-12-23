@@ -54,7 +54,9 @@ import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.route.MeasurePlan
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 /** 구조도에 그릴 이벤트 하나. */
 data class Spot(
@@ -122,8 +124,13 @@ fun SeatMap(
             for (spot in spots) if (spot.isNow) outlinePath(g, spot)?.let(ranges::addPath)
             drawPath(ranges, Hot.copy(alpha = 0.2f))
             // 걸을 길과 지나온 길이 섞이지 않게, 측정 경로를 보는 동안에는 지나온 길을 뺀다.
+            measure?.let { drawPath(lines(it.route.map(g::walk)), Dim, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round)) }
             for (spot in spots) drawArea(g, spot, way = measure == null)
-            measure?.let { drawMeasure(g, it, text) }
+            measure?.let { plan ->
+                val seats = desks.flatMap { d -> List(d.seats) { g.seat(d, it).center } }
+                drawStops(plan.stops.map(g::walk), spots.mapNotNull { it.place.center?.let(g::point) }, seats, text)
+            }
+            for (spot in spots) drawEstimate(g, spot)
             // 범위의 선과 십자가 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
             for (desk in desks) drawNames(g, desk, text, name(desk), spots.mapNotNull { it.place.center?.let(g::point) }, spot(desk))
         }
@@ -148,13 +155,14 @@ fun Zoomable(
     doubleTap: Boolean = true,
     head: Dp = 0.dp,
     side: Dp = 0.dp,
+    lead: Dp = 0.dp,
     draw: DrawScope.(MapGeometry, Float, Offset) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val area = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val g = remember(layout, area, density, head, side) {
-            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx(), side.toPx()) }
+        val g = remember(layout, area, density, head, side, lead) {
+            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx(), side.toPx(), lead.toPx()) }
         }
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
@@ -312,21 +320,58 @@ private fun outlinePath(g: MapGeometry, spot: Spot): Path? {
 
 private fun lines(points: List<Offset>) = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
 
-/** 걷는 길은 흐린 선으로, 멈춰서 잴 곳은 순서를 적은 흰 동그라미로 그린다. */
-private fun DrawScope.drawMeasure(g: MapGeometry, plan: MeasurePlan, text: TextMeasurer) {
-    val points = plan.route.map(g::walk)
-    drawPath(lines(points), Dim, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
-    points.firstOrNull()?.let { drawCircle(Dim, 4.dp.toPx(), it) }
+/**
+ * 멈춰서 잴 곳. 순서를 적은 흰 동그라미다.
+ *
+ * 잴 곳은 의심 자리 바로 옆 통로일 때가 많다. 추정 위치([centers])를 가리면 번호를 옆으로 비키고 선으로 잇는다.
+ */
+private fun DrawScope.drawStops(stops: List<Offset>, centers: List<Offset>, seats: List<Offset>, text: TextMeasurer) {
     val r = 11.dp.toPx()
-    plan.stops.forEachIndexed { i, stop ->
-        val at = g.walk(stop)
-        drawCircle(Night, r + 2.dp.toPx(), at)
+    val rim = 2.dp.toPx()
+    val labels = placeLabels(stops, centers, seats, r + rim, 9.dp.toPx(), size)
+    stops.zip(labels).forEach { (stop, label) ->
+        if (stop == label) return@forEach
+        drawLine(Night, stop, label, rim * 3)
+        drawLine(Bright, stop, label, rim)
+        drawCircle(Night, 5.dp.toPx(), stop)
+        drawCircle(Bright, 3.5.dp.toPx(), stop)
+    }
+    labels.forEachIndexed { i, at ->
+        drawCircle(Night, r + rim, at)
         drawCircle(Bright, r, at)
         drawCentered(text, "${i + 1}", Rect(at, r), TextStyle(Night, 14.dp.toSp(), FontWeight.ExtraBold))
     }
 }
 
-/** 95% 범위의 테두리, 지나온 길, 추정 위치의 십자. 지난 위치면 점선과 빈 동그라미다. */
+/** 번호를 적을 자리. 추정 위치에서 [radius] + [arm]보다 가까우면 다른 번호와 좌석 이름을 가장 덜 가리는 곳으로 비킨다. */
+fun placeLabels(stops: List<Offset>, centers: List<Offset>, seats: List<Offset>, radius: Float, arm: Float, area: Size): List<Offset> {
+    val clear = radius + arm
+    val placed = stops.toMutableList()
+    for ((i, stop) in stops.withIndex()) {
+        if (centers.none { (it - stop).getDistance() < clear }) continue
+        placed[i] = List(DIRECTIONS * 3) { n ->
+            val angle = 2 * Math.PI * n / DIRECTIONS
+            stop + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * (clear * (1.05f + n / DIRECTIONS * 0.35f))
+        }.minBy { at ->
+            fun over(others: List<Offset>, need: Float) = others.sumOf { (need - (it - at).getDistance()).coerceAtLeast(0f).toDouble() }
+            val outside = maxOf(radius - at.x, radius - at.y, at.x + radius - area.width, at.y + radius - area.height, 0f)
+            // 번호를 잇는 선도 추정 위치를 지나지 않게 한다. 원래 지점이 이미 그만큼 가까우면 더 다가가지만 않으면 된다.
+            val crossing = centers.sumOf { c -> (minOf(arm, (c - stop).getDistance()) - toSegment(c, stop, at)).coerceAtLeast(0f).toDouble() }
+            over(centers, clear) * 4 + crossing * 12 + over(placed.filterIndexed { j, _ -> j != i }, radius * 2) * 4 + over(seats, radius * 1.7f) + outside * 8 + (at - stop).getDistance() * 0.1
+        }
+    }
+    return placed
+}
+
+private const val DIRECTIONS = 16
+
+private fun toSegment(p: Offset, a: Offset, b: Offset): Float {
+    val d = b - a
+    val t = (((p.x - a.x) * d.x + (p.y - a.y) * d.y) / d.getDistanceSquared()).coerceIn(0f, 1f)
+    return (p - (a + d * t)).getDistance()
+}
+
+/** 95% 범위의 테두리와 지나온 길. 지난 위치면 점선이다. */
 private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
     val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())).takeUnless { spot.current }
     val color = if (spot.isNow) Bright else Dim
@@ -336,6 +381,12 @@ private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
     if (way && spot.place.trail.isNotEmpty()) {
         drawPath(lines(spot.place.trail.map(g::point) + center), color, style = Stroke(2.dp.toPx(), pathEffect = dash))
     }
+}
+
+/** 추정 위치의 십자. 지난 위치면 빈 동그라미다. */
+private fun DrawScope.drawEstimate(g: MapGeometry, spot: Spot) {
+    val center = spot.place.center?.let(g::point) ?: return
+    val color = if (spot.isNow) Bright else Dim
     val arm = (g.pitch * 0.15f).coerceIn(7.dp.toPx(), 14.dp.toPx())
     if (spot.current) {
         for (o in listOf(Offset(arm, 0f), Offset(0f, arm))) drawLine(color, center - o, center + o, (arm * 0.22f).coerceAtLeast(2.dp.toPx()))
