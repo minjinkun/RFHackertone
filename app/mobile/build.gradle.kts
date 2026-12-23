@@ -62,6 +62,7 @@ dependencies {
     implementation(libs.camera.lifecycle)
     implementation(libs.camera.view)
     implementation(libs.onnxruntime)
+    implementation(libs.arcore)
 
     implementation(libs.serialization.json)
     implementation(libs.okhttp)

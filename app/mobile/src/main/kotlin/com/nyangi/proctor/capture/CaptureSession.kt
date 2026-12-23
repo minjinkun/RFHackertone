@@ -1,13 +1,9 @@
 package com.nyangi.proctor.capture
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.hardware.camera2.CameraCharacteristics
 import android.os.Build
 import android.os.SystemClock
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.annotation.OptIn
 import androidx.camera.camera2.interop.Camera2CameraInfo
 import androidx.camera.camera2.interop.ExperimentalCamera2Interop
@@ -21,16 +17,9 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.lifecycle.awaitInstance
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.layout.Box
-import androidx.compose.material3.Button
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -67,20 +56,7 @@ class CaptureSession(context: Context) : PhotoCamera {
     val folder: File get() = File(app.getExternalFilesDir(null) ?: app.filesDir, "photos").apply { mkdirs() }
 
     @Composable
-    override fun Preview(modifier: Modifier) {
-        var allowed by remember {
-            mutableStateOf(ContextCompat.checkSelfPermission(app, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED)
-        }
-        val ask = rememberLauncherForActivityResult(RequestPermission()) { allowed = it }
-        if (allowed) {
-            LivePreview(modifier)
-        } else {
-            LaunchedEffect(Unit) { ask.launch(Manifest.permission.CAMERA) }
-            Box(modifier, contentAlignment = Alignment.Center) {
-                Button(onClick = { ask.launch(Manifest.permission.CAMERA) }) { Text("카메라 허용") }
-            }
-        }
-    }
+    override fun Preview(modifier: Modifier) = WithCamera(modifier) { LivePreview(modifier) }
 
     @Composable
     private fun LivePreview(modifier: Modifier) {

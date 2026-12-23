@@ -7,6 +7,9 @@
     <uses-feature
         android:name="android.hardware.camera.any"
         android:required="false" />
+    <uses-feature
+        android:name="android.hardware.camera.ar"
+        android:required="false" />
 
     <!-- 서버가 시험실 공유기 안의 http 주소라서 usesCleartextTraffic이 필요하다. -->
     <application
@@ -16,6 +19,11 @@
         android:supportsRtl="false"
         android:theme="@style/Theme.Nyangi"
         android:usesCleartextTraffic="true">
+
+        <!-- 책상 인식에 쓰는 ARCore. 없는 휴대폰에서도 나머지 기능은 쓸 수 있다. -->
+        <meta-data
+            android:name="com.google.ar.core"
+            android:value="optional" />
 
         <activity
             android:name=".MainActivity"
