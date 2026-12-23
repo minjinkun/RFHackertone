@@ -74,7 +74,7 @@ private fun Counts(rows: Int, cols: Int, onChange: (Int, Int) -> Unit, modifier:
 
 private enum class Edit(val word: String, val hint: String) {
     DESK("책상", "책상이나 줄, 칸의 이름을 누르세요"),
-    SEATS("좌석 수", "책상을 누를 때마다 1석, 2석, 3석으로 바뀝니다"),
+    SEATS("좌석 수", "책상을 누를 때마다 1석부터 ${MAX_SEATS}석까지 바뀝니다"),
     AISLE("통로", "통로가 있는 칸 사이를 누르세요"),
 }
 

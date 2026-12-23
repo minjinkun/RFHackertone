@@ -33,6 +33,7 @@ import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
+import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.data.Evidence
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.ReviewStatus
@@ -332,6 +333,17 @@ class ScreenshotTest {
         assertEquals(7, setup.layout!!.rows)
         assertTrue(setup.layout!!.desksOf(Strip(true, 5)).all { it.found })
     }
+
+    /** 4인 책상 3개씩 6줄, 72석. 좌석 이름이 "B12"처럼 세 글자다. */
+    private val wide = gridLayout(6, 3, 4).copy(aisles = setOf(0, 1))
+    private val wideAlert = Samples.alert.run {
+        copy(places = places.mapValues { (_, place) -> Place("B12 부근", listOf("B12", "B11"), measuredAt = place.measuredAt) })
+    }
+    @Test fun wide_edit() = shoot("wide-edit", null, wide, "교실", "좌석 수")
+    @Test fun wide_alert() = shoot("wide-alert", wideAlert, wide)
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun wide_narrow() = shoot("wide-narrow", wideAlert, wide)
+    @Test fun wide_measure() = shoot("wide-measure", wideAlert, wide, "측정 경로")
 
     @Test fun room_seats() = shoot("room-edit-seats", null, Samples.longDesks, "교실", "좌석 수")
     @Test fun room_aisles() = shoot("room-edit-aisles", null, Samples.large, "교실", "통로")
