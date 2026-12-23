@@ -20,19 +20,19 @@ class PolicyTest(unittest.TestCase):
         a = Box(4 * US, 9 * US, 0, 99, 2)
         b = Box(6 * US, 11 * US, 50, 99, 3)
         self.assertEqual(classify(clip, {3: ([a], [b])}, 5), ("ANOMALY", "shared_span", "3/2/3"))
-        self.assertEqual(classify(clip, {3: ([a], [b])}, 4)[0], "UNKNOWN")
-        self.assertEqual(classify(clip, {3: ([a], []), 6: ([], [b])}, 6)[0], "UNKNOWN")
+        self.assertIsNone(classify(clip, {3: ([a], [b])}, 4))
+        self.assertIsNone(classify(clip, {3: ([a], []), 6: ([], [b])}, 6))
         for other in (Box(6 * US, 11 * US, 51, 99, 3), Box(6 * US + 1, 11 * US, 50, 99, 3)):
-            self.assertEqual(classify(clip, {3: ([a], [other])}, 6)[0], "UNKNOWN")
+            self.assertIsNone(classify(clip, {3: ([a], [other])}, 6))
 
     def test_short_marks_edges_and_unreviewed_time(self):
         clip = (1, 30 * US)
         boxes = [Box(1, US, 0, 3, 2), Box(10 * US, 12 * US, 0, 3, 3)]
         settings = {0: (boxes, boxes)}
-        self.assertEqual(classify(clip, settings, 0)[1], "outside_review")
-        self.assertEqual(classify(clip, settings, 1)[0], "UNKNOWN")
+        self.assertIsNone(classify(clip, settings, 0))
+        self.assertIsNone(classify(clip, settings, 1))
         self.assertEqual(classify(clip, settings, 10)[0], "NORMAL")
-        self.assertEqual(classify(clip, settings, 29)[0], "UNKNOWN")
+        self.assertIsNone(classify(clip, settings, 29))
         hour = 3600 * US
         self.assertEqual(role((20 * hour - 1, 20 * hour + 1), "NORMAL", False), "crosses_split")
 
@@ -57,7 +57,7 @@ class BundleTest(unittest.TestCase):
         )
         self.assertEqual(
             Counter(r["ground_truth"] for r in self.labels),
-            {"NORMAL": 1059, "ANOMALY": 129, "UNKNOWN": 1638},
+            {"NORMAL": 1059, "ANOMALY": 129},
         )
         for name, normal, anomaly in (("dev", 791, 85), ("test", 208, 43)):
             dataset = self.meta["datasets"][name]
@@ -100,23 +100,20 @@ class BundleTest(unittest.TestCase):
         self.assertEqual(baseline, 128)
         self.assertTrue(all(len(groups) == 1 for groups in clips.values()))
 
-    def test_blind_replay_contains_all_and_only_real_features_for_scoring(self):
+    def test_binary_replay_contains_all_and_only_real_features_for_scoring(self):
         for split, name in (("validation", "dev"), ("test", "test")):
             key = split + "-context"
-            meta = self.meta["blind_context"][split]
+            meta = self.meta["replay"][split]
             self.assertEqual(hashlib.sha256(self.files[key + ".jsonl"]).hexdigest(), meta["sha256"])
             replay = {r["sample_id"]: r for r in self.rows[key]}
-            self.assertTrue(
-                all(
-                    r["collection"]["ground_truth"] == "UNKNOWN"
-                    and r["collection"]["phase"] == "LIVE"
-                    for r in replay.values()
-                )
+            self.assertEqual(
+                {r["collection"]["ground_truth"] for r in replay.values()}, {"NORMAL", "ANOMALY"}
             )
             score = [
                 r for r in self.rows[name] if r["collection"]["session_id"] == f"{POLICY}-{split}"
             ]
             self.assertEqual(len(score), meta["scored_labels"])
+            self.assertEqual(len(score), len(replay))
             for r in score:
                 for field in ("timestamp", "sensor_id", "band", "features"):
                     self.assertEqual(r[field], replay[r["sample_id"]][field])
@@ -127,7 +124,7 @@ class BundleTest(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv("PUBLIC_RF_OUT"), "set PUBLIC_RF_OUT to C's replay folder")
     def test_exact_parent_values(self):
-        origin = Path(os.environ["PUBLIC_RF_OUT"]) / CAPTURE.session_id / "windows.jsonl"
+        origin = Path(os.environ["PUBLIC_RF_OUT"]) / CAPTURE.session_id / "measurements.jsonl"
         targets = defaultdict(list)
         for rows in self.rows.values():
             for row in rows:

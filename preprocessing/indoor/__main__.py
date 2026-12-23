@@ -20,19 +20,15 @@ def save_windows(folder):
         with db, (folder / "shib.csv").open() as data:
             db.execute(
                 "CREATE TABLE windows (split TEXT, session TEXT, second INTEGER, "
-                "receiver TEXT, truth TEXT, proxy_label TEXT, "
+                "receiver TEXT, proxy_label TEXT NOT NULL CHECK(proxy_label IN ('NORMAL','ANOMALY')), "
                 + ", ".join(k + " REAL" for k in FIELDS + OTHER)
                 + ", PRIMARY KEY(session,second,receiver))"
             )
             for row in csv.DictReader(data):
-                proxy = {
-                    "SAME_ROOM": "ANOMALY",
-                    "OTHER_ROOM": "NORMAL",
-                    "UNKNOWN": "UNKNOWN",
-                }[row["truth"]]
+                proxy = row["truth"]
                 counts[(row["split"], proxy)] += 1
                 values = [
-                    row[k] for k in ("split", "session", "second", "receiver", "truth")
+                    row[k] for k in ("split", "session", "second", "receiver")
                 ] + [proxy]
                 values.extend(float(row[k]) if row[k] else None for k in FIELDS + OTHER)
                 db.execute(
@@ -43,7 +39,7 @@ def save_windows(folder):
                 )
             db.execute(
                 "CREATE VIEW observed AS SELECT * FROM windows WHERE "
-                "proxy_label!='UNKNOWN' AND median2 IS NOT NULL"
+                "median2 IS NOT NULL"
             )
     finally:
         db.close()

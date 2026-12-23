@@ -8,7 +8,7 @@ import java.util.regex.Pattern;
 
 /** Local first stage. No Android dependencies, addresses, packet logging or network I/O. */
 public final class BleAdmission {
-    public enum Result { HOLD, DROP_ATTENDANCE, NEEDS_LOCATION }
+    public enum Result { DROP_INVALID, DROP_ATTENDANCE, NEEDS_LOCATION }
     public enum Mode { INACTIVE, FIXED, PHONE, CODE }
     private static final Pattern KEY = Pattern.compile(
         "ibeacon:[0-9a-f]{32}:(0|[1-9][0-9]{0,4}):(0|[1-9][0-9]{0,4})|uid:[0-9a-f]{20}:[0-9a-f]{12}");
@@ -72,9 +72,9 @@ public final class BleAdmission {
 
     public Result check(String currentScope, long timeMs, byte[] apple, byte[] eddy) {
         if (enrolled.isEmpty() || !scope.equals(currentScope) || timeMs < startMs || timeMs >= endMs)
-            return Result.HOLD;
+            return Result.DROP_INVALID;
         String id = key(apple, eddy);
-        if (id == null) return Result.HOLD;
+        if (id == null) return Result.DROP_INVALID;
         return enrolled.contains(id) ? Result.DROP_ATTENDANCE : Result.NEEDS_LOCATION;
     }
 }

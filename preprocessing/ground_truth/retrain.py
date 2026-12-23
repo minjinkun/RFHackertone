@@ -21,6 +21,7 @@ CANDIDATES = (
 
 def retrain(out):
     from rfhackertone.model.cli import main
+    from rfhackertone.model.logatec import calibrate, replay
 
     def run(*args):
         if main(list(map(str, args))) != 0:
@@ -66,10 +67,12 @@ def retrain(out):
     }
     for key, folder in [("lstm-v1", old), ("lstm-v2", new), ("selected", new)]:
         model = out / f"{key}.joblib"
-        result = {}
+        cut = calibrate(model, folder / "validation-context.jsonl")
+        result = {"decision_cut": cut}
         for split in ("validation", "test"):
             scores = out / f"{key}-{split}.jsonl"
-            run("score", model, folder / f"{split}-context.jsonl", "--output", scores)
+            source = folder / f"{split}-context.jsonl"
+            replay(model, source, scores, cut)
             result[split] = check(folder, split, scores)
         assess = out / f"{key}-assess.json"
         run("assess", model, folder / "test.jsonl", "--output", assess)

@@ -14,7 +14,7 @@ from .labels import CAPTURE
 from .output import package, publish
 
 V1 = Path(__file__).with_name("logatec-v1.zip")
-V1_SHA = "03d06dbd07b25cd718b46b9c8f787639bab948a9ea6b9264292f29ee646d3ef8"
+V1_SHA = "f220b2ac00b7af12c54b25ee97bb7dea2b44e4cf8d1f20e99282a743c2642dd3"
 POLICY = "logatec-persistent-v2"
 SENSOR = "logatec-adaptive-v2"
 HISTORY = 30
@@ -137,7 +137,7 @@ def save(out, data, report, labels):
     report["datasets"] = publish(
         str(out / "logatec-v2.sqlite3"), out, manifest, config, selected, POLICY, "logatec-adaptive"
     )
-    for split, meta in report["blind_context"].items():
+    for split, meta in report["replay"].items():
         path = out / f"{split}-context.jsonl"
         path.write_text(
             "".join(encode(r) + "\n" for r in data[f"{split}-context"]), encoding="utf-8"

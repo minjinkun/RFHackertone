@@ -8,7 +8,7 @@ from itertools import islice
 from pathlib import Path
 
 from .features import windows
-from .publish import batches
+from .publish import batches, require_binary
 from .sources import CAPTURES, raw_file
 
 
@@ -27,7 +27,7 @@ class PublicRFTest(unittest.TestCase):
         rows, stats, excluded = self.read("laboratory", 15)
         self.assertEqual((len(rows), stats["readings"], excluded), (14, 150000, []))
         self.assertEqual(len({r["sample_id"] for r in rows}), 14)
-        self.assertEqual({r["collection"]["ground_truth"] for r in rows}, {"UNKNOWN"})
+        self.assertTrue(all("ground_truth" not in r["collection"] for r in rows))
         self.assertEqual({r["window_seconds"] for r in rows}, {2})
         first = rows[0]["features"]
         self.assertEqual(len(first), 9)
@@ -49,7 +49,9 @@ class PublicRFTest(unittest.TestCase):
 @unittest.skipUnless(os.getenv("PUBLIC_RF_OUT"), "set PUBLIC_RF_OUT to the processed output")
 class BatchTest(unittest.TestCase):
     def test_logatec_batch_limits_and_order(self):
-        path = Path(os.environ["PUBLIC_RF_OUT"]) / "public-logatec-20170606-v1" / "windows.jsonl"
+        path = (
+            Path(os.environ["PUBLIC_RF_OUT"]) / "public-logatec-20170606-v1" / "measurements.jsonl"
+        )
         with path.open("rb") as rows, path.open("rb") as original:
             count = 0
             for data, size in batches(rows):
@@ -60,3 +62,14 @@ class BatchTest(unittest.TestCase):
                 count += size
             self.assertEqual(original.read(), b"")
             self.assertGreater(count, 5000)
+
+
+class IngestTest(unittest.TestCase):
+    def test_preflight_before_b(self):
+        def row(label):
+            return json.dumps({"collection": {"ground_truth": label}})
+
+        for missing in (None, "UNKNOWN", "", "HOLD", "OTHER"):
+            with self.assertRaises(ValueError):
+                require_binary([row("NORMAL"), row(missing)])
+        require_binary([row("NORMAL"), row("ANOMALY")])

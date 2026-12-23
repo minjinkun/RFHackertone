@@ -1,0 +1,182 @@
+{
+  "pluto.mat": {
+    "url": "https://data.mendeley.com/public-api/datasets/cnpcymjysj/files/820c4f62-bd2f-49bc-85b4-c27c0d068f06/file_downloaded",
+    "sha256": "6c348d6f3a373201fccb9b9932fcc487944d7beada499233a8afd639157de5ef"
+  },
+  "1.4MHz_test_config_1.4MHz.csv": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/test_config_1.4MHz.csv",
+    "sha256": "7b1fe48ad50f6430f558408f004fa5b749faad27fe162ac20560988d406d93bf"
+  },
+  "exam.zip": {
+    "url": "https://mdpi-res.com/d_attachment/data/data-09-00049/article_deploy/data-09-00049-s001.zip",
+    "sha256": "1e30cee57db067add435cb49d5b358f4e9840fae31c860aa72d528cbde93cf35"
+  },
+  "lte/0.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_0_1_0001_20210729_173941.tdms",
+    "sha256": "f54bd32511e1584e03c3794eb36b13fe5326d89f0ee7041be8be26bf0440ed8a"
+  },
+  "lte/1.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_1_1_0001_20210729_174104.tdms",
+    "sha256": "74bf0af026e5f4a830a553f0efd3226ad126750904e13a2840b9528baf45c0bd"
+  },
+  "lte/2.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_2_1_0001_20210729_174227.tdms",
+    "sha256": "97120e309911f03344eddb382b17389600ee9cf1773b74e3c7ad6df9017f9bc8"
+  },
+  "lte/3.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_3_1_0001_20210729_174348.tdms",
+    "sha256": "9cb5029126c3ad4a1a98c6548225d30e0c84cf5d8b225179506a1e78e5b0f519"
+  },
+  "lte/4.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_4_1_0001_20210729_174510.tdms",
+    "sha256": "0c1e8cd7e8deff6980c61c14e93778c7eda41ce59de23f17e81a4bf5f017c022"
+  },
+  "lte/5.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_5_1_0001_20210729_174632.tdms",
+    "sha256": "c98393d36b8f5be4afa78528265f2d9afb1ca0141a676602ce539a72f0d7524f"
+  },
+  "lte/6.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_6_1_0001_20210729_174754.tdms",
+    "sha256": "e1bfe37d344d1da4763413a89f7c3c61ee9304df245fabe8aeeaf1689579bf10"
+  },
+  "lte/7.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_7_1_0001_20210729_174916.tdms",
+    "sha256": "6c40cc4a4be30e1e2f961e0a8d712d09ff0bc57666507b22cdc03039b4c8a55e"
+  },
+  "lte/8.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_8_1_0001_20210729_175038.tdms",
+    "sha256": "4403c23382db0bfdf4d8bd54e43e9a8cc2f727254b540cf3df8a748192c81ca3"
+  },
+  "lte/9.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_9_1_0001_20210729_175200.tdms",
+    "sha256": "d3cf5f452674e2d4fc5217555b2bf37c339b266e1b92bbac4d7bc6aa2d1ac9c5"
+  },
+  "lte/10.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_10_1_0001_20210729_175322.tdms",
+    "sha256": "3f3a70b48b292c46dfe66207bcee4bb4ef9024a8aa083be797edfe07f80e87cd"
+  },
+  "lte/11.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_11_1_0001_20210729_175444.tdms",
+    "sha256": "6730d2f9d5b0d4139008e5a122d00da657ad7ed023f31e3364b64cf0112fd071"
+  },
+  "lte/12.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_12_1_0001_20210729_175607.tdms",
+    "sha256": "74665e3e25230d1efdc866f5a5f66d1529663c3dc108b7a602bb8ba17f11a9ce"
+  },
+  "lte/13.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_13_1_0001_20210729_175729.tdms",
+    "sha256": "962596515ea28617629ec13020accbef19056765a66a421c53b988109b30e4fd"
+  },
+  "lte/14.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_14_1_0001_20210729_175851.tdms",
+    "sha256": "edcc352d9347da6cbb87f6648963dc61b0afb047a72ec98ffd4c50ba07a49087"
+  },
+  "lte/15.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_15_1_0001_20210729_180013.tdms",
+    "sha256": "7098c9c68fd7f67eb2f27e8901ca4779c76824f984cb48574980205c6e7e6ec7"
+  },
+  "lte/16.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_16_1_0001_20210729_180135.tdms",
+    "sha256": "1724653440c7d6ca57fa70c3a28c1917838f4560bf483fed1e35890a0140c01c"
+  },
+  "lte/17.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_17_1_0001_20210729_180257.tdms",
+    "sha256": "bbcf8078c48e843a6590eb023a58638eeee320ec34e66616124b7ed9b89ee0d0"
+  },
+  "lte/18.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_18_1_0001_20210729_180419.tdms",
+    "sha256": "608201e06812d93340e1f521e4abe9fa0389fe81793a6cc7d64241a19aebaaef"
+  },
+  "lte/19.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_19_1_0001_20210729_180541.tdms",
+    "sha256": "be248fc7f51b9bdb71746b38e7811bef1015ef8d8e7638ecf28821f609747cc2"
+  },
+  "lte/20.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_20_1_0001_20210729_180703.tdms",
+    "sha256": "f42793d0f3884b56f7f8312ce048d83040ca80c59022aaabd54ecc8c62f15edd"
+  },
+  "lte/21.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_21_1_0001_20210729_180825.tdms",
+    "sha256": "c200883f0a82ed0457729eec6cfef6a27c5d60dafbeb9400a17c6cd9aaa6013d"
+  },
+  "lte/22.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_22_1_0001_20210729_180947.tdms",
+    "sha256": "a14745147c71a714e81b8111c6ef503560f0e0bb59cafc99c9a06aaf2b172207"
+  },
+  "lte/23.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_23_1_0001_20210729_181109.tdms",
+    "sha256": "987633f6cbc15f3a2ec37230367d4970056f05806d048fcb0e747537a2475b9d"
+  },
+  "lte/24.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_24_1_0001_20210729_181231.tdms",
+    "sha256": "635cfaf7b2c2e36adaaa77ca26f8bce567c48bb077299998ff381f60b63ed434"
+  },
+  "lte/25.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_25_1_0001_20210729_181353.tdms",
+    "sha256": "ce26b4f322ce9c530228d060c516753742888016e16c6f2aeaeb648b852706aa"
+  },
+  "lte/26.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_26_1_0001_20210729_181514.tdms",
+    "sha256": "e66d87c9aa16ffed018816fd5765e47649948a105ac97bf7faa0ead169034ece"
+  },
+  "lte/27.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_27_1_0001_20210729_181636.tdms",
+    "sha256": "9a53721a2535d9f06b5c0409b108fa8edc4359731f23656c2f89648d2df523ea"
+  },
+  "lte/28.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_28_1_0001_20210729_181758.tdms",
+    "sha256": "87818fd97d17bb075e810f26b4f16ecfe87eb98945da9d16cc0cbaea4d5fa6c6"
+  },
+  "lte/29.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_29_1_0001_20210729_181919.tdms",
+    "sha256": "72f78512b4a2aa51787c32ed146be080dcb7ea722113cb06370daa1f6aab49ad"
+  },
+  "lte/30.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_30_1_0001_20210729_182042.tdms",
+    "sha256": "a55b0f4e7d40c504542eda9d3353ff48065f08912ea9b84ff1e1fc9b6f563511"
+  },
+  "lte/31.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_31_1_0001_20210729_182203.tdms",
+    "sha256": "6077038f616fb4d67339ea40fbcd668b759ec4a9aec2e72eb5d0444814a4ef19"
+  },
+  "lte/32.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_32_1_0001_20210729_182325.tdms",
+    "sha256": "b959c352cff7dbb07b85253139ab00b444a94823f7304293ec3c3a52da074dfe"
+  },
+  "lte/33.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_33_1_0001_20210729_182447.tdms",
+    "sha256": "57dfe544848497d022490091ccbf0c4a0ebcb6f06db846c84d6715565d157ecd"
+  },
+  "lte/34.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_34_1_0001_20210729_182609.tdms",
+    "sha256": "3795648f43cdcdf12e892b2ef3b25ae644280b62a45b865e9f328d4cea425fb7"
+  },
+  "lte/35.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_35_1_0001_20210729_182731.tdms",
+    "sha256": "95d00397396569ca143139fba3eb8de062cfc7aaac5c3247fbb984406c6f0b59"
+  },
+  "lte/36.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_36_1_0001_20210729_182852.tdms",
+    "sha256": "663ff813e647a78a336e75c284a24d6506df79a0c92ab5f2dbbd3621083d0255"
+  },
+  "lte/37.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_37_1_0001_20210729_183014.tdms",
+    "sha256": "c65e340f7dfff28e9735d8ce6561dcaeb0f3f92facc4f96008183cfa1278631e"
+  },
+  "lte/38.tdms": {
+    "url": "https://data.nist.gov/od/ds/ark:/88434/mds2-3177/1.4MHz/config_38_1_0001_20210729_183136.tdms",
+    "sha256": "b1e677efcccb88b7c94a2bb77235ff9c1db256b17f74524a17025f8d76f9edb2"
+  },
+  "lte/39.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_39_1_0001_20210729_183258.tdms",
+    "sha256": "bb3fab3b04868ab1c4f414522199035243acd5663b4e7ee164137ec549b5e8c5"
+  },
+  "lte/40.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_40_1_0001_20210729_183420.tdms",
+    "sha256": "04e3e3b72225bf93e0fc7c7c500606cf976cc7ea25a0e82be81c53816c4e61ed"
+  },
+  "lte/41.tdms": {
+    "url": "https://data.nist.gov/od/ds/mds2-3177/1.4MHz/config_41_1_0001_20210729_183541.tdms",
+    "sha256": "2ecf19fbb79bf75afdd37e8559734585a9ed300adfb0f23b7fe45895b64918e7"
+  }
+}
