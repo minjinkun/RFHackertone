@@ -136,6 +136,18 @@ interface AppActions {
     /** 측정을 끝내고 결과를 지운다. */
     fun endSurvey()
 
+    /** 시험 전 점검 화면을 연다. 권한을 받거나 설정을 바꾼 뒤에도 부른다. 문제는 RoomCheck.problems로 알린다. */
+    fun openCheck()
+
+    /** 지금 선 자리에서 재어 기억한다. [RoomCheck.ADD_WITHIN_MS] 안에 다시 재면 앞의 것에 더한다. */
+    fun measureCheck()
+
+    /** 점검 화면을 닫는다. 잰 것은 남는다. */
+    fun closeCheck()
+
+    /** 기억한 것을 모두 지운다. */
+    fun clearCheck()
+
     /** 재어 찾은 기기([FoundDevice.key])의 자리를 이 이벤트의 자리로 붙인다. 이미 붙인 것이 있으면 바꾼다. 이 휴대폰에만 남는다. */
     fun pinDevice(eventId: String, key: String)
 
