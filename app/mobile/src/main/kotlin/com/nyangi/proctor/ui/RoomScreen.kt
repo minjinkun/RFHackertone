@@ -58,10 +58,14 @@ fun RoomStartScreen(setup: SetupState, onRooms: () -> Unit, onCamera: () -> Unit
     var cols by rememberSaveable { mutableIntStateOf(4) }
     Column(modifier.fillMaxSize()) {
         TopBar(setup.room?.short ?: "교실 준비") {
-            if (setup.rooms.isNotEmpty()) TextButton(onRooms, Modifier.heightIn(min = 48.dp)) { Text("저장한 교실", style = MaterialTheme.typography.labelLarge) }
+            if (setup.rooms.isNotEmpty()) TextButton(onRooms, Modifier.heightIn(min = 48.dp)) { Text("다른 강의실", style = MaterialTheme.typography.labelLarge) }
         }
         setup.error?.let { Band(it, null) }
-        Sentence("시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다.", Modifier.padding(horizontal = EdgePadding))
+        if (setup.room != null) Sentence("이 강의실은 아직 구조도가 없습니다", Modifier.padding(horizontal = EdgePadding), style = MaterialTheme.typography.titleMedium)
+        Sentence(
+            if (setup.room == null) "시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다." else "사진을 찍으면 책상을 찾습니다. 고친 뒤 이 이름으로 저장합니다.",
+            Modifier.padding(horizontal = EdgePadding),
+        )
         Counts(rows, cols, { r, c -> rows = r; cols = c }, Modifier.padding(top = 12.dp))
         SeatMap(gridLayout(rows, cols), emptyList(), Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
         Column(Modifier.padding(horizontal = EdgePadding, vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
@@ -146,7 +150,7 @@ fun RoomEditScreen(
         ScaleRow(layout, onScale)
         Row(Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 12.dp, top = 4.dp), Arrangement.spacedBy(10.dp)) {
             SideButton("되돌리기", undo, enabled = before.isNotEmpty())
-            MainButton("감독 화면으로", onDone, Modifier.weight(1f))
+            MainButton(if (setup.room != null && setup.rooms.named(setup.room) == null) "저장하고 감독으로" else "감독 화면으로", onDone, Modifier.weight(1f))
         }
     }
 }
@@ -158,7 +162,7 @@ private fun RoomHeader(layout: ClassroomLayout, setup: SetupState, onRooms: () -
         Column(Modifier.weight(1f).clickable(onClickLabel = "다른 교실 고르기", onClick = onRooms).padding(start = EdgePadding, top = 8.dp, bottom = 8.dp, end = 8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    setup.room?.short ?: "이름 없는 교실",
+                    setup.room?.short ?: "이름 없는 강의실",
                     Modifier.weight(1f, fill = false).semantics { heading() },
                     style = MaterialTheme.typography.titleLarge,
                     maxLines = 1,
