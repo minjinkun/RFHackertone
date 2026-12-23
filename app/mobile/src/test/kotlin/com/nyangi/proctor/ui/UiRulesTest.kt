@@ -231,6 +231,16 @@ class UiRulesTest {
     }
 
     @Test
+    fun `빈 칸을 한 번에 채운다`() {
+        val room = gridLayout(3, 4)
+        val gaps = room.toggleDesk(1, 1).toggleDesk(2, 3)
+        assertEquals(2, gaps.gaps())
+        assertEquals(room, gaps.fillGaps())
+        // 인식 결과에 아예 없는 칸도 채운다.
+        assertEquals(12, room.copy(desks = room.desks.take(5)).fillGaps().seats().size)
+    }
+
+    @Test
     fun `줄을 끼우면 뒤의 줄이 밀리고 없애면 돌아온다`() {
         val gap = gridLayout(3, 4).toggleDesk(1, 1)
         val front = gap.insert(Strip(true, 0), after = false)

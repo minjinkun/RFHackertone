@@ -5,6 +5,7 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.hypot
+import kotlin.math.max
 
 /** 책상이 있을 만한데 아직 제대로 보지 못한 자리. inside면 찾은 책상들 사이의 빈칸이고, 아니면 바로 바깥이다. */
 class Unseen(val u: Double, val v: Double, val width: Double, val inside: Boolean)
@@ -20,6 +21,12 @@ private const val ENOUGH = 4
 /** 장면 폭의 이 비율보다 작게 보이면 있어도 놓칠 수 있다. */
 private const val TOO_SMALL = 0.07
 
+/** 안내는 이만큼 이어서 같게 나와야 바꾼다. 화살표가 좌우로 깜박이지 않게 한다. */
+private const val STEADY = 3
+
+/** 가리키던 쪽을 바꾸려면 반대쪽이 이만큼(라디안) 더 가까워야 한다. */
+private const val TURN_BACK = 0.5
+
 /** 이보다 조금 움직이거나 돌린 장면은 새로 본 것으로 치지 않는다. */
 private const val SAME_PLACE = 0.12
 private const val SAME_WAY = 3 * PI / 180
@@ -33,6 +40,16 @@ class ScanGuide {
     private val looks = ArrayList<Look>()
     private var found = 0
     private var quiet = 0
+    private var aim = ScanAim.FIND_DESKS
+    private var next = aim
+    private var times = 0
+
+    private fun steady(new: ScanAim): ScanAim {
+        if (new != next) times = 0
+        next = new
+        if (++times >= STEADY || aim == ScanAim.FIND_DESKS) aim = new
+        return aim
+    }
 
     fun saw(look: Look) {
         val near = looks.asReversed().take(9).any {
@@ -44,29 +61,35 @@ class ScanGuide {
     }
 
     fun check(plan: RoomPlan, now: Look): Guidance {
-        val sure = plan.desks.count { it.sure }
-        quiet = if (sure > found) 0 else quiet + 1
-        found = sure
-        val grid = plan.grid ?: return Guidance(ScanAim.FIND_DESKS, emptyList())
+        // 책상 하나가 확실했다 말았다 해도 새로 찾은 것으로 치지 않게, 가장 많았을 때와 견준다.
+        val placed = plan.grid?.cells.orEmpty().count { it.desk != null }
+        quiet = if (placed > found) 0 else quiet + 1
+        found = max(found, placed)
+        val grid = plan.grid ?: return Guidance(steady(ScanAim.FIND_DESKS), emptyList())
         val turned = looks.map { it.turned(plan.turn) }
         fun views(p: Unseen) = turned.count { it.sees(p, plan) }
         val unseen = placesToCheck(grid).filter { views(it) < ENOUGH }
         val here = now.turned(plan.turn)
         // 화면 한가운데에서 가장 덜 돌려도 되는 곳부터. 책상 사이의 빈칸을 바깥보다 먼저 본다.
-        val target = unseen.minByOrNull { p -> abs(here.sideways(p, plan)) + (if (p.inside) 0.0 else 0.5) + 0.05 * hypot(p.u - here.a, p.v - here.b) }
-            ?: return Guidance(if (quiet < QUIET) ScanAim.HOLD else ScanAim.DONE, emptyList())
-        return Guidance(here.aimAt(target, plan), unseen)
+        val target = unseen.minByOrNull { p ->
+            val side = here.sideways(p, plan)
+            val back = aim == ScanAim.LEFT && side > 0 || aim == ScanAim.RIGHT && side < 0
+            abs(side) + (if (back) TURN_BACK else 0.0) + (if (p.inside) 0.0 else 0.5) + 0.05 * hypot(p.u - here.a, p.v - here.b)
+        } ?: return Guidance(steady(if (quiet < QUIET) ScanAim.HOLD else ScanAim.DONE), emptyList())
+        return Guidance(steady(here.aimAt(target, plan)), unseen)
     }
 
     private fun placesToCheck(grid: RoomGrid): List<Unseen> {
         val inside = grid.cells.filter { it.desk == null }.map { Unseen(it.u, it.v, it.width, true) }
         // 끝 줄과 끝 칸 바깥에 책상이 더 있는지. 책상을 찾은 줄 옆만 본다.
-        val beside = grid.rows.indices.flatMap { r ->
-            val line = grid.cells.filter { it.row == r && it.desk != null }
-            if (line.isEmpty()) return@flatMap emptyList()
-            listOf(Unseen(grid.cols.first() - grid.colGap, grid.rows[r], grid.widths.first(), false), Unseen(grid.cols.last() + grid.colGap, grid.rows[r], grid.widths.last(), false))
+        val last = grid.cols.lastIndex
+        val beside = (0 until grid.rows).filter { r -> grid.cells.any { it.row == r && it.desk != null } }.flatMap { r ->
+            listOf(
+                Unseen(grid.cols.first() - grid.colGap, grid.rowAt(r, 0), grid.widths.first(), false),
+                Unseen(grid.cols.last() + grid.colGap, grid.rowAt(r, last), grid.widths.last(), false),
+            )
         }
-        val behind = grid.cols.indices.map { c -> Unseen(grid.cols[c], grid.rows.last() + grid.rowGap, grid.widths[c], false) }
+        val behind = grid.cols.indices.map { c -> Unseen(grid.cols[c], grid.rowAt(grid.rows, c), grid.widths[c], false) }
         return inside + beside + behind
     }
 
