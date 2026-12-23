@@ -20,7 +20,7 @@ CANDIDATE_NAMES = (
     "one_class_svm",
     "lof",
 )
-AVAILABLE_CANDIDATES = (*CANDIDATE_NAMES, "lstm")
+AVAILABLE_CANDIDATES = (*CANDIDATE_NAMES, "lstm", "persistence")
 FIXED_LIMITS = {"mean_rssi_dbm": -50.0, "occupancy_ratio": 0.70, "burst_count": 15}
 
 
@@ -30,6 +30,40 @@ class CandidateDetector(Protocol):
     def score_samples(self, values: ArrayLike) -> FloatArray: ...
 
     def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]: ...
+
+
+class PersistenceDetector:
+    """One-sided occupancy duty ranks for the adaptive spectrum front end."""
+
+    @staticmethod
+    def duty(values: ArrayLike) -> FloatArray:
+        matrix = CalibratedAnomalyDetector._matrix(values)
+        occupied = matrix[:, FEATURE_NAMES.index("occupancy_ratio")]
+        active = matrix[:, FEATURE_NAMES.index("active_bin_ratio")]
+        if np.any((occupied < 0) | (occupied > active) | (active > 1)):
+            raise ValueError("expected 0 <= occupancy_ratio <= active_bin_ratio <= 1")
+        # An empty measured mask has no active time.
+        return np.divide(occupied, active, out=np.zeros_like(occupied), where=active > 0)
+
+    def fit(self, training: ArrayLike, calibration: ArrayLike) -> PersistenceDetector:
+        self.baseline = np.sort(self.duty(training))
+        self.recent = np.sort(self.duty(calibration))
+        if len(self.baseline) < 20 or len(self.recent) < 10:
+            raise ValueError("persistence needs at least 20 train and 10 calibration windows")
+        return self
+
+    def score_samples(self, values: ArrayLike) -> FloatArray:
+        duty = self.duty(values)
+        # Give recent calibration and the longer baseline equal weight. A small
+        # calibration sample alone cannot separate the upper tail from ties.
+        return (percentiles(duty, self.baseline) + percentiles(duty, self.recent)) / 2
+
+    def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]:
+        names = ("occupancy_ratio", "active_bin_ratio")
+        return [
+            ScoreExplanation(float(s), names[: max(1, top_k)], None, None)
+            for s in self.score_samples(values)
+        ]
 
 
 class FixedRule:
@@ -167,6 +201,8 @@ def build_candidate(name: str, *, random_state: int = 42) -> CandidateDetector:
                 raise
             raise ValueError("LSTM requires PyTorch. Install rfhackertone[lstm].") from exc
         return LSTMDetector(random_state)
+    if name == "persistence":
+        return PersistenceDetector()
     if name == "fixed":
         return FixedRule()
     if name == "zscore":

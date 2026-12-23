@@ -31,13 +31,20 @@ class ThresholdSearchResult:
     target_met: bool
 
 
-def policy_from_alert_threshold(alert: float) -> ThresholdPolicy:
+def policy_from_alert_threshold(alert: float, *, confirm_pair: bool = False) -> ThresholdPolicy:
     if not 0.045 < alert <= 1:
         raise ValueError("alert threshold must be above 0.045 and at most 1")
     watch = max(0.01, alert - 0.015)
     observe = max(0.0, alert - 0.045)
     release = max(0.0, observe - 0.05)
-    return ThresholdPolicy(observe=observe, watch=watch, alert=alert, release=release)
+    return ThresholdPolicy(
+        observe=observe,
+        watch=watch,
+        alert=alert,
+        release=release,
+        confirm_pair=confirm_pair,
+        release_windows=2 if confirm_pair else 8,
+    )
 
 
 def false_alert_metrics(
@@ -90,6 +97,7 @@ def tune_thresholds(
     target_false_alerts_per_hour: float = 1.0,
     stride_seconds: float = 1.0,
     require_multiple: bool = False,
+    confirm_pair: bool = False,
 ) -> ThresholdSearchResult:
     if not math.isfinite(target_false_alerts_per_hour) or target_false_alerts_per_hour < 0:
         raise ValueError("target_false_alerts_per_hour must be non-negative")
@@ -100,7 +108,7 @@ def tune_thresholds(
     best: ThresholdSearchResult | None = None
     for alert in np.linspace(0.90, 1.0, 101):
         policy = replace(
-            policy_from_alert_threshold(float(alert)),
+            policy_from_alert_threshold(float(alert), confirm_pair=confirm_pair),
             require_multiple=require_multiple,
             stride_seconds=stride_seconds,
         )

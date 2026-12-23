@@ -39,6 +39,7 @@ class ThresholdPolicy:
     require_multiple: bool = False
     tolerance_seconds: float = 2.0
     stride_seconds: float = 1.0
+    confirm_pair: bool = False
 
     def __post_init__(self):
         if not math.isfinite(self.stride_seconds) or self.stride_seconds <= 0:
@@ -54,6 +55,7 @@ class ThresholdPolicy:
             alert_threshold=self.alert,
             release_threshold=self.release,
             release_windows=self.release_windows,
+            confirm_pair=self.confirm_pair,
         )
 
 
