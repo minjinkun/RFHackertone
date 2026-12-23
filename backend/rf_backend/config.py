@@ -23,6 +23,8 @@ class Settings:
     sensor_stale_s: float = 5.0
     sensor_offline_s: float = 30.0
     model_offline_s: float = 15.0
+    # 위치 결과가 이 시간 동안 없으면 LOST로 알린다.
+    location_lost_s: float = 5.0
     # 상태가 그대로여도 마지막 수신 시각을 이 간격으로 알린다.
     status_refresh_s: float = 5.0
     history_points: int = 300
@@ -46,4 +48,5 @@ class Settings:
             sensor_stale_s=float(env.get("RF_SENSOR_STALE_S", "5")),
             sensor_offline_s=float(env.get("RF_SENSOR_OFFLINE_S", "30")),
             model_offline_s=float(env.get("RF_MODEL_OFFLINE_S", "15")),
+            location_lost_s=float(env.get("RF_LOCATION_LOST_S", "5")),
         )

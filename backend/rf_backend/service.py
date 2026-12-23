@@ -32,6 +32,7 @@ from .contract import (
     normalize_time,
     parse_time,
 )
+from .location import LocationStore
 from .predictions import FEATURE_LABELS, Prediction
 
 MAX_FUTURE_S = 60
@@ -81,11 +82,13 @@ class Service:
             self._set("epoch", secrets.token_hex(4))
         self.epoch: str = self._get("epoch")
         self._last_now: float = self._get("last_now") or 0.0
-        self._changed = asyncio.Event()
-        self._published = False
+        # 스트림별로 신호를 나눠야 위치 메시지가 대시보드의 heartbeat를 늦추지 않는다.
+        self._signals = {"dashboard": asyncio.Event(), "location": asyncio.Event()}
+        self._pending: set[str] = set()
         self._drop_streams = False
         # 값이 바뀌면 열려 있는 스트림이 종료되고, 클라이언트는 snapshot부터 다시 받는다.
         self.generation = 0
+        self.location = LocationStore(self)
 
     def close(self) -> None:
         self.db.close()
@@ -100,8 +103,8 @@ class Service:
         self.db.execute("INSERT OR REPLACE INTO meta VALUES (?, ?)", (key, dumps(value)))
 
     @contextmanager
-    def _transaction(self) -> Iterator[None]:
-        self._published = self._drop_streams = False
+    def transaction(self) -> Iterator[None]:
+        self._pending, self._drop_streams = set(), False
         self.db.execute("BEGIN IMMEDIATE")
         try:
             yield
@@ -111,9 +114,17 @@ class Service:
             self.db.execute("ROLLBACK")
             raise
         if self._drop_streams:
-            self.generation += 1
-        if self._published or self._drop_streams:
-            waiting, self._changed = self._changed, asyncio.Event()
+            self.end_streams()
+        else:
+            self._wake(self._pending)
+
+    def mark_changed(self, name: str) -> None:
+        """현재 트랜잭션이 저장되면 해당 스트림을 깨운다."""
+        self._pending.add(name)
+
+    def _wake(self, names: Iterable[str]) -> None:
+        for name in names:
+            waiting, self._signals[name] = self._signals[name], asyncio.Event()
             waiting.set()
 
     def now(self) -> float:
@@ -139,7 +150,7 @@ class Service:
         if oldest > self.log_start():
             self.db.execute("DELETE FROM log WHERE seq <= ?", (oldest,))
             self._set("log_start", oldest)
-        self._published = True
+        self.mark_changed("dashboard")
 
     # --- 스트림 -----------------------------------------------------------
 
@@ -166,14 +177,13 @@ class Service:
         )
         return [tuple(row) for row in rows]
 
-    def change_signal(self) -> asyncio.Event:
-        return self._changed
+    def change_signal(self, name: str = "dashboard") -> asyncio.Event:
+        return self._signals[name]
 
     def end_streams(self) -> None:
         """열려 있는 스트림을 정상 종료시켜 클라이언트가 바로 재연결하게 한다."""
         self.generation += 1
-        waiting, self._changed = self._changed, asyncio.Event()
-        waiting.set()
+        self._wake(list(self._signals))
 
     # --- 세션 -------------------------------------------------------------
 
@@ -184,7 +194,7 @@ class Service:
 
     def set_session(self, session: dict[str, Any], sensors: Iterable[dict[str, Any]] = ()) -> None:
         """세션과 센서 배치를 등록한다. 이전 세션의 기록은 DB에 남는다."""
-        with self._transaction():
+        with self.transaction():
             changed = session["session_id"] != self.session_id
             self._set("session", session)
             if changed:
@@ -306,7 +316,8 @@ class Service:
         })
 
     def tick(self) -> None:
-        """수신이 멈춘 센서와 모델을 찾아 상태를 바꾼다."""
+        """수신이 멈춘 센서, 모델, 위치 엔진을 찾아 상태를 바꾼다."""
+        self.location.tick()
         now, cfg = self.now(), self.settings
         overdue: list[tuple[str, str]] = []
         for row in self.db.execute(
@@ -325,7 +336,7 @@ class Service:
         )
         if not overdue and not model_lost:
             return
-        with self._transaction():
+        with self.transaction():
             for sensor_id, status in overdue:
                 self._set_sensor_status(sensor_id, status)
             if model_lost:
@@ -335,16 +346,16 @@ class Service:
     # --- 점수 -------------------------------------------------------------
 
     def ingest_predictions(self, predictions: list[Prediction]) -> dict[str, int]:
-        self._reject_future(p.timestamp for p in predictions)
+        self.reject_future(p.timestamp for p in predictions)
         result = {"applied": 0, "duplicate": 0, "late": 0}
-        with self._transaction():
+        with self.transaction():
             for p in sorted(predictions, key=lambda item: item.timestamp):
                 result[self._apply_prediction(p)] += 1
             if predictions:
                 self._refresh_system(self.now())
         return result
 
-    def _reject_future(self, timestamps: Iterable[str]) -> None:
+    def reject_future(self, timestamps: Iterable[str]) -> None:
         # 미래 시각을 받아들이면 이후의 정상 데이터가 모두 늦은 데이터로 처리된다.
         limit = iso(self.now() + MAX_FUTURE_S)
         for value in timestamps:
@@ -439,14 +450,14 @@ class Service:
             "evidence": [],
         }, channel)
 
-    def _event_row(self, event_id: str) -> sqlite3.Row | None:
+    def event_row(self, event_id: str) -> sqlite3.Row | None:
         return self.db.execute("SELECT * FROM events WHERE event_id = ?", (event_id,)).fetchone()
 
     def _save_event(self, event: dict[str, Any], channel: str | None = None) -> str:
         event = dict(event)
         for field in ("started_at", "updated_at", "ended_at"):
             event[field] = normalize_time(event[field], field)
-        row = self._event_row(event["event_id"])
+        row = self.event_row(event["event_id"])
         resolved = event["status"] == "RESOLVED"
         # 리뷰 상태는 이 서버가 관리하므로 모델이 보낸 값을 사용하지 않는다.
         event["review_status"] = "UNREVIEWED"
@@ -486,15 +497,15 @@ class Service:
                 raise ApiError(
                     409, "EVENT_SOURCE_MISMATCH", "set RF_EVENT_SOURCE=model to send events"
                 )
-            self._reject_future([normalize_time(payload["updated_at"], "updated_at")])
+            self.reject_future([normalize_time(payload["updated_at"], "updated_at")])
         prediction = None
         if kind == "score_update":
             prediction = Prediction(**{
                 **payload, "timestamp": normalize_time(payload["timestamp"], "timestamp"),
             })
-            self._reject_future([prediction.timestamp])
+            self.reject_future([prediction.timestamp])
 
-        with self._transaction():
+        with self.transaction():
             if not self.db.execute(
                 "INSERT OR IGNORE INTO received (session, message_id) VALUES (?, ?)",
                 (self.session_id, message["message_id"]),
@@ -540,11 +551,11 @@ class Service:
                         409, "REVIEW_CONFLICT", "Idempotency-Key was used for another request"
                     )
                 return json.loads(row["response"])
-        row = self._event_row(event_id)
+        row = self.event_row(event_id)
         if row is None or row["session"] != self.session_id:
             raise ApiError(404, "EVENT_NOT_FOUND", "Requested event does not exist")
 
-        with self._transaction():
+        with self.transaction():
             reset = body["action"] == "RESET"
             now = iso(self.now())
             response = {
@@ -613,9 +624,10 @@ class Service:
         """기존 상태를 모두 지우고 snapshot으로 채운다. demo 모드에서만 사용한다."""
         if not self.settings.demo:
             raise RuntimeError("load_snapshot is only available in demo mode")
-        with self._transaction():
+        with self.transaction():
             self._set("log_start", self.log_end())
-            for table in ("sensors", "bands", "scores", "events", "reviews", "received", "log"):
+            for table in ("sensors", "bands", "scores", "events", "reviews", "received", "log",
+                          "observations", "estimates"):
                 self.db.execute(f"DELETE FROM {table}")
             now, session = self.now(), snap["session"]["session_id"]
             self._set("session", snap["session"])

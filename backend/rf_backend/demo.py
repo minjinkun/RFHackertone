@@ -10,6 +10,7 @@ from .contract import iso, load_json, parse_time
 from .service import Service
 
 MESSAGES = ("stream.score-update.json", "stream.event-upsert.json", "stream.event-closed.json")
+LOCATIONS = ("location.estimate.json", "location.unavailable.json")
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT[\d:.]+Z")
 
 
@@ -32,12 +33,16 @@ async def play(service: Service, *, speed: float = 1.0) -> None:
     snapshot["session"]["mode"] = "REPLAY"
     service.load_snapshot(snapshot)
 
-    messages = sorted(
-        (load_json(f"examples/{name}") for name in MESSAGES), key=lambda m: m["emitted_at"]
+    messages = [load_json(f"examples/{name}") for name in MESSAGES]
+    locations = [load_json(f"examples/{name}") for name in LOCATIONS]
+    timeline = sorted(
+        [(m["emitted_at"], service.ingest_message, m) for m in messages]
+        + [(e["timestamp"], service.location.ingest, e) for e in locations],
+        key=lambda item: item[0],
     )
     elapsed = 0.0
-    for message in messages:
-        due = parse_time(message["emitted_at"]) - base
+    for at, ingest, document in timeline:
+        due = parse_time(at) - base
         await asyncio.sleep((due - elapsed) / speed)
         elapsed = due
-        service.ingest_message(_shift(message, offset))
+        ingest(_shift(document, offset))

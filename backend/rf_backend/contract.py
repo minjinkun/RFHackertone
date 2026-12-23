@@ -47,6 +47,8 @@ _stream = load_json("dashboard.stream-message.schema.json")
 SNAPSHOT = _validator(load_json("dashboard.snapshot.schema.json"))
 REVIEW_REQUEST = _validator(load_json("dashboard.review-request.schema.json"))
 REVIEW_RESPONSE = _validator(load_json("dashboard.review-response.schema.json"))
+LOCATION_OBSERVATION = _validator(load_json("location.observation.schema.json"))
+LOCATION_ESTIMATE = _validator(load_json("location.estimate.schema.json"))
 # type에 맞는 정의만 검사해야 oneOf보다 오류 원인이 분명하다.
 MESSAGES = {
     kind: _validator({"$defs": _stream["$defs"], "$ref": f"#/$defs/{name}"})

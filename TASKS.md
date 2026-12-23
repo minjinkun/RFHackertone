@@ -18,14 +18,14 @@
 
 ## B: 백엔드 및 통합 API
 
-- [ ] B0: 예시 snapshot API
-- [ ] B1: 예시 메시지를 전송하는 SSE
-- [ ] B2: 이벤트 upsert·close 저장소
-- [ ] B3: 감독관 리뷰 API
-- [ ] B4: A 모델 출력 어댑터
-- [ ] B5: E 위치추정 출력과 위치 stream 어댑터
-- [ ] B6: 센서·모델·위치 엔진 상태 및 장애 처리
-- [ ] B7: REST·SSE 계약 테스트
+- [x] B0: 예시 snapshot API
+- [x] B1: 예시 메시지를 전송하는 SSE
+- [x] B2: 이벤트 upsert·close 저장소
+- [x] B3: 감독관 리뷰 API
+- [x] B4: A 모델 출력 어댑터
+- [x] B5: E 위치추정 출력과 위치 stream 어댑터
+- [x] B6: 센서·모델·위치 엔진 상태 및 장애 처리
+- [x] B7: REST·SSE 계약 테스트
 
 ## C: RF 데이터 수집 및 전처리
 
