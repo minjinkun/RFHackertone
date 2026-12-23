@@ -18,7 +18,7 @@ data class Place(
     /** 칠할 좌석. 후보 묶음이며 한 자리로 단정하지 않는다. */
     val seatIds: List<String> = emptyList(),
     val center: GridPoint? = null,
-    /** 추정 범위의 테두리. 서버가 준 위치는 95% 타원, 휴대폰으로 잰 위치는 80% 원이다. */
+    /** 추정 범위의 테두리. 서버가 준 위치는 95% 타원, 돌아다니며 직접 잰 위치는 80% 원이다. */
     val outline: List<GridPoint> = emptyList(),
     /** 지나온 위치. 오래된 것부터. */
     val trail: List<GridPoint> = emptyList(),
@@ -28,7 +28,7 @@ data class Place(
     val measuredAt: Long? = null,
     /** true면 지금 위치가 아니라 마지막으로 확인한 위치다. */
     val stale: Boolean = false,
-    /** 감독관이 휴대폰으로 재고 이 이벤트의 자리로 고른 것. [measuredAt]에 잰 위치이고 그 뒤로 따라가지 않는다. */
+    /** 감독관이 직접 재고 이 이벤트의 자리로 고른 것. [measuredAt]에 잰 위치이고 그 뒤로 따라가지 않는다. */
     val pinned: Boolean = false,
 )
 

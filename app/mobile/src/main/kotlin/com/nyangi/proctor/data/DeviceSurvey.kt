@@ -32,7 +32,10 @@ interface SignalMeter {
     suspend fun measure(zoneId: String): ZoneMeasurement
 }
 
-/** 휴대폰의 블루투스와 Wi-Fi로 잰다. 기기 주소는 비밀값으로 해시해서 남지 않는다. 비밀값은 [CheckMemory]가 정한다. */
+/**
+ * 휴대폰의 블루투스와 Wi-Fi로 잰다. 기기 주소는 비밀값으로 해시해서 남지 않는다. 비밀값은 [CheckMemory]가 정한다.
+ * ESP32-S3로 바꿀 때도 같은 비밀값을 써야 시험 전에 점검한 기기를 알아본다.
+ */
 class PhoneSignalMeter(private val context: Context, keys: DeviceKeys = DeviceKeys()) : SignalMeter {
     private val scanner = SignalScanner(context, keys)
     override fun problems() = scanProblems(context)
