@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import json
+import socket
+import time
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from pathlib import Path
+from threading import Thread
 
+import httpx
 import numpy as np
 import pytest
 from jsonschema import Draft202012Validator, FormatChecker
 
 from rfhackertone.model.candidates import CANDIDATE_NAMES, build_candidate
 from rfhackertone.model.cli import main
-from rfhackertone.model.dataset import FeatureValidationError, load_jsonl, parse_record
+from rfhackertone.model.dataset import FeatureValidationError, load_jsonl, parse_record, read_jsonl
+from rfhackertone.model.delivery import live_frames
 from rfhackertone.model.evaluation import assess, compare_candidates
+from rfhackertone.model.pipeline import frames
 from rfhackertone.model.registry import ChannelModelRegistry
 
 ROOT = Path(__file__).resolve().parents[1] / "contracts"
@@ -187,3 +195,106 @@ def test_novelty_artifact_score(tmp_path, candidate):
     output = tmp_path / "scores.jsonl"
     assert main(["score", str(artifact), str(source), "--output", str(output)]) == 0
     assert all(json.loads(line)["state"] == "NORMAL" for line in output.read_text().splitlines())
+
+
+def test_stdin_matches_replay_and_rejects_late_data(tmp_path):
+    registry = ChannelModelRegistry(candidate="robust").fit(
+        write(tmp_path / "train", [("BASELINE_EMPTY", 0, 60)], ("a", "b"))
+    )
+    source = tmp_path / "input"
+    rows = write(source, [("INJECTED_ANOMALY", 100, 14)], ("a", "b"))
+    expected = list(frames((w for w, _ in registry.score_batch(rows)), registry.policy))
+    lines = source.read_text().splitlines()
+    assert list(live_frames(registry, read_jsonl(lines, ordered=True))) == expected
+    with pytest.raises(FeatureValidationError, match="out of order"):
+        list(read_jsonl(reversed(lines), ordered=True))
+    registry.save(tmp_path / "model")
+    write(source, [("VALIDATION_NORMAL", 100, 5), ("INJECTED_ANOMALY", 200, 5)])
+    with pytest.raises(SystemExit):
+        main(["send", str(tmp_path / "model"), str(source)])
+
+
+@contextmanager
+def backend_server(db_path, token):
+    """Run B on an ephemeral loopback socket when the backend package is installed."""
+    pytest.importorskip("rf_backend")
+    from rf_backend.app import Server, create_app
+    from rf_backend.config import Settings
+
+    cfg = Settings(db_path=str(db_path), event_source="model", ingest_token=token)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        server = Server(create_app(cfg), log_level="error")
+        thread = Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+        thread.start()
+        try:
+            deadline = time.monotonic() + 5
+            while not server.started:
+                assert thread.is_alive() and time.monotonic() < deadline
+                time.sleep(0.01)
+            yield f"http://127.0.0.1:{sock.getsockname()[1]}"
+        finally:
+            server.should_exit = True
+            thread.join(5)
+            assert not thread.is_alive()
+
+
+@pytest.mark.parametrize("stdin", [False, True])
+def test_cli_to_backend(tmp_path, monkeypatch, stdin):
+    token = "test-only"
+    monkeypatch.setenv("RF_INGEST_TOKEN", token)
+    model = tmp_path / "model"
+    registry = ChannelModelRegistry(candidate="robust", model_version="bridge-test").fit(
+        write(tmp_path / "train", [("BASELINE_EMPTY", 0, 60)], ("a", "b"))
+    )
+    registry.save(model)
+    source = tmp_path / "input.jsonl"
+    write(source, [("INJECTED_ANOMALY", 100, 4)], ("a", "b"))
+    with (
+        backend_server(tmp_path / "test.sqlite", token) as url,
+        httpx.Client(base_url=url, trust_env=False) as client,
+    ):
+
+        def replay(*options):
+            if stdin:
+                monkeypatch.setattr("sys.stdin", StringIO(source.read_text()))
+            assert (
+                main(["send", str(model), "-" if stdin else str(source), "--url", url, *options])
+                == 0
+            )
+            return client.get("/api/v1/dashboard/snapshot").raise_for_status().json()
+
+        # B reconnects clients when a session or model version is first registered.
+        assert not replay()["active_events"]
+        write(source, [("INJECTED_ANOMALY", 100, 14)], ("a", "b"))
+        with client.stream("GET", "/api/v1/dashboard/stream") as response:
+            response.raise_for_status()
+            messages = (
+                json.loads(line[6:]) for line in response.iter_lines() if line.startswith("data: ")
+            )
+            assert next(messages)["type"] == "heartbeat"
+            active = replay()
+            for message in messages:
+                if message["type"] in ("heartbeat", "event_upsert"):
+                    break
+            assert message["type"] == "event_upsert"
+            assert message["payload"]["state"] == "ALERT"
+        assert active["session"]["mode"] == ("LIVE" if stdin else "REPLAY")
+        assert active["session"]["status"] == "RUNNING"
+        assert active["model"]["version"] == "bridge-test"
+        assert len(active["score_history"]) == 28
+        assert len(active["active_events"]) == 1
+        event = active["active_events"][0]
+        assert event["event_id"] == message["payload"]["event_id"]
+        assert event["state"] == "ALERT" and event["sensor_ids"] == ["a", "b"]
+        assert event["evidence"][-1]["baseline"] is not None
+        client.post(
+            f"/api/v1/events/{event['event_id']}/review",
+            json={"schema_version": "1.0", "action": "ACKNOWLEDGE", "note": None},
+        ).raise_for_status()
+        closed = replay("--end-session")
+        assert closed["session"]["status"] == "FINISHED"
+        assert len(closed["score_history"]) == 28
+        assert not closed["active_events"] and len(closed["recent_events"]) == 1
+        assert closed["recent_events"][0]["event_id"] == event["event_id"]
+        assert closed["recent_events"][0]["review_status"] == "ACKNOWLEDGED"

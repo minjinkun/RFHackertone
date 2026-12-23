@@ -45,6 +45,8 @@
 
 ## A 개발 명령
 
+B 서버와 연동하려면 [A 모델에서 B 서버로 이벤트 보내기](docs/A_TO_B.md)를 참고한다. 담당자에게 전달할 프롬프트와 파일 재생, 실시간 전송, 통합 테스트 방법을 정리했다.
+
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
