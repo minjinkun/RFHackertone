@@ -9,5 +9,8 @@ local.properties
 *.onnx
 photos/
 
+# 서버에 인증이 없어 주소를 공개 저장소에 올리지 않는다.
+mobile/src/main/assets/server.txt
+
 # 최상위 규칙 data/는 수집 데이터용이다. 코드 패키지 이름은 예외로 둔다.
 !mobile/src/**/data/

@@ -39,6 +39,7 @@ import com.nyangi.proctor.data.Evidence
 import com.nyangi.proctor.data.ModelStatus
 import com.nyangi.proctor.data.SessionInfo
 import com.nyangi.proctor.data.SessionStatus
+import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfState
@@ -76,6 +77,29 @@ class ScreenshotTest {
             if (tap == "측정 경로") compose.waitUntil(20_000) { compose.onAllNodesWithText("번호 순서로", substring = true).fetchSemanticsNodes().isNotEmpty() }
         }
         compose.onRoot().captureRoboImage("build/screens/$name.png")
+    }
+
+    /** 켜기만 한 서버는 센서와 모델이 없을 뿐 멈춘 것이 아니다. */
+    @Test
+    fun empty_server() {
+        val now = Samples.quiet.snapshot
+        val empty = now.copy(
+            system = now.system.copy(status = SystemStatus.OFFLINE),
+            session = SessionInfo.NONE,
+            model = now.model.copy(status = ModelStatus.OFFLINE),
+            summary = now.summary.copy(onlineSensorCount = 0, totalSensorCount = 0),
+            sensors = emptyList(),
+        )
+        var shown by mutableStateOf(Samples.quiet.copy(mode = SourceMode.SERVER, snapshot = empty))
+        compose.setContent { NyangiApp(SetupState(layout = Samples.small), shown, Samples.NoActions) { Box(it) } }
+        compose.onNodeWithText("서버 연결됨, 센서 없음, 모델 꺼짐").assertExists()
+        compose.onRoot().captureRoboImage("build/screens/empty-server.png")
+        // 시험 중에 센서와 모델이 다 꺼지면 그대로 알린다.
+        shown = shown.copy(snapshot = empty.copy(session = now.session))
+        compose.onNodeWithText("서버 멈춤, 센서 없음, 모델 꺼짐").assertExists()
+        // 연결이 끊긴 것이 먼저다.
+        shown = shown.copy(connection = Connection.LOST, snapshot = empty)
+        compose.onNodeWithText("서버 끊김, 센서 없음, 모델 꺼짐").assertExists()
     }
 
     /** 감지하고 있지 않은데 "평소"라고 하면 이상이 없는 것으로 읽힌다. */
