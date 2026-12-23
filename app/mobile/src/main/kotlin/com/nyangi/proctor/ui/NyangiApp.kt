@@ -35,9 +35,11 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import com.nyangi.proctor.core.AppActions
+import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.gridLayout
+import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.ReviewStatus
 
 private enum class Tab(val word: String, val icon: ImageVector) {
@@ -64,6 +66,8 @@ fun NyangiApp(
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     val close = { page = null }
     val flashed = rememberSaveable { mutableStateOf<String?>(null) }
+    // 사진이 있으면 줄 수를 바꿀 때 책상을 다시 찾아 구조도를 통째로 바꾼다. 손으로 고친 뒤에는 고친 것을 지킨다.
+    val edited = rememberSaveable { mutableStateOf(false) }
     BackHandler(page == null && tab != Tab.MONITOR && setup.layout != null) { tab = Tab.MONITOR }
     BackHandler(page != null, close)
     LightBarIcons()
@@ -75,7 +79,7 @@ fun NyangiApp(
         val layout = setup.layout
         when (val open = page) {
             null -> Column {
-                Tabs(tab, setup, monitor, actions, flashed, { page = it }, { tab = it }, inside.weight(1f))
+                Tabs(tab, setup, monitor, actions, flashed, edited, { page = it }, { tab = it }, inside.weight(1f))
                 HorizontalDivider(color = Rule)
                 val waiting = monitor?.snapshot?.activeEvents.orEmpty().count { it.reviewStatus == ReviewStatus.UNREVIEWED }
                 TabBar(tab, waiting) { tab = it }
@@ -84,7 +88,7 @@ fun NyangiApp(
                 setup,
                 onTake = actions::takePhoto,
                 onRemove = actions::removePhoto,
-                onFind = actions::findDesks,
+                onFind = { edited.value = false; actions.findDesks() },
                 onDone = { tab = Tab.ROOM; close() },
                 onClose = close,
                 cameraPreview = cameraPreview,
@@ -116,18 +120,20 @@ private fun Tabs(
     monitor: MonitorState?,
     actions: AppActions,
     flashed: MutableState<String?>,
+    edited: MutableState<Boolean>,
     onOpen: (String) -> Unit,
     onTab: (Tab) -> Unit,
     modifier: Modifier,
 ) {
     val layout = setup.layout
+    val edit = { next: ClassroomLayout -> edited.value = true; actions.editLayout(next) }
     when {
-        tab == Tab.ROOM && layout == null -> RoomStartScreen(setup, { onOpen(CAMERA) }, { r, c -> actions.editLayout(gridLayout(r, c)) }, modifier)
+        tab == Tab.ROOM && layout == null -> RoomStartScreen(setup, { onOpen(CAMERA) }, { r, c -> edit(gridLayout(r, c)) }, modifier)
         tab == Tab.ROOM && layout != null -> RoomEditScreen(
             layout,
             setup,
-            onCounts = actions::setCounts,
-            onEdit = actions::editLayout,
+            onCounts = { r, c -> if (edited.value) edit(layout.resized(r, c)) else actions.setCounts(r, c) },
+            onEdit = edit,
             onCamera = { onOpen(CAMERA) },
             onScale = { onOpen(SCALE) },
             onDone = { onTab(Tab.MONITOR) },

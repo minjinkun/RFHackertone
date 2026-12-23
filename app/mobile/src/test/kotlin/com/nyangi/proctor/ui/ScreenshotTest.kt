@@ -8,11 +8,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
 import androidx.core.graphics.createBitmap
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.nyangi.proctor.R
@@ -31,6 +39,8 @@ import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfState
 import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -54,7 +64,11 @@ class ScreenshotTest {
         compose.setContent {
             NyangiApp(setup, monitor, Samples.NoActions) { Box(it.background(Color(0xFF6B7A80))) }
         }
-        for (tap in taps) compose.onNodeWithText(tap).performClick()
+        for (tap in taps) {
+            compose.onNodeWithText(tap).performClick()
+            // 잴 곳은 화면과 따로 계산하므로 다 고를 때까지 기다린다.
+            if (tap == "측정 경로") compose.waitUntil(20_000) { compose.onAllNodesWithText("번호 순서로", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        }
         compose.onRoot().captureRoboImage("build/screens/$name.png")
     }
 
@@ -265,6 +279,60 @@ class ScreenshotTest {
 
     @Test fun room_start() = shoot("room-start", null, null)
     @Test fun room_edit() = shoot("room-edit-gaps", null, Samples.withGaps, "교실")
+    /** 줄이나 칸의 이름을 누른다. 구조도는 그림이라 같은 계산으로 자리를 구한다. */
+    private fun tapStrip(layout: ClassroomLayout, strip: Strip) = compose.onNode(hasContentDescription("책상 구조도", substring = true)).performTouchInput {
+        val g = MapGeometry(layout, Size(width.toFloat(), height.toFloat()), minOf(32.dp.toPx(), height * 0.11f), 104.dp.toPx(), 34.dp.toPx(), 2.dp.toPx(), 38.dp.toPx())
+        val area = g.strip(strip)
+        click(if (strip.isRow) Offset(area.left - 19.dp.toPx(), area.center.y) else Offset(area.center.x, area.top - 17.dp.toPx()))
+    }
+
+    private fun shootStrip(name: String, start: ClassroomLayout, strip: Strip, vararg taps: String): ClassroomLayout {
+        var setup by mutableStateOf(SetupState(layout = start))
+        val actions = object : AppActions by Samples.NoActions {
+            override fun editLayout(layout: ClassroomLayout) { setup = setup.copy(layout = layout) }
+        }
+        compose.setContent { NyangiApp(setup, null, actions) { Box(it) } }
+        compose.onNodeWithText("교실").performClick()
+        tapStrip(start, strip)
+        for (tap in taps) compose.onNodeWithText(tap).performClick()
+        compose.onRoot().captureRoboImage("build/screens/$name.png")
+        return setup.layout!!
+    }
+
+    @Test fun strip_row() { shootStrip("room-strip-row", Samples.withGaps, Strip(true, 5)) }
+    @Test fun strip_col() { shootStrip("room-strip-col", Samples.withGaps, Strip(false, 1)) }
+
+    @Test
+    fun strip_edit() {
+        val room = shootStrip("room-strip-edited", Samples.withGaps, Strip(true, 5), "책상 모두 놓기", "뒤에 줄 넣기")
+        assertEquals(7, room.rows)
+        assertTrue(room.desksOf(Strip(true, 5)).all { it.found } && room.desksOf(Strip(true, 6)).all { it.found })
+    }
+
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun strip_tiny() { shootStrip("tiny-strip", Samples.withGaps, Strip(true, 5)) }
+
+    /** 사진이 있어도 손으로 고친 뒤에는 다시 찾지 않고 줄만 늘린다. */
+    @Test
+    fun counts_keep_edits() {
+        var setup by mutableStateOf(SetupState(List(3) { CapturedPhoto("build/none-$it.jpg", FloatArray(9), 70f) }, layout = Samples.withGaps))
+        val searched = mutableListOf<Pair<Int, Int>>()
+        val actions = object : AppActions by Samples.NoActions {
+            override fun setCounts(rows: Int, cols: Int) { searched += rows to cols }
+            override fun editLayout(layout: ClassroomLayout) { setup = setup.copy(layout = layout) }
+        }
+        compose.setContent { NyangiApp(setup, null, actions) { Box(it) } }
+        compose.onNodeWithText("교실").performClick()
+        compose.onNodeWithContentDescription("줄 늘리기").performClick()
+        assertEquals(listOf(7 to 8), searched)
+        tapStrip(Samples.withGaps, Strip(true, 5))
+        compose.onNodeWithText("책상 모두 놓기").performClick()
+        compose.onNodeWithContentDescription("줄 늘리기").performClick()
+        assertEquals("고친 뒤에는 다시 찾지 않는다", 1, searched.size)
+        assertEquals(7, setup.layout!!.rows)
+        assertTrue(setup.layout!!.desksOf(Strip(true, 5)).all { it.found })
+    }
+
     @Test fun room_seats() = shoot("room-edit-seats", null, Samples.longDesks, "교실", "좌석 수")
     @Test fun room_aisles() = shoot("room-edit-aisles", null, Samples.large, "교실", "통로")
     @Test fun room_scale() = shoot("room-scale", null, Samples.small, "교실", "책상 위치 (선택)")

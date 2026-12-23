@@ -17,7 +17,7 @@ private const val MAX_ROW = 1.6f
  * 구조도를 화면의 어디에 그릴지 계산한다. 교탁이 아래라서 row가 커질수록 위로 간다.
  *
  * 통로와 긴 책상 때문에 칸 간격이 서로 다르므로, 칸 사이의 좌표는 두 칸의 가운데를 이어서 구한다.
- * [head]는 맨 뒷줄 위에, [side]는 양옆에 비워 두는 자리다.
+ * [head]는 맨 뒷줄 위에, [side]는 양옆에, [lead]는 왼쪽에만 더 비워 두는 자리다.
  */
 class MapGeometry(
     private val layout: ClassroomLayout,
@@ -26,6 +26,7 @@ class MapGeometry(
     maxPitch: Float,
     private val head: Float = 0f,
     private val side: Float = 0f,
+    lead: Float = 0f,
 ) {
     private val widths = List(layout.cols) { c ->
         0.35f + 0.65f * (layout.desks.filter { it.col == c }.maxOfOrNull(Desk::seats) ?: 1)
@@ -36,9 +37,9 @@ class MapGeometry(
     private val rowsHeight = (area.height - podium * 1.35f - head).coerceAtLeast(1f)
 
     /** 1인 책상 한 칸의 폭. */
-    val pitch = minOf((area.width - side * 2).coerceAtLeast(1f) / units, rowsHeight / (layout.rows * MIN_ROW), maxPitch)
+    val pitch = minOf((area.width - side * 2 - lead).coerceAtLeast(1f) / units, rowsHeight / (layout.rows * MIN_ROW), maxPitch)
     private val rowPitch = (rowsHeight / layout.rows).coerceIn(pitch * MIN_ROW, pitch * MAX_ROW)
-    private val left = (area.width - units * pitch) / 2
+    private val left = lead + (area.width - lead - units * pitch) / 2
     private val top = head + (rowsHeight - rowPitch * layout.rows) / 2
 
     private val starts = List(layout.cols) { c -> left + (widths.take(c).sum() + gaps.take(c).sum()) * pitch }
@@ -106,6 +107,20 @@ class MapGeometry(
     fun cellAt(p: Offset): Pair<Int, Int>? {
         for (row in 0 until layout.rows) for (col in 0 until layout.cols) if (cell(row, col).contains(p)) return row to col
         return null
+    }
+
+    /** [strip]의 책상을 모두 둘러싼 네모. */
+    fun strip(strip: Strip) = if (strip.isRow) {
+        Rect(starts.first(), cell(strip.index, 0).top, cell(0, layout.cols - 1).right, cell(strip.index, 0).bottom)
+    } else {
+        cell(0, strip.index).run { Rect(left, rowsTop, right, rowsBottom) }
+    }
+
+    /** 왼쪽에 적은 줄 이름이나 위에 적은 칸 이름을 눌렀으면 그 줄이나 칸. */
+    fun stripAt(p: Offset): Strip? = when {
+        p.x < left && p.y >= rowsTop -> (0 until layout.rows).firstOrNull { p.y in cell(it, 0).run { top..bottom } }?.let { Strip(true, it) }
+        p.y < rowsTop && p.x >= left -> (0 until layout.cols).firstOrNull { p.x in cell(0, it).run { left..right } }?.let { Strip(false, it) }
+        else -> null
     }
 
     fun boundaryAt(x: Float): Int? = (0 until layout.cols - 1).minByOrNull { kotlin.math.abs(boundary(it) - x) }

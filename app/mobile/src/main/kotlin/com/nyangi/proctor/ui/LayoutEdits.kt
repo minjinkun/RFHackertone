@@ -35,3 +35,60 @@ fun ClassroomLayout.firstName() = seats().firstOrNull { it.desk.row == 0 && it.d
 
 fun ClassroomLayout.lastName() =
     seats().lastOrNull { it.desk.row == rows - 1 && it.desk.col == cols - 1 }?.id ?: "${'A' + rows - 1}줄 끝 칸"
+
+/** 한꺼번에 고치는 줄 하나 또는 칸 하나. */
+data class Strip(val isRow: Boolean, val index: Int) {
+    val name get() = if (isRow) "${'A' + index}줄" else "${index + 1}칸"
+}
+
+fun ClassroomLayout.desksOf(strip: Strip) =
+    if (strip.isRow) List(cols) { deskAt(strip.index, it) } else List(rows) { deskAt(it, strip.index) }
+
+/** 줄이나 칸 전체에 책상을 놓거나([found]) 모두 뺀다. */
+fun ClassroomLayout.fill(strip: Strip, found: Boolean) = desksOf(strip).fold(this) { room, desk -> room.with(desk.copy(found = found)) }
+
+/** [strip]의 바로 앞(교탁 쪽)이나 왼쪽, [after]면 뒤나 오른쪽에 책상으로 채운 줄이나 칸을 끼운다. */
+fun ClassroomLayout.insert(strip: Strip, after: Boolean): ClassroomLayout {
+    val at = strip.index + if (after) 1 else 0
+    val seats = usualSeats()
+    return if (strip.isRow) {
+        copy(
+            rows = rows + 1,
+            desks = desks.map { if (it.row >= at) it.copy(row = it.row + 1) else it } + List(cols) { Desk(at, it, seats) },
+            scale = scale?.run { copy(firstY = grown(firstY, lastY, rows, at == 0), lastY = grown(lastY, firstY, rows, at == rows)) },
+        )
+    } else {
+        copy(
+            cols = cols + 1,
+            desks = desks.map { if (it.col >= at) it.copy(col = it.col + 1) else it } + List(rows) { Desk(it, at, seats) },
+            aisles = aisles.mapTo(HashSet()) { if (it >= strip.index) it + 1 else it },
+            scale = scale?.run { copy(firstX = grown(firstX, lastX, cols, at == 0), lastX = grown(lastX, firstX, cols, at == cols)) },
+        )
+    }
+}
+
+/** 줄이나 칸을 없애고 나머지를 당긴다. 하나뿐이면 그대로 둔다. */
+fun ClassroomLayout.remove(strip: Strip): ClassroomLayout {
+    val at = strip.index
+    return if (strip.isRow) {
+        if (rows < 2) return this
+        copy(
+            rows = rows - 1,
+            desks = desks.filter { it.row != at }.map { if (it.row > at) it.copy(row = it.row - 1) else it },
+            scale = scale?.run { copy(firstY = shrunk(firstY, lastY, rows, at == 0), lastY = shrunk(lastY, firstY, rows, at == rows - 1)) },
+        )
+    } else {
+        if (cols < 2) return this
+        copy(
+            cols = cols - 1,
+            desks = desks.filter { it.col != at }.map { if (it.col > at) it.copy(col = it.col - 1) else it },
+            aisles = aisles.map { if (it >= at) it - 1 else it }.filterTo(HashSet()) { it in 0 until cols - 2 },
+            scale = scale?.run { copy(firstX = shrunk(firstX, lastX, cols, at == 0), lastX = shrunk(lastX, firstX, cols, at == cols - 1)) },
+        )
+    }
+}
+
+// 위치를 잰 것은 양 끝 책상이다. 가운데가 바뀌면 양 끝은 그대로 있고, 끝이 바뀌면 새 끝의 위치를 책상 사이 거리로 짐작한다.
+private fun grown(end: Float, other: Float, count: Int, changed: Boolean) = if (changed && count > 1) end + (end - other) / (count - 1) else end
+
+private fun shrunk(end: Float, other: Float, count: Int, changed: Boolean) = if (changed && count > 1) end - (end - other) / (count - 1) else end

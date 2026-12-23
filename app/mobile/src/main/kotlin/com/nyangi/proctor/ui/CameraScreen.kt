@@ -87,17 +87,19 @@ fun CameraScreen(
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     IconButton(onClose, Modifier.size(48.dp).background(Veil, CircleShape)) { Icon(Icons.Close, "닫기", tint = Bright) }
-                    Text(
-                        when {
-                            setup.error != null -> setup.error
-                            setup.working -> "사진 ${setup.photos.size}장에서 책상을 찾고 있습니다"
-                            next == null -> "다 찍었습니다. 구조도를 만들어 주세요"
-                            else -> "교탁에서 ${SHOTS[next]} 자리가 모두 보이게 찍어 주세요"
-                        },
-                        Modifier.background(Veil, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
-                        color = Bright,
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Column(Modifier.background(Veil, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text(
+                            when {
+                                setup.error != null -> setup.error
+                                setup.working -> "사진 ${setup.photos.size}장에서 책상을 찾고 있습니다"
+                                next == null -> "다 찍었습니다. 구조도를 만들어 주세요"
+                                else -> "교탁에서 ${SHOTS[next]} 자리가 모두 보이게 찍어 주세요"
+                            },
+                            color = Bright,
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        if (setup.error == null && !setup.working && next != null) Hint("학생이 들어오기 전 빈 교실에서 찍으면 책상이 가려지지 않습니다", color = Bright)
+                    }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     SHOTS.forEachIndexed { slot, name ->

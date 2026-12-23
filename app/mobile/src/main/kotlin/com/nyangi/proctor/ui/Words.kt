@@ -98,13 +98,17 @@ fun RfEvent.isPlaceUnknown(place: Place?) = placeWord(place) == UNKNOWN_PLACE
 
 /** 이벤트를 부르는 이름. 자리를 모르는 이벤트끼리도 구분되게 대역과 센서 수로 부른다. */
 fun RfEvent.title(place: Place?) =
-    if (isPlaceUnknown(place)) "${bandWord(bandName)}, 센서 ${sensorIds.size}개" else placeWord(place)
+    if (!isPlaceUnknown(place)) placeWord(place) else bandWord(bandName) + if (sensorIds.size > 1) ", 센서 ${sensorIds.size}개" else " 신호"
 
 /** 감독관에게 하는 말. 확인했거나 끝난 이벤트에는 확인하라고 하지 않는다. */
 fun RfEvent.headline(place: Place?): String {
     val request = request().ifEmpty { return title(place) }
     // 어디인지 모르면 아는 것, 곧 몇 개의 센서가 잡았는지를 말한다. 모른다는 말은 아랫줄에 둔다.
-    return if (isPlaceUnknown(place)) "센서 ${sensorIds.size}개 감지, $request" else "${placeWord(place)} $request"
+    return when {
+        !isPlaceUnknown(place) -> "${placeWord(place)} $request"
+        sensorIds.size > 1 -> "센서 ${sensorIds.size}개 감지, $request"
+        else -> "신호 감지, $request"
+    }
 }
 
 /** 서버의 설명에 섞인 계약 용어를 화면에서 쓰는 말로 바꾼다. */

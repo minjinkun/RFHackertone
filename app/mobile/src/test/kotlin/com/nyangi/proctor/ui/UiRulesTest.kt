@@ -44,6 +44,10 @@ class UiRulesTest {
         assertEquals(Readout("B3", "부근", "확인 필요"), event.readout(Place("B3 부근")))
         assertEquals(Readout("교실 앞쪽 왼쪽", request = "확인 권장"), event.copy(state = RfState.WATCH).readout(Place("교실 앞쪽 왼쪽")))
         assertEquals(Readout("3개", "센서 감지", "확인 필요"), event.copy(locationHint = null).readout(Place("위치 모름")))
+        val one = event.copy(locationHint = null, sensorIds = listOf("phone"))
+        assertEquals(Readout("신호", "감지", "확인 필요"), one.readout(Place("위치 모름")))
+        assertEquals("신호 감지, 확인 필요", one.headline(Place("위치 모름")))
+        assertEquals("Wi-Fi 2.4GHz 신호", one.title(Place("위치 모름")))
         assertEquals(Readout("B3", "부근"), event.copy(reviewStatus = ReviewStatus.DISMISSED).readout(Place("B3 부근")))
     }
 
@@ -188,6 +192,66 @@ class UiRulesTest {
         assertEquals("A1" to "C4", gridLayout(3, 4).run { firstName() to lastName() })
         assertEquals("A1" to "B6", gridLayout(2, 2).allSeats(3).run { firstName() to lastName() })
         assertEquals("A줄 첫 칸", gridLayout(2, 2).toggleDesk(0, 0).firstName())
+    }
+
+    @Test
+    fun `줄이나 칸을 한꺼번에 채우고 비운다`() {
+        val room = gridLayout(3, 4).fill(Strip(true, 2), false)
+        assertEquals(8, room.seats().size)
+        assertEquals(12, room.fill(Strip(true, 2), true).seats().size)
+        assertEquals(9, gridLayout(3, 4).fill(Strip(false, 0), false).seats().size)
+        // 인식 결과에 아예 없던 줄도 채운다.
+        assertEquals(12, gridLayout(3, 4).run { copy(desks = desks.filter { it.row < 2 }) }.fill(Strip(true, 2), true).seats().size)
+    }
+
+    @Test
+    fun `줄을 끼우면 뒤의 줄이 밀리고 없애면 돌아온다`() {
+        val gap = gridLayout(3, 4).toggleDesk(1, 1)
+        val front = gap.insert(Strip(true, 0), after = false)
+        assertEquals(4, front.rows)
+        assertFalse(front.deskAt(2, 1).found)
+        assertTrue(List(4) { front.deskAt(0, it).found }.all { it })
+        assertEquals(gap.seats(), front.remove(Strip(true, 0)).seats())
+        assertEquals(gridLayout(1, 4), gridLayout(1, 4).remove(Strip(true, 0)))
+    }
+
+    @Test
+    fun `칸을 끼우고 빼면 통로도 따라 움직인다`() {
+        val room = gridLayout(2, 4).toggleAisle(1)
+        assertEquals(setOf(2), room.insert(Strip(false, 0), after = false).aisles)
+        assertEquals("통로는 새 칸의 바깥에 남는다", setOf(2), room.insert(Strip(false, 1), after = true).aisles)
+        assertEquals(setOf(1), room.insert(Strip(false, 2), after = false).aisles)
+        assertEquals(setOf(0), room.remove(Strip(false, 0)).aisles)
+        assertEquals(setOf(0), room.remove(Strip(false, 1)).aisles)
+        assertEquals("맨 오른쪽에는 통로가 없다", emptySet<Int>(), gridLayout(2, 3).toggleAisle(1).remove(Strip(false, 2)).aisles)
+    }
+
+    @Test
+    fun `잰 책상이 그대로 끝에 있으면 위치도 그대로다`() {
+        val room = gridLayout(3, 4).copy(scale = RoomScale(1f, 1.5f, 7f, 4.5f))
+        assertEquals("앞에 끼운 줄이 새 끝이다", RoomScale(1f, 0f, 7f, 4.5f), room.insert(Strip(true, 0), after = false).scale)
+        assertEquals(RoomScale(1f, 1.5f, 7f, 6f), room.insert(Strip(true, 2), after = true).scale)
+        assertEquals("가운데 줄은 양 끝을 바꾸지 않는다", room.scale, room.insert(Strip(true, 1), after = true).scale)
+        assertEquals(RoomScale(1f, 3f, 7f, 4.5f), room.remove(Strip(true, 0)).scale)
+        assertEquals(RoomScale(1f, 1.5f, 5f, 4.5f), room.remove(Strip(false, 3)).scale)
+    }
+
+    @Test
+    fun `잴 곳의 번호는 추정 위치를 가리지 않는다`() {
+        val area = Size(400f, 400f)
+        val stops = listOf(Offset(200f, 260f), Offset(200f, 200f), Offset(200f, 140f))
+        val center = Offset(206f, 208f)
+        val labels = placeLabels(stops, listOf(center), listOf(Offset(160f, 200f), Offset(240f, 200f)), radius = 13f, arm = 9f, area = area)
+        assertEquals("멀리 있는 번호는 그대로 둔다", stops[0] to stops[2], labels[0] to labels[2])
+        assertTrue((labels[1] - center).getDistance() >= 21.9f)
+        for (other in listOf(labels[0], labels[2])) assertTrue((labels[1] - other).getDistance() >= 26f)
+        // 줄이 촘촘해도 잇는 선이 십자 위로 지나가지 않는다.
+        val tight = placeLabels(listOf(Offset(200f, 235f), Offset(200f, 200f), Offset(200f, 165f)), listOf(center), emptyList(), 13f, 9f, area)[1] - stops[1]
+        val toCenter = center - stops[1]
+        assertTrue("$tight", tight.x * toCenter.x + tight.y * toCenter.y <= 0f)
+        // 구석에서도 화면 밖으로 나가지 않는다.
+        val corner = placeLabels(listOf(Offset(14f, 14f)), listOf(Offset(14f, 14f)), emptyList(), 13f, 9f, area).single()
+        assertTrue(corner.x >= 13f && corner.y >= 13f)
     }
 
     @Test
