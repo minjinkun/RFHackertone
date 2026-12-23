@@ -1,11 +1,12 @@
 package com.nyangi.proctor.ui
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
-import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
@@ -17,15 +18,22 @@ import androidx.compose.ui.unit.sp
 
 // 색과 글자의 뜻은 app/DESIGN.md에 적혀 있다.
 
-val Paper = Color(0xFFFFFFFF)
-val Tint = Color(0xFFFDEEF0)
-val Soft = Color(0xFFF0A9B5)
-val Line = Color(0xFFE0697C)
-val Print = Color(0xFF8A3F4C)
-val Red = Color(0xFFC4122F)
-val Ink = Color(0xFF17151A)
+val Night = Color(0xFF131116)
+val Cell = Color(0xFF211E27)
+val Edge = Color(0xFF3B3642)
+val Rule = Color(0xFF322E39)
+val Frame = Color(0xFF6B6374)
+val Bright = Color(0xFFF3F0F4)
+val Dim = Color(0xFFAAA3B0)
+val Now = Color(0xFFFF8A9A)
+val NowInk = Color(0xFF2A0A10)
+val Alarm = Color(0xFFD41B38)
+val Warm = Color(0xFF4A1A25)
+val Hot = Color(0xFFFF5A70)
+val Low = Color(0xFF5D5666)
 
 val EdgePadding = 20.dp
+val ControlShape = RoundedCornerShape(6.dp)
 
 private fun style(size: Int, line: Int, weight: FontWeight) = TextStyle(
     fontSize = size.sp,
@@ -36,7 +44,6 @@ private fun style(size: Int, line: Int, weight: FontWeight) = TextStyle(
 )
 
 private val type = Typography(
-    displaySmall = style(34, 38, FontWeight.Bold),
     headlineMedium = style(26, 32, FontWeight.Bold),
     titleLarge = style(20, 26, FontWeight.Bold),
     titleMedium = style(16, 22, FontWeight.Bold),
@@ -46,31 +53,31 @@ private val type = Typography(
     labelMedium = style(14, 18, FontWeight.Medium),
 )
 
-private val scheme = lightColorScheme(
-    primary = Ink,
-    onPrimary = Paper,
-    primaryContainer = Tint,
-    onPrimaryContainer = Ink,
-    secondary = Ink,
-    onSecondary = Paper,
-    secondaryContainer = Ink,
-    onSecondaryContainer = Paper,
-    background = Paper,
-    onBackground = Ink,
-    surface = Paper,
-    onSurface = Ink,
-    surfaceVariant = Tint,
-    onSurfaceVariant = Print,
-    surfaceContainer = Paper,
-    outline = Print,
-    outlineVariant = Soft,
-    error = Ink,
-    onError = Paper,
+private val scheme = darkColorScheme(
+    primary = Bright,
+    onPrimary = Night,
+    primaryContainer = Cell,
+    onPrimaryContainer = Bright,
+    secondary = Bright,
+    onSecondary = Night,
+    secondaryContainer = Edge,
+    onSecondaryContainer = Bright,
+    background = Night,
+    onBackground = Bright,
+    surface = Night,
+    onSurface = Bright,
+    surfaceVariant = Cell,
+    onSurfaceVariant = Dim,
+    surfaceContainer = Night,
+    outline = Frame,
+    outlineVariant = Rule,
+    error = Bright,
+    onError = Night,
 )
 
 @Composable
 fun NyangiTheme(content: @Composable () -> Unit) {
-    MaterialTheme(scheme, Shapes(small = RoundedCornerShape(8.dp), extraSmall = RoundedCornerShape(8.dp)), type) {
-        CompositionLocalProvider(LocalTextStyle provides type.bodyLarge, content = content)
+    MaterialTheme(scheme, Shapes(small = ControlShape, extraSmall = ControlShape), type) {
+        CompositionLocalProvider(LocalTextStyle provides type.bodyLarge, LocalContentColor provides Bright, content = content)
     }
 }

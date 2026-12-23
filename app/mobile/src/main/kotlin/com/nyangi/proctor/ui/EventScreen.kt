@@ -13,8 +13,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -22,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -49,20 +51,14 @@ fun EventScreen(
         TopBar(if (active) "진행 중인 이벤트" else "끝난 이벤트", onBack) { monitor.sourceTag()?.let { Tag(it) } }
         ConnectionBand(monitor)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-            Row(
-                Modifier.padding(horizontal = EdgePadding, vertical = 8.dp),
-                Arrangement.spacedBy(12.dp),
-            ) {
-                Column(Modifier.weight(1f), Arrangement.spacedBy(6.dp)) {
-                    Sentence(event.headline(place), style = MaterialTheme.typography.headlineMedium)
-                    StateLabel(event.state)
-                }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(lengthOf(event.durationSeconds.toLong()), style = MaterialTheme.typography.displaySmall, maxLines = 1)
-                    Hint(clockTime(event.startedAt) + (event.endedAt?.let { " ~ ${clockTime(it)}" } ?: "부터"))
-                }
+            val now = active && event.reviewStatus == ReviewStatus.UNREVIEWED && monitor.connection != Connection.LOST
+            ReadoutRow(event.readout(place), event.headline(place), event.durationSeconds.toLong(), now)
+            Row(Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 8.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                StateLabel(event.state)
+                Hint(clockTime(event.startedAt) + (event.endedAt?.let { " ~ ${clockTime(it)}" } ?: "부터"))
             }
-            Sentence(event.story(), Modifier.padding(horizontal = EdgePadding, vertical = 8.dp))
+            HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
+            Sentence(event.story(), Modifier.padding(horizontal = EdgePadding, vertical = 12.dp))
 
             if (layout != null && place != null && (place.seatIds.isNotEmpty() || place.center != null)) {
                 SeatMap(
@@ -75,13 +71,13 @@ fun EventScreen(
             Hint(positionLine(event, place, monitor), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
             if (layout != null && place?.center != null) {
                 Hint(
-                    if (monitor.isCurrent(place)) "고양이는 추정 위치, 빨간 선은 95% 범위, 점은 지나온 길입니다" else "속이 빈 고양이는 마지막 추정 위치, 점선은 그때의 95% 범위입니다",
+                    if (monitor.isCurrent(place)) "십자는 추정 위치, 동그란 선은 95% 범위, 흰 선은 지나온 길입니다" else "빈 동그라미는 마지막 추정 위치, 점선은 그때의 95% 범위입니다",
                     Modifier.padding(horizontal = EdgePadding),
                 )
             }
 
             SectionTitle("감지한 센서")
-            event.sensorIds.forEachIndexed { i, id -> Catcher(i, id, event, monitor, active) }
+            for (id in event.sensorIds) Catcher(id, event, monitor, active, now)
 
             // 견줄 평소 값이 없는 근거는 표에 넣지 않고 아래에 값만 적는다.
             val (compared, single) = event.evidence.partition { it.baseline != null }
@@ -95,7 +91,7 @@ fun EventScreen(
                 } else {
                     emptyList()
                 }
-            facts.forEachIndexed { i, (name, value) -> FactRow(i, name, value) }
+            for ((name, value) in facts) FactRow(name, value)
             Hint("이상 점수는 평소와 얼마나 다른지를 나타냅니다. 부정행위일 확률이 아닙니다.", Modifier.padding(horizontal = EdgePadding, vertical = 12.dp))
         }
         ReviewBar(event.reviewStatus, onReview)
@@ -104,10 +100,10 @@ fun EventScreen(
 
 /** 이벤트를 잡은 센서 하나. 진행 중이면 최근 1분과 얼마나 오래 잡고 있는지를 함께 보여 준다. */
 @Composable
-private fun Catcher(index: Int, id: String, event: RfEvent, monitor: MonitorState, active: Boolean) {
+private fun Catcher(id: String, event: RfEvent, monitor: MonitorState, active: Boolean, now: Boolean) {
     val points = monitor.points(id, event.bandName)
     Column(
-        Modifier.fillMaxWidth().background(if (index % 2 == 0) Tint else Paper).padding(horizontal = EdgePadding, vertical = 12.dp),
+        Modifier.fillMaxWidth().ruled().padding(horizontal = EdgePadding, vertical = 12.dp),
         Arrangement.spacedBy(8.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -117,7 +113,7 @@ private fun Catcher(index: Int, id: String, event: RfEvent, monitor: MonitorStat
             }
             if (active) Text(heldWord(points, event.heldFrom), style = MaterialTheme.typography.titleLarge)
         }
-        if (active && hasRecent(points, monitor.barsEnd)) ScoreBars(points, monitor.barsEnd, Modifier.fillMaxWidth().height(32.dp), from = event.heldFrom)
+        if (active && hasRecent(points, monitor.barsEnd)) ScoreBars(points, monitor.barsEnd, Modifier.fillMaxWidth().height(36.dp), if (now) Hot else Dim, event.heldFrom)
     }
 }
 
@@ -126,25 +122,25 @@ private fun EvidenceTable(event: RfEvent, evidence: List<Evidence>, monitor: Mon
     SectionTitle("평소와 비교")
     Row(Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 4.dp)) {
         Spacer(Modifier.weight(1.5f))
-        for (name in listOf(current, "평소")) Text(name, Modifier.weight(1f), color = Print, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
+        for (name in listOf(current, "평소")) Text(name, Modifier.weight(1f), color = Dim, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
     }
-    evidence.forEachIndexed { i, e ->
+    for (e in evidence) {
         val (id, label) = e.split(event.sensorIds)
-        StripeRow(i) {
+        LineRow {
             Column(Modifier.weight(1.5f)) {
                 Sentence(label)
                 if (id != null) Hint(monitor.sensorName(id))
             }
             Text(e.word(e.current), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.End)
-            Text(e.word(e.baseline), Modifier.weight(1f), color = Print, textAlign = TextAlign.End)
+            Text(e.word(e.baseline), Modifier.weight(1f), color = Dim, textAlign = TextAlign.End)
         }
     }
 }
 
-/** 답안지에 마킹하듯 타원을 칠해 고른다. */
+/** 감독관이 한 표시. 서버의 단계와는 다른 자리에 둔다. */
 @Composable
 private fun ReviewBar(status: ReviewStatus, onReview: (ReviewAction) -> Unit) {
-    Column(Modifier.fillMaxWidth().background(Paper).padding(horizontal = EdgePadding, vertical = 10.dp)) {
+    Column(Modifier.fillMaxWidth().background(Cell).padding(horizontal = EdgePadding, vertical = 10.dp)) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
             Text(
                 if (status == ReviewStatus.UNREVIEWED) "가서 본 뒤 표시해 주세요" else "감독관 표시",
@@ -155,25 +151,25 @@ private fun ReviewBar(status: ReviewStatus, onReview: (ReviewAction) -> Unit) {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Bubble("확인함", status == ReviewStatus.ACKNOWLEDGED, Modifier.weight(1f)) { onReview(ReviewAction.ACKNOWLEDGE) }
-            Bubble("조치 불필요", status == ReviewStatus.DISMISSED, Modifier.weight(1f)) { onReview(ReviewAction.DISMISS) }
+            Choice("확인함", status == ReviewStatus.ACKNOWLEDGED, Modifier.weight(1f)) { onReview(ReviewAction.ACKNOWLEDGE) }
+            Choice("조치 불필요", status == ReviewStatus.DISMISSED, Modifier.weight(1f)) { onReview(ReviewAction.DISMISS) }
         }
     }
 }
 
 @Composable
-private fun Bubble(name: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(8.dp)
+private fun Choice(name: String, on: Boolean, modifier: Modifier, onClick: () -> Unit) {
     Row(
-        modifier.clip(shape)
-            .border(if (on) 2.5.dp else 1.5.dp, Ink, shape)
+        modifier.clip(ControlShape)
+            .background(if (on) Bright else Color.Transparent)
+            .border(1.5.dp, if (on) Bright else Frame, ControlShape)
             .selectable(on, role = Role.RadioButton, onClick = onClick)
             .heightIn(min = 56.dp)
             .padding(horizontal = 12.dp),
         Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
         Alignment.CenterVertically,
     ) {
-        Mark(if (on) 1f else 0f)
-        Text(name, style = MaterialTheme.typography.labelLarge)
+        if (on) Icon(Icons.Done, null, tint = Night)
+        Text(name, color = if (on) Night else Bright, style = MaterialTheme.typography.labelLarge)
     }
 }
