@@ -16,3 +16,5 @@ build/
 artifacts/
 data/
 model/hackrf_spectrum/hackrf_live_config.json
+model/hackrf_spectrum/server.txt
+model/hackrf_spectrum/*.spec
