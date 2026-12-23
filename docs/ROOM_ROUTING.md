@@ -48,6 +48,27 @@
 
 검출되지 않은 책상 칸을 통로로 자동 처리하지 않는다. 경로와 구조도는 같은 격자 좌표를 사용한다. D가 `MapGeometry.point()`로 화면 좌표를 계산한다. E의 추정치는 미터 단위이므로 `RoomScale`을 확인한 뒤 `RoomMapping.kt`로 변환한다. 축척이 없거나 위치를 잃었을 때도 수동으로 정한 순찰 경로는 사용할 수 있다.
 
+## B가 D에게 전달하는 연결 방법
+
+`MainActivity.kt`에서 `NoCamera`를 `CaptureSession(applicationContext)`로, `NoRecognizer`를 `PhotoDeskRecognizer(applicationContext)`로 바꾼다. 모델 파일은 [앱 README](../app/README.md)대로 넣는다.
+
+| 상황 | 앱에서 나타나는 것 | 화면에서 할 일 |
+|---|---|---|
+| 카메라 권한 거부 | 미리보기 자리에 "카메라 허용" 버튼, `take()`는 `IllegalStateException` | 권한 안내, 수동 작성 |
+| 방향 센서 없음 또는 준비 전 | `take()`가 `IllegalStateException` | 잠시 뒤 재시도, 계속되면 수동 작성 |
+| 모델 파일 없음 | `recognize()`가 `FileNotFoundException` | "책상을 못 찾음"과 구분해 수동 작성으로 안내 |
+| 책상이 네 개 미만이거나 정한 줄·칸보다 적음 | `recognize()`가 `IllegalStateException` | 재촬영 또는 수동 작성 |
+
+구조도를 확정할 때 `ClassroomLayout.problems()`를 부른다. 비어 있으면 쓸 수 있다. `repaired()`는 겹친 책상, 범위를 벗어난 책상과 통로를 정리하고 빠진 칸을 미확인으로 넣는다. `unconfirmed()`는 감독관이 확인할 칸이다. 문제가 남은 구조도로 경로를 요청하면 `NEEDS_LAYOUT`이 나온다.
+
+경로 자료형은 `route/WalkRoute.kt`의 `RouteRequest`, `RouteResult`, `RouteStatus`다. 위의 네 사례는 `WalkRouteTest`에 있다. 통로만 열려 있다고 볼 때는 `sidesOpen = false`를 넣는다. 형식은 D가 확인하면 확정한다.
+
+**줄 수와 통로는 감독관이 꼭 확인하게 한다.** 공개 교실 사진 한 장(7줄, 가운데 통로 하나)을 PC에서 시험한 결과다. 촬영 방향과 화각은 추정값을 썼다.
+
+- 줄 수를 자동으로 정하면 5~7줄로 나왔고, 기본 설정에서는 5줄이었다. 가운데 통로는 네 가지 설정에서 모두 찾지 못했다. 통로가 없으면 경로가 바깥쪽으로만 나온다.
+- 2×2로 나누고 기준 점수를 0.2로 낮추면 약 37개인 책상을 63개로 셌다. 뒷줄의 같은 책상을 여러 번 잡은 것이다. 구조도에서는 한 칸으로 합쳐졌다. 기본값(나누지 않음, 0.3)은 바꾸지 않았다.
+- 휴대폰으로 직접 찍은 사진은 아직 시험하지 않았다.
+
 ## 센서를 들고 잴 지점
 
 `planRoute(RouteRequest)`가 위의 경로 예시를 계산한다. `ClassroomLayout.planMeasurement(suspects)`는 센서를 들고 멈춰서 잴 4~6곳과 순서, 멈추는 시간(초)을 고른다. 의심 좌석을 넘기면 그 주변으로, 없으면 교실 전체를 기준으로 고른다.
