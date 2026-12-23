@@ -44,7 +44,7 @@ fun RfEvent.request() = when {
 }
 
 fun RfEvent.readout(place: Place?): Readout {
-    // 휴대폰 하나로 재면 센서가 늘 하나라 수를 크게 써도 뜻이 없다.
+    // 센서가 하나면 수를 크게 써도 뜻이 없다.
     if (isPlaceUnknown(place)) return if (sensorIds.size > 1) Readout("${sensorIds.size}개", "센서 감지", request()) else Readout("신호", "감지", request())
     val where = placeWord(place)
     val seat = seatPlace.matchEntire(where) ?: return Readout(where, request = request())
@@ -54,6 +54,8 @@ fun RfEvent.readout(place: Place?): Readout {
 private fun bigSize(word: String) = when {
     word.length <= 2 -> if (word.any { it in '가'..'힣' } && word.none(Char::isDigit)) 64.dp else 88.dp
     word.length == 3 && word.any(Char::isDigit) -> 72.dp
+    // "152개"
+    word.length == 4 && word.any(Char::isDigit) -> 60.dp
     else -> 40.dp
 }
 

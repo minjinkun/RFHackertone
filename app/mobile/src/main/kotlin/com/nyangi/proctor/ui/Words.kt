@@ -74,6 +74,9 @@ val ModelStatus.word
 /** 실제 서버에 이어졌지만 아직 시험이 시작되지 않았다. */
 val MonitorState.beforeExam get() = mode == SourceMode.SERVER && snapshot.session.status == SessionStatus.PREPARING
 
+/** 시험을 보는 중. 평소 신호를 재는 동안은 아직 시작 전이다. */
+val MonitorState.examRunning get() = snapshot.session.status == SessionStatus.RUNNING && snapshot.session.mode != SessionMode.BASELINE
+
 /** 서버 연결을 한마디로. 두 번째 값은 정상인지 여부다. */
 fun MonitorState.serverWord(): Pair<String, Boolean> = when {
     connection == Connection.LOST -> "서버 끊김" to false
