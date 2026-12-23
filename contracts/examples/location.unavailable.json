@@ -1,0 +1,16 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-20261223-0042",
+  "track_id": "track-20261223-0042",
+  "session_id": "exam-20261223-a",
+  "timestamp": "2026-12-23T13:20:24.100Z",
+  "status": "UNAVAILABLE",
+  "tracking_state": "LOST",
+  "method": "RSSI_MULTILATERATION",
+  "position": null,
+  "uncertainty": null,
+  "quality": 0,
+  "contributing_sensor_ids": ["sensor-01", "sensor-02"],
+  "rejected_sensor_ids": [],
+  "diagnostics": {"residual_rmse_db": null, "geometry_dop": null}
+}

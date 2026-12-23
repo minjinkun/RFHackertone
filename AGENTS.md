@@ -1,6 +1,6 @@
 # RFHackertone Agent Guide
 
-이 저장소는 A, B, C, D1, D2 다섯 역할이 함께 사용한다.
+이 저장소는 A, B, C, D, E 다섯 역할이 함께 사용한다.
 
 ## 시작 절차
 
@@ -11,7 +11,7 @@
 5. 자신의 역할에서 우선순위가 가장 높은 미완료 작업을 구현한다.
 6. 관련 테스트나 결과물을 검증한 뒤 완료한 항목만 체크한다.
 
-역할이 없으면 코드나 결과물을 수정하기 전에 A, B, C, D1, D2 중 어느 역할인지 묻는다. 사용자가 특정 작업을 지정하면 그 작업을 우선한다.
+역할이 없으면 코드나 결과물을 수정하기 전에 A, B, C, D, E 중 어느 역할인지 묻는다. 사용자가 특정 작업을 지정하면 그 작업을 우선한다.
 
 ## 역할 선택
 
@@ -27,21 +27,21 @@
 
 `난 C 역할이야`라고 하면 `docs/roles/C_DATA.md`, `docs/MODEL_INPUT_CONTRACT.md`, 모델 입력 스키마를 읽는다. C는 RF 수집과 전처리를 담당한다.
 
-### D1
+### D
 
-`난 D1 역할이야`라고 하면 `docs/roles/D1_EXPLAINER.md`와 `docs/PROJECT_SPEC.md`를 읽는다. D1은 설명 애니메이션을 담당한다.
+`난 D 역할이야`라고 하면 `docs/roles/D_PRODUCT_UI.md`, `docs/PROJECT_SPEC.md`, dashboard와 location 스키마를 읽는다. D는 설명 애니메이션과 애플리케이션 UI를 담당한다.
 
-### D2
+### E
 
-`난 D2 역할이야`라고 하면 `docs/roles/D2_APP_UI.md`, `docs/CONTRACTS.md`, dashboard 스키마와 예시를 읽는다. D2는 애플리케이션 UI를 담당한다.
+`난 E 역할이야`라고 하면 `docs/roles/E_LOCATION.md`, `docs/LOCATION_DESIGN.md`, location 스키마와 예시를 읽는다. E는 RSSI 다변측량 기반 위치추정과 시간 추적을 담당한다.
 
 ## 소유 경계
 
 - A: `src/rfhackertone/model/`, `model/`
 - B: `backend/`, `service/`
 - C: `collector/`, `preprocessing/`
-- D1: `assets/explainer/`
-- D2: `app/`, `dashboard/`
+- D: `assets/explainer/`, `app/`, `dashboard/`
+- E: `src/rfhackertone/location/`, `location/`
 - 공동: `contracts/`, `docs/CONTRACTS.md`, `docs/MODEL_INPUT_CONTRACT.md`
 
 공유 계약을 임의로 바꾸지 않는다. 변경이 필요하면 이유, 기존 형식, 제안 형식, 영향을 받는 역할, 호환 방법과 검증 방법을 기록한다.
