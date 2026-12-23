@@ -1,0 +1,72 @@
+package com.nyangi.proctor.core
+
+import com.nyangi.proctor.data.ReviewAction
+import com.nyangi.proctor.data.Snapshot
+
+/** 구조도 위 좌표. x는 칸, y는 줄 단위이고 책상 (row, col)의 가운데가 (col, row)다. */
+data class GridPoint(val x: Float, val y: Float)
+
+/** 이벤트 하나를 구조도 어디에 표시할지. seatIds와 center가 모두 비었으면 위치를 모르는 것이다. */
+data class Place(
+    /** 예: "B3 부근", "교실 앞쪽", "위치 모름" */
+    val label: String,
+    /** 칠할 좌석. 후보 묶음이며 한 자리로 단정하지 않는다. */
+    val seatIds: List<String> = emptyList(),
+    val center: GridPoint? = null,
+    /** 95% 범위의 테두리. */
+    val outline: List<GridPoint> = emptyList(),
+    /** 지나온 위치. 오래된 것부터. */
+    val trail: List<GridPoint> = emptyList(),
+    val tracking: TrackingState? = null,
+    /** 0~1. */
+    val quality: Float? = null,
+    val measuredAt: Long? = null,
+    /** true면 지금 위치가 아니라 마지막으로 확인한 위치다. */
+    val stale: Boolean = false,
+)
+
+enum class Connection { CONNECTING, LIVE, LOST }
+
+enum class SourceMode { EXAMPLE, SERVER }
+
+/** 감독, 이벤트 상세, 센서, 기록 화면이 받는 전체 상태. 시각은 모두 epoch ms다. */
+data class MonitorState(
+    /** 서버 규격 1.0 그대로. */
+    val snapshot: Snapshot,
+    /** 키는 event_id. */
+    val places: Map<String, Place>,
+    val connection: Connection,
+    val mode: SourceMode,
+    val lastReceivedAt: Long?,
+    /** 화면이 "3초 전"을 셀 때 쓰는 현재 시각. 1초마다 바뀐다. */
+    val now: Long,
+    val error: String? = null,
+)
+
+/** 교실 준비 화면의 상태. */
+data class SetupState(
+    val photos: List<CapturedPhoto> = emptyList(),
+    /** 사진에서 책상을 찾는 중. */
+    val working: Boolean = false,
+    val layout: ClassroomLayout? = null,
+    val error: String? = null,
+)
+
+/** 화면이 부르는 동작. */
+interface AppActions {
+    fun takePhoto()
+    fun removePhoto(index: Int)
+
+    /** 찍은 사진으로 구조도를 만든다. */
+    fun findDesks()
+
+    /** 줄·칸 수를 고친다. 사진이 있으면 그 수에 맞춰 다시 계산한다. */
+    fun setCounts(rows: Int, cols: Int)
+
+    /** 손으로 고친 구조도를 저장한다. */
+    fun editLayout(layout: ClassroomLayout)
+
+    fun review(eventId: String, action: ReviewAction)
+    fun useExample()
+    fun useServer(address: String)
+}
