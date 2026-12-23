@@ -36,7 +36,7 @@ def score(profile, sample):
 
 
 def replay(profile, samples):
-    """Expose both offline operating points, without carrying scores across gaps."""
+    """One binary decision per accepted sample. Restart at gaps."""
     size = profile["balanced"]["span"]
     if type(size) is not int or not 1 <= size <= 8:
         raise ValueError("invalid causal history")
@@ -54,10 +54,7 @@ def replay(profile, samples):
         yield {
             "stream": stream,
             "second": now,
-            "room_score": value,
-            "above_cut": value >= profile["threshold"],
-            "rolling_score": mean,
-            "rolling_above_cut": mean >= profile["balanced"]["threshold"],
+            "decision": "ANOMALY" if mean >= profile["balanced"]["threshold"] else "NORMAL",
             "replay_only": True,
         }
 

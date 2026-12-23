@@ -10,6 +10,7 @@ from datetime import datetime
 from itertools import pairwise
 
 import numpy as np
+from sklearn.metrics import roc_curve
 
 from .pipeline import ScoredWindow, ThresholdPolicy, frames
 from .state_machine import AlertState
@@ -29,6 +30,16 @@ class ThresholdSearchResult:
     metrics: FalseAlertMetrics
     target_false_alerts_per_hour: float
     target_met: bool
+
+
+def binary_threshold(y, scores, *, midpoint=False):
+    """Minimize the larger of FPR and FNR on the development split."""
+    fpr, tpr, cuts = roc_curve(y, scores, drop_intermediate=False)
+    i = 1 + int(np.argmin(np.maximum(fpr[1:], 1 - tpr[1:])))
+    # Portable linear models fold the cut into their bias. Avoid rounding at ties.
+    if midpoint and i + 1 < len(cuts):
+        return float((cuts[i] + cuts[i + 1]) / 2)
+    return float(cuts[i])
 
 
 def policy_from_alert_threshold(alert: float, *, confirm_pair: bool = False) -> ThresholdPolicy:
