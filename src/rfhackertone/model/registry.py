@@ -92,7 +92,10 @@ class ChannelModelRegistry:
         stride_seconds: float = 1.0,
     ) -> ChannelModelRegistry:
         """Fit preselected channels at explicit chronological calibration boundaries."""
-        policy = replace(policy_from_alert_threshold(0.995), stride_seconds=stride_seconds)
+        paired = self.candidate == "persistence"
+        policy = replace(
+            policy_from_alert_threshold(0.995, confirm_pair=paired), stride_seconds=stride_seconds
+        )
         detectors: dict[tuple[str, str], CandidateDetector] = {}
         summaries: dict[tuple[str, str], ChannelTrainingSummary] = {}
         specs = {}
@@ -102,6 +105,14 @@ class ChannelModelRegistry:
             channel_records.sort(key=lambda record: record.timestamp)
             split_at = split_indices[channel_key]
             specs[channel_key] = (channel_records[0].band_limits, channel_records[0].window_seconds)
+            if paired and (
+                stride_seconds != 1
+                or specs[channel_key][1] != 2
+                or not channel_key[0].endswith("-adaptive-v2")
+            ):
+                raise ValueError(
+                    "persistence requires adaptive-v2 features, 2 s windows and 1 s stride"
+                )
             if any(
                 (r.band_limits, r.window_seconds) != specs[channel_key] for r in channel_records
             ):
@@ -247,6 +258,9 @@ class ChannelModelRegistry:
         # Preserve decisions of previously distributed, sustained-only models.
         registry.detect_repeats = artifact.get("detect_repeats", False)
         registry.policy = artifact["policy"]
+        # Slotted policies stored before the pair rule have one fewer pickle field.
+        if not hasattr(registry.policy, "confirm_pair"):
+            registry.policy = replace(registry.policy, confirm_pair=False)
         registry.channel_specs = artifact["channel_specs"]
         registry.medians = artifact["medians"]
         registry.baseline_end = artifact["baseline_end"]
