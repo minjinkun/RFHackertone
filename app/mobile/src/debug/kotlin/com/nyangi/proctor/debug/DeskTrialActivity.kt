@@ -68,12 +68,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 // 색과 모양은 app/DESIGN.md를 따른다.
-private val Paper = Color(0xFFFFFFFF)
-private val Tint = Color(0xFFFDEEF0)
-private val Line = Color(0xFFE0697C)
-private val Print = Color(0xFF8A3F4C)
-private val Ink = Color(0xFF17151A)
-private val Control = RoundedCornerShape(8.dp)
+internal val Paper = Color(0xFFFFFFFF)
+internal val Tint = Color(0xFFFDEEF0)
+internal val Line = Color(0xFFE0697C)
+internal val Print = Color(0xFF8A3F4C)
+internal val Ink = Color(0xFF17151A)
+internal val Control = RoundedCornerShape(8.dp)
 
 /** 휴대폰에서 촬영과 책상 인식만 따로 시험하는 화면. 디버그판에만 있다. */
 class DeskTrialActivity : ComponentActivity() {
@@ -232,7 +232,7 @@ private fun PhotoWithBoxes(photo: SeenPhoto) {
 
 /** 교탁이 아래쪽이다. 점선은 못 찾은 칸이고, 빈 틈은 통로다. */
 @Composable
-private fun Grid(layout: ClassroomLayout) {
+internal fun Grid(layout: ClassroomLayout) {
     val missing = layout.desks.count { !it.found }
     Label("${layout.rows}줄 ${layout.cols}칸, 못 찾은 칸 $missing, 책상마다 ${layout.desks.map { it.seats }.distinct().sorted().joinToString()}명", Print)
     val across = layout.cols + layout.aisles.size * .5f
@@ -252,7 +252,7 @@ private fun Grid(layout: ClassroomLayout) {
 }
 
 @Composable
-private fun Counter(name: String, value: Int, modifier: Modifier, change: (Int) -> Unit) {
+internal fun Counter(name: String, value: Int, modifier: Modifier, change: (Int) -> Unit) {
     Row(modifier, Arrangement.spacedBy(4.dp), Alignment.CenterVertically) {
         Action("−", value > 0, Modifier.weight(1f)) { change(value - 1) }
         Label("$name ${if (value == 0) "자동" else value}", Ink)
@@ -261,7 +261,7 @@ private fun Counter(name: String, value: Int, modifier: Modifier, change: (Int) 
 }
 
 @Composable
-private fun Action(name: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+internal fun Action(name: String, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     OutlinedButton(
         onClick = onClick,
         enabled = enabled,
@@ -274,4 +274,4 @@ private fun Action(name: String, enabled: Boolean, modifier: Modifier, onClick: 
 }
 
 @Composable
-private fun Label(text: String, color: Color) = Text(text, color = color, fontSize = 14.sp, lineHeight = 20.sp)
+internal fun Label(text: String, color: Color) = Text(text, color = color, fontSize = 14.sp, lineHeight = 20.sp)

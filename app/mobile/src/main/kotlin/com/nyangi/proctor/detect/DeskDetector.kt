@@ -40,6 +40,9 @@ class DeskDetector(context: Context, private val tilesPerSide: Int = 2, private 
         return PhotoDetections(photo.width, photo.height, mergeSame(found)).also { photo.recycle() }
     }
 
+    /** 나누지 않고 한 번만 본다. 실시간으로 네모를 띄울 때 쓴다. */
+    fun glance(photo: Bitmap): List<Detection> = mergeSame(run(photo, tiles(1).single()))
+
     private fun run(photo: Bitmap, tile: Area): List<Detection> {
         val left = (tile.left * photo.width).roundToInt()
         val top = (tile.top * photo.height).roundToInt()
