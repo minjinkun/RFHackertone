@@ -52,6 +52,7 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.FoundDevice
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.SurveyState
+import com.nyangi.proctor.data.CIRCLE_CHANCE
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.route.RouteRequest
 import com.nyangi.proctor.route.planRoute
@@ -205,8 +206,14 @@ private fun Found(survey: SurveyState, selected: FoundDevice?, short: Boolean, o
         Sentence("위치를 구할 만큼 들린 기기가 없습니다", style = MaterialTheme.typography.titleMedium)
         Hint("공유기에 접속만 한 기기나 LTE 기기는 원래 들리지 않습니다")
     }
+    // 감독 화면의 분홍 범위는 서버가 준 95%다. 이 원은 기준이 달라서 숫자를 함께 쓴다.
+    val circle = selected != null && !selected.isOutside && selected.place.outline.isNotEmpty()
     Hint(
-        "신호가 잡혔을 뿐, 시험에 썼다는 뜻은 아닙니다." + if (survey.next != null && !short) " 남은 지점을 더 재면 범위가 좁아집니다" else "",
+        listOfNotNull(
+            "흰 원 안에 있을 가능성 약 ${(CIRCLE_CHANCE * 100).toInt()}%.".takeIf { circle },
+            "신호가 잡혔을 뿐, 시험에 썼다는 뜻은 아닙니다.",
+            "남은 지점을 더 재면 범위가 좁아집니다".takeIf { survey.next != null && !short },
+        ).joinToString(" "),
         Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 6.dp),
     )
     // 짧은 화면에서는 어디로 갈지 보이는 것이 먼저라 고른 것 하나와 다음 줄이 살짝 보이게만 둔다.
