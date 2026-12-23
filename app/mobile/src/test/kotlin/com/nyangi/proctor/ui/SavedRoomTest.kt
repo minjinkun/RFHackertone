@@ -141,6 +141,7 @@ class SavedRoomTest {
         compose.onNodeWithText("이 강의실은 아직 구조도가 없습니다").assertDoesNotExist()
         assertEquals("202호", setup.room!!.room)
         compose.onNodeWithContentDescription("닫기").performClick()
+        compose.passCurtain()
         compose.onNodeWithText("이 강의실은 아직 구조도가 없습니다").assertExists()
         shoot("room-no-data")
         tap("사진 없이 이대로 만들기")
@@ -164,6 +165,7 @@ class SavedRoomTest {
         tap(building, "강의실 추가")
         compose.onNodeWithText("호실").performTextInput(room)
         tap("촬영하기")
+        compose.passCurtain()
     }
 
     @Test
@@ -211,6 +213,7 @@ class SavedRoomTest {
         compose.onNodeWithText("호실").performTextInput("101호")
         shoot("room-add")
         tap("촬영하기")
+        compose.passCurtain()
         assertEquals(RoomName("없는학교", "새 건물", "101호"), setup.room)
     }
 
@@ -277,6 +280,7 @@ class SavedRoomTest {
         tap("교실", "공학관 301호")
         add("예시대", "예시대학교", "공학관", "302호")
         compose.onNodeWithContentDescription("닫기").performClick()
+        compose.passCurtain()
         assertNull(setup.layout)
         assertEquals("302호", setup.room!!.room)
         shoot("room-start-named")

@@ -73,7 +73,7 @@ class LiveScanTest {
         compose.onNodeWithText("여기까지로 만들기").assertIsNotEnabled()
         compose.runOnIdle { scan.state.value = good.copy(lost = ScanLost.TOO_PLAIN) }
         compose.onNodeWithText("여기까지로 만들기").assertIsEnabled().performClick()
-        compose.waitForIdle()
+        compose.passCurtain()
         assertEquals(listOf(room), edits)
     }
 
