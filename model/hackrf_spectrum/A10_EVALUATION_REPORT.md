@@ -69,9 +69,16 @@
 ## 5. 발표용 그래프 & B 백엔드 실시간 리플레이 실행
 
 ### 생성된 그래프 (`reports/charts/`)
-- `a10_evolution_v1_to_v2.svg` — 1차(Idle) vs 2차(Active·광고 OFF 블루투스) 10세션 진화 비교
-- `v2_auroc_comparison.svg` — Legacy Mean vs New `p95+Occupancy` ML AUROC 비교
-- `corner_active_timeline.svg` — `corner-active-01` 정상/이상 시계열 점수 및 임계값 분리
+
+![10세션 성능 진화 비교](reports/charts/a10_evolution_v1_to_v2.svg)
+
+![Legacy Mean vs New p95+Occupancy ML AUROC 비교](reports/charts/v2_auroc_comparison.svg)
+
+![구석 Active 핫스팟 시계열 분리 그래프](reports/charts/corner_active_timeline.svg)
+
+- `reports/charts/a10_evolution_v1_to_v2.svg` — 1차(Idle) vs 2차(Active·광고 OFF 블루투스) 10세션 진화 비교
+- `reports/charts/v2_auroc_comparison.svg` — Legacy Mean vs New `p95+Occupancy` ML AUROC 비교
+- `reports/charts/corner_active_timeline.svg` — `corner-active-01` 정상/이상 시계열 점수 및 임계값 분리
 
 ### B 백엔드 라이브 리플레이 시연 명령
 ```bash
