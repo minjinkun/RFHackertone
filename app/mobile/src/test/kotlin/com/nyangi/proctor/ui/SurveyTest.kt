@@ -20,11 +20,11 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SurveyState
-import com.nyangi.proctor.scan.ScanProblem
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -94,7 +94,7 @@ class SurveyTest {
         compose.waitUntil(20_000) { compose.onAllNodesWithText("번호 순서로", substring = true).fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("확인함").assertDoesNotExist()
         compose.onNodeWithText("재기 시작").performClick()
-        assertEquals(4, survey!!.stops.size)
+        assertEquals(6, survey!!.stops.size)
         shoot("survey-start")
         compose.onNodeWithText("여기서 재기").performClick()
         assertEquals(listOf("start", "measure 0"), calls)
@@ -102,8 +102,8 @@ class SurveyTest {
         // 뒤로 가도 재던 것은 남고, 감독 화면에서 이어서 연다.
         compose.onNodeWithText("확인 전 이벤트 1건").performClick()
         compose.onNodeWithText("확인함").assertExists()
-        compose.onNodeWithText("재기 0/4").performClick()
-        compose.onNodeWithText("주변 기기 재기").assertExists()
+        compose.onNodeWithText("재기 0/6").performClick()
+        compose.onNodeWithText("핫스팟 위치 찾기").assertExists()
     }
 
     @Test
@@ -146,30 +146,30 @@ class SurveyTest {
     }
 
     @Test
-    fun `최소 시간이 지나면 왜 더 기다리는지 말한다`() {
+    fun `다 재면 계산 중이라고 말한다`() {
         open(Samples.surveyMeasuring, seconds = 14)
-        compose.onNodeWithText("길면 25초까지 걸립니다", substring = true).assertExists()
+        compose.onNodeWithText("위치를 계산하는 중입니다").assertExists()
     }
 
     @Test
     fun `권한이 없으면 먼저 풀게 한다`() {
         open(Samples.surveyBlocked)
-        compose.onNodeWithText("권한 허용하기").assertExists()
         compose.onNodeWithText("여기서 재기").assertDoesNotExist()
-        assertTrue("설정에 다녀오면 다시 확인한다", "recheck" in calls)
         shoot("survey-permission")
+        compose.onNodeWithText("USB 사용 허용").performClick()
+        assertEquals(listOf("recheck"), calls)
     }
 
     @Test
-    fun `꺼진 것을 알려 주고 검색 제한은 막지 않는다`() {
-        open(SurveyState(Samples.survey.stops, problems = setOf(ScanProblem.BLUETOOTH_OFF, ScanProblem.LOCATION_OFF, ScanProblem.WIFI_OFF)))
-        shoot("survey-off")
-        calls.clear()
-        compose.onNodeWithText("다시 확인").performClick()
-        assertEquals(listOf("recheck"), calls)
-        survey = SurveyState(Samples.survey.stops, problems = setOf(ScanProblem.WIFI_THROTTLED))
+    fun `보드를 꽂고 핫스팟을 찾으면 잴 수 있다`() {
+        open(SurveyState(Samples.survey.stops, problem = MeterProblem.UNPLUGGED))
+        compose.onNodeWithText("ESP32를 꽂아 주세요").assertExists()
+        shoot("survey-unplugged")
+        survey = survey!!.copy(problem = MeterProblem.NO_HOTSPOT)
+        compose.onNodeWithText("핫스팟을 찾는 중입니다").assertExists()
+        shoot("survey-no-hotspot")
+        survey = survey!!.copy(problem = null)
         compose.onNodeWithText("여기서 재기").assertExists()
-        shoot("survey-throttled")
     }
 
     @Test

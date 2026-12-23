@@ -23,7 +23,6 @@ import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.place.outlineOf
 import com.nyangi.proctor.place.toGrid
 import java.time.Instant
-import com.nyangi.proctor.scan.ScanProblem
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.serialization.json.JsonPrimitive
@@ -213,7 +212,7 @@ object Samples {
         ),
     )
     val surveyMeasuring = survey.copy(measuring = 3, startedAt = now - 4_000)
-    val surveyBlocked = SurveyState(stops, problems = setOf(ScanProblem.PERMISSION, ScanProblem.WIFI_THROTTLED))
+    val surveyBlocked = SurveyState(stops, problem = MeterProblem.PERMISSION)
 
     /** 누르면 아무 일도 하지 않는 동작. */
     object NoActions : AppActions {

@@ -58,7 +58,13 @@ private const val MAX_SOURCES = 64
  * 걸을 수 있는 곳 가운데, 세기로 위치를 구할 때 나올 수 있는 오차의 하한(크라메르-라오)이 가장 작은 조합이다.
  * [suspects]에 좌석 이름이 있으면 그 자리만, 없으면 모든 책상을 기준으로 한다. 잴 수 없는 구조도면 null.
  */
-fun ClassroomLayout.planMeasurement(suspects: Collection<String> = emptyList(), signal: SignalModel = SignalModel(), blocked: List<Blocked> = emptyList()): MeasurePlan? {
+fun ClassroomLayout.planMeasurement(
+    suspects: Collection<String> = emptyList(),
+    signal: SignalModel = SignalModel(),
+    blocked: List<Blocked> = emptyList(),
+    /** 걸을 자리가 있으면 적어도 이만큼 고른다. */
+    atLeast: Int = MIN_STOPS,
+): MeasurePlan? {
     if (!isUsable) return null
     val walk = WalkGraph(this, blocked = blocked)
     val start = walk.find(podiumPoint) ?: return null
@@ -70,8 +76,9 @@ fun ClassroomLayout.planMeasurement(suspects: Collection<String> = emptyList(), 
     val sources = if (all.size <= MAX_SOURCES) all else List(MAX_SOURCES) { all[it * all.size / MAX_SOURCES] }
     val score = Score(this, spots.map { walk.nodes[it] }, sources, signal)
 
-    var best = score.choose(MIN_STOPS)
-    for (count in MIN_STOPS + 1..minOf(MAX_STOPS, spots.size)) {
+    val fewest = atLeast.coerceIn(MIN_STOPS, minOf(MAX_STOPS, spots.size))
+    var best = score.choose(fewest)
+    for (count in fewest + 1..minOf(MAX_STOPS, spots.size)) {
         val more = score.choose(count)
         if (score.error(more) > score.error(best) * (1 - WORTH)) break
         best = more
