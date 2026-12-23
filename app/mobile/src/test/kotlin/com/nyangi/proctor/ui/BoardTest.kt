@@ -1,0 +1,114 @@
+package com.nyangi.proctor.ui
+
+import android.content.Context
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material3.Surface
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextReplacement
+import androidx.test.core.app.ApplicationProvider
+import com.github.takahirom.roborazzi.captureRoboImage
+import com.nyangi.proctor.core.Samples
+import com.nyangi.proctor.core.SetupState
+import com.nyangi.proctor.data.BoardPanel
+import com.nyangi.proctor.data.DistanceStore
+import com.nyangi.proctor.data.Strength
+import com.nyangi.proctor.data.strengthOf
+import com.nyangi.proctor.scan.BoardState
+import com.nyangi.proctor.scan.BoardTarget
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class BoardTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private class Fake(override val state: BoardState) : BoardPanel {
+        override val history = List(200) { if (it in 60..75) null else -72 + it / 5 }
+        override val target = BoardTarget("ms1234", -35)
+        override val strengths = mapOf(1 to Strength(-35, -38, -33), 3 to Strength(-52, -57, -49))
+        override val measuring: Int? = null
+        override val message: String? = null
+        var aimed: BoardTarget? = null
+        var measured: Int? = null
+        override fun aim(target: BoardTarget) { aimed = target }
+        override fun measure(meters: Int) { measured = meters }
+        override fun askPermission() = Unit
+    }
+
+    private val near = BoardState.Hearing("ms1234", -33, 80, 6, -35, true)
+
+    private fun show(name: String, state: BoardState) = Fake(state).also { panel ->
+        compose.setContent { NyangiTheme { Surface { BoardScreen(panel, {}) } } }
+        compose.onRoot().captureRoboImage("build/screens/$name.png")
+    }
+
+    @Test fun alarm() {
+        show("board-alarm", near)
+        compose.onNodeWithText("-33").assertExists()
+        compose.onNodeWithText("가까움").assertExists()
+    }
+
+    @Test fun oldValueIsNotShownAsCurrent() {
+        show("board-lost", near.copy(heardMsAgo = 1500))
+        compose.onNodeWithText("신호가 끊겼습니다").assertExists()
+        compose.onNodeWithText("-33").assertDoesNotExist()
+    }
+
+    @Test fun unplugged() {
+        show("board-unplugged", BoardState.Unplugged)
+        compose.onNodeWithText("--").assertExists()
+    }
+
+    @Test fun usesTheStrengthAtADistanceAsTheThreshold() {
+        val panel = show("board-watching", near.copy(rssiDbm = -48, alarm = false))
+        compose.onNodeWithText("경보 기준").assertIsNotEnabled()
+        compose.onNodeWithText("여기부터 경보").performScrollTo().performClick()
+        assertEquals(BoardTarget("ms1234", -52), panel.aimed)
+        compose.onAllNodesWithText("재기")[0].performScrollTo().performClick()
+        assertEquals(2, panel.measured)
+        compose.onNodeWithContentDescription("감시할 핫스팟 이름").performScrollTo().performTextReplacement("다른 폰")
+        compose.onNodeWithText("적용").performClick()
+        assertEquals(BoardTarget("다른 폰", -35), panel.aimed)
+    }
+
+    /** 감독 화면을 보는 동안에도 알리고, 누르면 감시 화면이 열린다. 보드가 없으면 감독 화면은 그대로다. */
+    @Test fun barOpensTheScreen() {
+        compose.setContent { NyangiApp(SetupState(layout = Samples.small), Samples.quiet, Samples.NoActions, board = Fake(near)) { Box(it) } }
+        compose.onRoot().captureRoboImage("build/screens/board-bar.png")
+        compose.onNodeWithText("핫스팟이 가까이 있음").performClick()
+        compose.onNodeWithText("거리별로 재기").assertExists()
+    }
+
+    @Test fun barHidesWithoutABoardExceptOnSensors() {
+        compose.setContent { NyangiApp(SetupState(layout = Samples.small), Samples.quiet, Samples.NoActions, board = Fake(BoardState.Unplugged)) { Box(it) } }
+        compose.onNodeWithText("핫스팟 감시", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("센서").performClick()
+        compose.onNodeWithText("핫스팟 감시: 보드를 꽂아 주세요").assertExists()
+    }
+
+    @Test fun strengthIgnoresGapsAndRefusesMostlySilence() {
+        assertEquals(Strength(-50, -58, -42), strengthOf(List(100) { if (it % 5 == 0) null else -(40 + it % 21) }))
+        assertNull(strengthOf(List(100) { if (it < 60) null else -50 }))
+    }
+
+    @Test fun strengthsAreKeptPerHotspot() {
+        val saved = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("t", Context.MODE_PRIVATE)
+        DistanceStore(saved).save("a", 2, Strength(-50, -55, -45))
+        assertEquals(mapOf(2 to Strength(-50, -55, -45)), DistanceStore(saved).load("a"))
+        assertEquals(emptyMap<Int, Strength>(), DistanceStore(saved).load("b"))
+    }
+}

@@ -93,12 +93,11 @@ fun MonitorScreen(
     val lead = events.firstOrNull()?.takeIf { it.reviewStatus == ReviewStatus.UNREVIEWED }
     val live = monitor.connection != Connection.LOST
     var measuring by rememberSaveable { mutableStateOf(false) }
-    val target = events.firstOrNull()?.let { e -> monitor.places[e.eventId]?.takeIf { it.seatIds.isNotEmpty() } }
-    // 걷는 동안 추정 위치가 조금씩 바뀌어도 잴 곳은 그대로 둔다. 다른 이벤트로 바뀔 때만 다시 고른다.
+    // ESP32가 찾는 핫스팟은 지금 뜬 이벤트와 다른 신호일 수 있어서, 이벤트의 자리 대신 교실 전체를 기준으로 고른다.
     // 큰 교실은 고르는 데 오래 걸려서 화면이 멈칫하지 않게 따로 계산하고, 구조도가 바뀌면 이전 경로부터 지운다.
-    val choice by produceState<Choice?>(null, layout, measuring, events.firstOrNull()?.eventId, target == null) {
+    val choice by produceState<Choice?>(null, layout, measuring) {
         value = null
-        if (measuring && layout != null) value = withContext(Dispatchers.Default) { Choice(layout.planMeasurement(target?.seatIds.orEmpty())) }
+        if (measuring && layout != null) value = withContext(Dispatchers.Default) { Choice(layout.planMeasurement(atLeast = SurveyState.PLANNED_STOPS)) }
     }
     val measure = choice?.plan
     BoxWithConstraints(modifier.fillMaxSize()) {
@@ -138,7 +137,7 @@ fun MonitorScreen(
             }
             // 재러 가기로 했으면 그 일만 남긴다. 숨기면 확인함이 다시 나온다.
             if (measuring) {
-                MeasureText(choice, target?.label, Modifier.padding(horizontal = EdgePadding))
+                MeasureText(choice, Modifier.padding(horizontal = EdgePadding))
                 Row(Modifier.padding(horizontal = EdgePadding, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
                     MainButton("재기 시작", { measure?.let { measuring = false; onSurvey(it.stops) } }, Modifier.weight(2f).heightIn(min = 58.dp), measure != null)
                     SideButton("숨기기", { measuring = false }, Modifier.weight(1f).heightIn(min = 58.dp))
@@ -257,16 +256,16 @@ private class Choice(val plan: MeasurePlan?)
 
 /** 걸어 다니며 어디서 몇 초씩 잴지. 자세한 자리는 구조도의 번호로 보여 준다. */
 @Composable
-private fun MeasureText(choice: Choice?, around: String?, modifier: Modifier) = Column(modifier) {
+private fun MeasureText(choice: Choice?, modifier: Modifier) = Column(modifier) {
     val plan = choice?.plan
     if (plan == null) {
         Hint(if (choice == null) "잴 곳을 고르는 중입니다" else "이 구조도에서는 잴 곳을 고를 수 없습니다. 통로를 확인해 주세요")
         return@Column
     }
-    Text("번호 순서로 ${plan.stops.size}곳, 한 곳에 ${SurveyState.LEAST_SECONDS}초 넘게", style = MaterialTheme.typography.titleMedium)
+    Text("번호 순서로 ${plan.stops.size}곳, 한 곳에 ${SurveyState.SECONDS}초", style = MaterialTheme.typography.titleMedium)
     // 경로 계산이 어림한 멈추는 시간 대신 실제로 재는 시간을 쓴다.
-    val seconds = plan.totalSeconds + plan.stops.size * (SurveyState.LEAST_SECONDS - plan.dwellSeconds)
-    Hint("모두 ${lengthOf(seconds.toLong())} 넘게 걸립니다. ${around?.let { "$it 기준" } ?: "교실 전체 기준"}")
+    val seconds = plan.totalSeconds + plan.stops.size * (SurveyState.SECONDS - plan.dwellSeconds)
+    Hint("모두 ${lengthOf(seconds.toLong())} 넘게 걸립니다. 교실 전체 기준")
 }
 
 /** 최근 1분의 막대 한 줄. 이벤트가 있으면 그것을 잡은 센서들의, 없으면 모든 센서의 가장 높은 값이다. */

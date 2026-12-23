@@ -46,6 +46,7 @@ import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
+import com.nyangi.proctor.data.BoardPanel
 import com.nyangi.proctor.data.ReviewStatus
 import kotlinx.coroutines.delay
 
@@ -65,6 +66,8 @@ private const val ROOMS = "rooms"
 private const val NEW_ROOM = "new-room"
 private const val SAVE_ROOM = "save-room"
 private const val SURVEY = "survey"
+private const val BOARD = "board"
+private const val BOARD_FROM_SURVEY = "board-from-survey"
 
 /** 다른 교실을 고르면 사라지는 것이 있는지. 저장하지 않은 구조도와, 아직 구조도로 만들지 않은 사진이다. */
 private val SetupState.losesWork get() = unsaved || layout == null && photos.isNotEmpty()
@@ -78,6 +81,9 @@ fun NyangiApp(
     survey: SurveyState? = null,
     /** 실시간으로 책상을 찾는 것을 새로 만든다. 없으면 사진으로만 찾는다. */
     newScan: (() -> DeskScan)? = null,
+    /** USB로 꽂은 ESP32의 핫스팟 감시. [boardPlugged]는 보드를 꽂아 앱이 불릴 때마다 커진다. */
+    board: BoardPanel? = null,
+    boardPlugged: Int = 0,
     cameraPreview: @Composable (Modifier) -> Unit,
 ) = NyangiTheme {
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
@@ -104,7 +110,7 @@ fun NyangiApp(
         actions.saveRoom(name)
         edited.value = true
     }
-    val back = { page = if (page == NEW_ROOM) ROOMS else null; afterSave = null }
+    val back = { page = when (page) { NEW_ROOM -> ROOMS; BOARD_FROM_SURVEY -> SURVEY; else -> null }; afterSave = null }
     val rooms: @Composable ((() -> Unit)?, Modifier) -> Unit = { onBack, modifier ->
         // 다른 감독관이 그사이 저장한 교실도 보이게 목록을 열 때마다 받아 온다.
         LaunchedEffect(Unit) { actions.refreshRooms() }
@@ -119,6 +125,8 @@ fun NyangiApp(
             modifier = modifier,
         )
     }
+    // 하던 일이 있으면 화면을 빼앗지 않는다.
+    LaunchedEffect(boardPlugged) { if (boardPlugged > 0 && (page == null || page == ROOMS)) page = BOARD }
     BackHandler(page == null && tab != Tab.MONITOR && setup.layout != null) { tab = Tab.MONITOR }
     BackHandler(page != null, back)
     LightBarIcons()
@@ -134,6 +142,7 @@ fun NyangiApp(
                 Tabs(tab, setup, monitor, actions, survey, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f),
                     onScan = newScan?.let { { if (setup.unsaved) leave { page = LIVE_SCAN } else page = LIVE_SCAN } },
                 )
+                if (board != null && (board.plugged || tab == Tab.SENSORS)) BoardBar(board) { page = BOARD }
                 HorizontalDivider(color = Rule)
                 TabBar(tab, waiting) { tab = it }
             }
@@ -171,8 +180,12 @@ fun NyangiApp(
             )
             // 앱이 꺼졌다 켜지면 재던 값은 남지 않으므로 감독 화면으로 돌아간다.
             SURVEY -> if (survey == null || layout == null) LaunchedEffect(Unit) { delay(1_000); close() } else {
-                SurveyScreen(layout, survey, waiting, actions::measureStop, actions::recheckSurvey, { actions.endSurvey(); close() }, close, whole)
+                Column(whole) {
+                    SurveyScreen(layout, survey, waiting, actions::measureStop, actions::recheckSurvey, { actions.endSurvey(); close() }, close, Modifier.weight(1f))
+                    if (board != null) BoardBar(board) { page = BOARD_FROM_SURVEY }
+                }
             }
+            BOARD, BOARD_FROM_SURVEY -> if (board == null) LaunchedEffect(Unit) { close() } else BoardScreen(board, back, whole)
             ROOMS -> rooms(back, whole)
             NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); close() }, back, whole, newIn)
             SAVE_ROOM -> RoomNameScreen(setup, saving = true, remember { System.currentTimeMillis() }, { name ->

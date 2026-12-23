@@ -7,6 +7,7 @@ import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.DeskRecognizer
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.PhotoCamera
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SurveyState
@@ -16,7 +17,6 @@ import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.route.metersOf
 import com.nyangi.proctor.route.planMeasurement
 import com.nyangi.proctor.scan.DeviceReading
-import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
 import java.time.Instant
@@ -25,7 +25,7 @@ import kotlin.math.hypot
 import kotlin.math.log10
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -47,7 +47,7 @@ import org.robolectric.RuntimeEnvironment
 @RunWith(RobolectricTestRunner::class)
 class SurveyTest {
     private val room = Samples.large
-    private val stops = room.planMeasurement()!!.stops
+    private val stops = room.planMeasurement(atLeast = SurveyState.PLANNED_STOPS)!!.stops
 
     /** 구조도의 [at]에 놓인 기기를 [stop]에서 들은 세기. */
     private fun ClassroomLayout.heard(key: String, at: GridPoint, stop: GridPoint, power: Double = -45.0): DeviceReading {
@@ -82,11 +82,9 @@ class SurveyTest {
     }
 
     private class FakeMeter : SignalMeter {
-        var trouble = emptySet<ScanProblem>()
-        var running = false
+        override val problem = MutableStateFlow<MeterProblem?>(null)
         var answer: (Int) -> ZoneMeasurement = { error("답 없음") }
-        override fun problems() = trouble
-        override suspend fun run() = try { running = true; awaitCancellation() } finally { running = false }
+        override fun askPermission() { problem.value = null }
         override suspend fun measure(zoneId: String) = answer(zoneId.toInt())
     }
 
@@ -119,7 +117,6 @@ class SurveyTest {
         meter.answer = { zone(listOf(room.heard("a", at, stops[it]))) }
         val model = model()
         model.startSurvey(stops)
-        assertTrue(meter.running)
         assertEquals(0, model.survey.value!!.next)
         for (i in 0..2) {
             model.measureStop(i)
@@ -131,18 +128,16 @@ class SurveyTest {
         assertNotNull(state.devices.single().place.center)
         model.endSurvey()
         assertNull(model.survey.value)
-        assertTrue(!meter.running)
     }
 
     @Test
-    fun `권한이 없으면 재지 않고, 받은 뒤 다시 확인하면 잰다`() {
-        meter.trouble = setOf(ScanProblem.PERMISSION)
+    fun `권한이 없으면 재지 않고, 허용하면 잰다`() {
+        meter.problem.value = MeterProblem.PERMISSION
         meter.answer = { zone(emptyList()) }
         val model = model()
         model.startSurvey(stops)
         model.measureStop(0)
-        assertTrue(model.survey.value!!.measured.isEmpty() && !meter.running)
-        meter.trouble = emptySet()
+        assertEquals(MeterProblem.PERMISSION to emptySet<Int>(), model.survey.value!!.run { problem to measured })
         model.recheckSurvey()
         model.measureStop(0)
         assertEquals(setOf(0), model.until { it.measured.isNotEmpty() }.measured)
@@ -166,6 +161,5 @@ class SurveyTest {
         model.startSurvey(stops)
         model.setCounts(3, 3)
         assertNull(model.survey.value)
-        assertTrue(!meter.running)
     }
 }

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 보드를 꽂으면 앱이 열리고 USB 사용이 허용된다. 12346(0x303A)은 ESP32의 USB 단자, 6790과 21971(1A86:55D3)은 UART 단자의 CH343 칩이다. -->
+<resources>
+    <usb-device vendor-id="12346" />
+    <usb-device vendor-id="6790" product-id="21971" />
+</resources>

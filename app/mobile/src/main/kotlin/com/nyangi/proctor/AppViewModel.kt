@@ -23,6 +23,7 @@ import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
+import com.nyangi.proctor.data.BoardWatch
 import com.nyangi.proctor.data.ExampleSource
 import com.nyangi.proctor.data.Feed
 import com.nyangi.proctor.data.ModelInfo
@@ -44,7 +45,6 @@ import com.nyangi.proctor.data.exampleScale
 import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
-import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
 import java.io.File
@@ -85,6 +85,8 @@ class AppViewModel(
     /** 휴대폰 하나로 위치를 찾는 방식이 정해지면 여기에 넣는다. */
     private val phoneLocation: LocationSource? = null,
     private val meter: SignalMeter? = null,
+    /** 화면에 보여 줄 ESP32 감시. 보통 [meter]와 같은 것이다. */
+    val board: BoardWatch? = null,
     /** 앱에 처음부터 들어 있는 강의실. */
     private val known: List<SavedRoom> = emptyList(),
     /** 앱에 넣어 둔 서버 주소. 있으면 주소를 묻지 않고 바로 연결한다. */
@@ -276,7 +278,7 @@ class AppViewModel(
         val layout = _setup.value.layout ?: return
         if (meter == null || stops.size < SurveyState.MIN_STOPS) return
         _survey.value = SurveyState(stops)
-        recheckSurvey()
+        scanning = viewModelScope.launch { meter.problem.collect { p -> _survey.update { it?.copy(problem = p) } } }
         // 지점의 번호와 좌표는 이 구조도의 것이다. 구조도가 바뀌면 이어서 잴 수 없다.
         surveying = viewModelScope.launch {
             _setup.first { it.layout != layout }
@@ -285,25 +287,20 @@ class AppViewModel(
     }
 
     override fun recheckSurvey() {
-        val meter = meter ?: return
-        if (_survey.value == null) return
-        val problems = meter.problems()
-        _survey.update { it?.copy(problems = problems) }
-        if (ScanProblem.PERMISSION !in problems && scanning?.isActive != true) scanning = viewModelScope.launch { meter.run() }
+        meter?.askPermission()
     }
 
     override fun measureStop(stop: Int) {
         val now = _survey.value ?: return
-        if (stop !in now.stops.indices || now.measuring != null) return
-        recheckSurvey()
-        val meter = meter?.takeIf { scanning?.isActive == true } ?: return
+        val meter = meter ?: return
+        if (stop !in now.stops.indices || now.measuring != null || now.problem != null) return
         val layout = _setup.value.layout ?: return
         _survey.update { it?.copy(measuring = stop, startedAt = clock(), error = null) }
         measuring = viewModelScope.launch {
             val zone = meter.measure("$stop")
             if (zone.unmeasured.containsAll(SignalKind.entries)) {
-                val message = "신호를 재지 못했습니다. 블루투스와 Wi-Fi를 켜고 다시 재 주세요."
-                _survey.update { it?.copy(measuring = null, startedAt = null, error = message, problems = meter.problems()) }
+                val message = "핫스팟 신호가 자주 끊겨 재지 못했습니다. 보드와 핫스팟을 확인하고 다시 재 주세요."
+                _survey.update { it?.copy(measuring = null, startedAt = null, error = message) }
                 return@launch
             }
             zones[stop] = zone

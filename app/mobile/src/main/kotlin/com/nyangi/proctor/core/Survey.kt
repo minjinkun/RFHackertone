@@ -1,8 +1,19 @@
 package com.nyangi.proctor.core
 
-import com.nyangi.proctor.scan.ScanProblem
+/** ESP32로 잴 수 없게 하는 문제. 하나만 있다. */
+enum class MeterProblem {
+    UNPLUGGED,
+    WRONG_PORT,
+    PERMISSION,
 
-/** 휴대폰을 들고 정해진 지점을 돌며 주변 기기의 위치를 찾는 일의 진행 상태. */
+    /** 꽂혀 있지만 값을 보내지 않는다. */
+    SILENT,
+
+    /** 감시할 핫스팟이 꺼져 있거나 5GHz다. */
+    NO_HOTSPOT,
+}
+
+/** ESP32를 꽂은 휴대폰을 들고 정해진 지점을 돌며 핫스팟의 위치를 찾는 일의 진행 상태. */
 data class SurveyState(
     /** 잴 지점. 측정 경로의 번호 순서와 같다. */
     val stops: List<GridPoint>,
@@ -14,8 +25,7 @@ data class SurveyState(
     val startedAt: Long? = null,
     /** 세 곳 이상 재면 채워진다. 세게 들린 순서다. */
     val devices: List<FoundDevice> = emptyList(),
-    /** 잴 수 없게 하거나 결과를 줄이는 문제. 권한은 화면에서 요청한다. */
-    val problems: Set<ScanProblem> = emptySet(),
+    val problem: MeterProblem? = null,
     /** 방금 실패한 이유. 다시 재면 사라진다. */
     val error: String? = null,
 ) {
@@ -23,12 +33,14 @@ data class SurveyState(
     val next get() = stops.indices.firstOrNull { it !in measured }
 
     companion object {
-        /** 한 곳에서 적어도 이만큼(초) 잰다. Wi-Fi가 느리면 [MOST_SECONDS]초까지 늘어난다. */
-        const val LEAST_SECONDS = 10
-        const val MOST_SECONDS = 25
+        /** 한 곳에서 이만큼(초) 잰다. */
+        const val SECONDS = 10
 
         /** 이보다 적게 재면 위치를 구할 수 없다. */
         const val MIN_STOPS = 3
+
+        /** 걸을 자리가 있으면 이만큼 잰다. */
+        const val PLANNED_STOPS = 6
     }
 }
 
