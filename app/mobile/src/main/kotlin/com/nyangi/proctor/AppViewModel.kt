@@ -96,7 +96,10 @@ class AppViewModel(
         SetupState(
             layout = saved.getString(LAYOUT, null)?.let(::decodeLayout),
             room = saved.read<RoomName>(ROOM),
-            rooms = saved.read<List<SavedRoom>>(ROOMS).orEmpty().mergedWith(known.filterNot(::isDeleted)),
+            rooms = run {
+                val deleted = deletedRooms()
+                saved.read<List<SavedRoom>>(ROOMS).orEmpty().mergedWith(known.filterNot { it.isDeletedBy(deleted) })
+            },
         ),
     )
     val setup: StateFlow<SetupState> = _setup.asStateFlow()
@@ -228,7 +231,8 @@ class AppViewModel(
                         val other = shared.filter { it.name.sameAs(room.name) }.maxOfOrNull(SavedRoom::savedAt) ?: 0
                         if (room.name.sameAs(saving) && other >= room.savedAt) room.copy(savedAt = other + 1) else room
                     }
-                    val rooms = mine.mergedWith(shared.filterNot(::isDeleted))
+                    val deleted = deletedRooms()
+                    val rooms = mine.mergedWith(shared.filterNot { it.isDeletedBy(deleted) })
                     // 고치던 구조도는 건드리지 않는다. 고친 것이 없으면 다른 감독관이 바꾼 것으로 보여 준다.
                     now.copy(rooms = rooms, layout = if (now.unsaved) now.layout else rooms.named(now.room)?.layout ?: now.layout)
                 }
@@ -242,9 +246,11 @@ class AppViewModel(
         }
     }
 
+    private fun deletedRooms(): List<DeletedRoom> = saved.read<List<DeletedRoom>>(DELETED).orEmpty()
+
     /** 이 휴대폰에서 지운 뒤로 새로 저장된 적이 없는 강의실. */
-    private fun isDeleted(room: SavedRoom) =
-        saved.read<List<DeletedRoom>>(DELETED).orEmpty().any { it.name.sameAs(room.name) && room.savedAt <= it.at }
+    private fun SavedRoom.isDeletedBy(deleted: List<DeletedRoom>) =
+        deleted.any { it.name.sameAs(name) && savedAt <= it.at }
 
     private fun keep(change: (SetupState) -> SetupState) {
         val now = _setup.updateAndGet(change)

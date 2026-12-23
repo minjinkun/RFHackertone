@@ -12,8 +12,6 @@ from __future__ import annotations
 import argparse
 import io
 import json
-import math
-import subprocess
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,7 +20,6 @@ from typing import Any
 import numpy as np
 from sklearn.decomposition import PCA
 from sklearn.metrics import average_precision_score, roc_auc_score
-from sklearn.svm import OneClassSVM
 
 WIFI_CHANNELS = {ch: 2407 + 5 * ch for ch in range(1, 14)}
 
@@ -33,6 +30,10 @@ def _channel_mask(ch: int, first_mhz: int = 2400, n_bins: int = 84) -> np.ndarra
 
 
 CHANNEL_MASKS: dict[int, np.ndarray] = {ch: _channel_mask(ch) for ch in range(1, 14)}
+_CHANNEL_WEIGHTS: np.ndarray = np.stack(
+    [CHANNEL_MASKS[ch].astype(np.float64) / float(np.sum(CHANNEL_MASKS[ch])) for ch in range(1, 14)],
+    axis=0,
+)
 
 
 @dataclass
@@ -144,7 +145,7 @@ class SpectralCueDetector:
             mean = np.asarray([r["mean_relative_db"] for r in rows], dtype=np.float64)
             assert self._base_mean is not None
             bin_signal = np.maximum(0.0, mean - self._base_mean)
-        return np.stack([np.mean(bin_signal[:, CHANNEL_MASKS[ch]], axis=-1) for ch in range(1, 14)], axis=-1)
+        return bin_signal @ _CHANNEL_WEIGHTS.T
 
     def _raw_scores_and_probs(self, rows: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray]:
         ch_mat = self._channel_matrix(rows)
@@ -208,20 +209,16 @@ class SpectralCueDetector:
         self._active = False
         self._quiet_streak = 0
 
-    def score_window(self, row: dict[str, Any]) -> CueResult:
-        if not self._fitted:
-            raise RuntimeError("Call fit_baseline() before score_window()")
-        scores, probs = self._raw_scores_and_probs([row])
-        score = float(scores[0])
-        prob_vec = probs[0]
+    def _advance_state(
+        self,
+        row: dict[str, Any],
+        score: float,
+        prob_vec: np.ndarray,
+        fhss_quiet_db: float,
+    ) -> CueResult:
         top_idx = int(np.argmax(prob_vec))
         top_ch = top_idx + 1
         top_prob = float(prob_vec[top_idx])
-
-        # Quiet-bin peak rise tracks wideband Bluetooth FHSS hopping across non-Wi-Fi bins
-        assert self._base_peak is not None and self._quiet_mask is not None
-        peak = np.asarray(row["peak_relative_db"], dtype=np.float64)
-        fhss_quiet_db = float(np.mean((peak - self._base_peak)[self._quiet_mask]))
 
         exceed = score > self.threshold
         if exceed and self._prev_exceed:
@@ -263,6 +260,25 @@ class SpectralCueDetector:
             esp32_command=esp_cmd,
         )
 
+    def score_windows(self, rows: list[dict[str, Any]]) -> list[CueResult]:
+        if not self._fitted:
+            raise RuntimeError("Call fit_baseline() before score_windows()")
+        if not rows:
+            return []
+        scores, probs = self._raw_scores_and_probs(rows)
+        assert self._base_peak is not None and self._quiet_mask is not None
+        peaks = np.asarray([r["peak_relative_db"] for r in rows], dtype=np.float64)
+        fhss_quiet = np.mean((peaks - self._base_peak)[:, self._quiet_mask], axis=-1)
+        return [
+            self._advance_state(row, float(scores[i]), probs[i], float(fhss_quiet[i]))
+            for i, row in enumerate(rows)
+        ]
+
+    def score_window(self, row: dict[str, Any]) -> CueResult:
+        if not self._fitted:
+            raise RuntimeError("Call fit_baseline() before score_window()")
+        return self.score_windows([row])[0]
+
 
 def eval_v2_feature_comparison(sessions: list[LoadedSpectrumSession]) -> list[dict[str, Any]]:
     """Compare legacy mean/peak vs new p95+occupancy_6db on v2 HackRF sessions.
@@ -278,7 +294,6 @@ def eval_v2_feature_comparison(sessions: list[LoadedSpectrumSession]) -> list[di
             continue
         fit_off = off_rows[:8]
         eval_off = off_rows[8:]
-        eval_rows = eval_off + on_rows
         y_true = [0] * len(eval_off) + [1] * len(on_rows)
 
         row_summary: dict[str, Any] = {
@@ -295,9 +310,9 @@ def eval_v2_feature_comparison(sessions: list[LoadedSpectrumSession]) -> list[di
         for mname, use_v2 in [("legacy_mean_rule", False), ("v2_p95_occ_ml", True)]:
             det = SpectralCueDetector(use_v2_features=use_v2)
             det.fit_baseline(fit_off)
-            off_res = [det.score_window(r) for r in eval_off]
+            off_res = det.score_windows(eval_off)
             det.reset_state()
-            on_res = [det.score_window(r) for r in on_rows]
+            on_res = det.score_windows(on_rows)
 
             y_score = [r.score for r in off_res] + [r.score for r in on_res]
             auroc = float(roc_auc_score(y_true, y_score))
@@ -392,16 +407,15 @@ def render_v2_svg(v2_results: list[dict[str, Any]], out_path: Path) -> None:
 def render_timeline_svg(sess: LoadedSpectrumSession, out_path: Path) -> None:
     """Render OFF vs ON timeline of v2 p95+occupancy ML score vs legacy mean score."""
     off_rows = [r for r in sess.rows if r["phase"] == "HOTSPOT_OFF"]
-    on_rows = [r for r in sess.rows if r["phase"] == "HOTSPOT_ON"]
     fit_off = off_rows[:8]
 
     det_v2 = SpectralCueDetector(use_v2_features=True)
     det_v2.fit_baseline(fit_off)
-    res_v2 = [det_v2.score_window(r) for r in sess.rows]
+    res_v2 = det_v2.score_windows(sess.rows)
 
     det_leg = SpectralCueDetector(use_v2_features=False)
     det_leg.fit_baseline(fit_off)
-    res_leg = [det_leg.score_window(r) for r in sess.rows]
+    res_leg = det_leg.score_windows(sess.rows)
 
     width, height = 860, 380
     ml, mr, mt, mb = 65, 30, 68, 55
@@ -436,8 +450,10 @@ def render_timeline_svg(sess: LoadedSpectrumSession, out_path: Path) -> None:
         color = "#ef4444" if r.is_alert else "#38bdf8"
         parts.append(f'<circle cx="{px(i):.1f}" cy="{py(r.score):.1f}" r="4" fill="{color}"/>')
 
-    for i in range(0, n, 2):
-        parts.append(f'<text x="{px(i):.1f}" y="{mt + ph + 20}" fill="#94a3b8" font-family="sans-serif" font-size="10" text-anchor="middle">{i*10}s</text>')
+    parts.extend(
+        f'<text x="{px(i):.1f}" y="{mt + ph + 20}" fill="#94a3b8" font-family="sans-serif" font-size="10" text-anchor="middle">{i*10}s</text>'
+        for i in range(0, n, 2)
+    )
     parts.append(f'<text x="{(ml + on_x)/2:.1f}" y="{mt + 18}" fill="#94a3b8" font-family="sans-serif" font-size="11" text-anchor="middle">HOTSPOT OFF (Normal)</text>')
     parts.append(f'<text x="{(on_x + width - mr)/2:.1f}" y="{mt + 18}" fill="#fca5a5" font-family="sans-serif" font-size="11" font-weight="bold" text-anchor="middle">HOTSPOT ON (Active)</text>')
     parts.append("</svg>")
