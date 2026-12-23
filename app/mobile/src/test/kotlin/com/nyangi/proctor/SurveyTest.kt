@@ -270,7 +270,7 @@ class SurveyTest {
         }
         // 손으로 바꾼 대역은 그대로 둔다.
         meter.listenTo(BoardBand.HOTSPOT)
-        assertEquals(BoardBand.HOTSPOT to "e1", model.survey.value!!.run { listening.band to search?.eventId })
+        assertEquals(BoardBand.HOTSPOT to "e1", model.until { it.listening.band == BoardBand.HOTSPOT }.run { listening.band to search?.eventId })
         // 다른 경고를 고르면 그것에 맞춘다.
         assertEquals(BoardBand.BLE, model.search("e2", "2.4GHz", "2.4GHz 광대역 FHSS").listening.band)
         // 어느 쪽인지 모르면 듣던 대로 듣는다.
