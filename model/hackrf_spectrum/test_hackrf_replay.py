@@ -5,7 +5,8 @@ from pathlib import Path
 import httpx
 import pytest
 
-from hackrf_cue_model import load_zip_file
+from hackrf_cue_model import SpectralCueDetector, load_zip_file
+from live_to_backend import BackendCuePublisher
 from replay_to_backend import replay_session_to_backend
 
 BASE = Path(__file__).resolve().parent
@@ -77,3 +78,33 @@ def test_connected_bt_replays_into_b_backend_and_closes_cleanly(backend_client: 
     ev = snap["recent_events"][0]
     assert ev["status"] == "RESOLVED"
     assert "WIDEBAND_FHSS" in ev["reason_codes"]
+
+
+def test_live_cue_publisher_streams_wifi_and_ble_hints_to_b_backend(backend_client: httpx.Client) -> None:
+    corner = load_zip_file(next(V2_DIR.glob("*corner-active-01*.zip")))
+    off_rows = [r for r in corner.rows if r["phase"] == "HOTSPOT_OFF"]
+    det = SpectralCueDetector(use_v2_features=True)
+    det.fit_baseline(off_rows[:8])
+
+    pub = BackendCuePublisher(
+        backend_client,
+        session_id="live-cue-e2e-01",
+        display_name="HackRF 실시간 테스트",
+        mode="LIVE",
+    )
+    states = []
+    for row in corner.rows[8:]:
+        cue = det.score_window(row)
+        states.append(pub.publish_window(row, cue, base_p95=det._base_p95, base_occ=det._base_occ))
+
+    assert "ALERT" in states
+    snap = backend_client.get("/api/v1/dashboard/snapshot").json()
+    assert snap["session"]["mode"] == "LIVE"
+    assert len(snap["active_events"]) == 1
+    assert snap["active_events"][0]["location_hint"].startswith("2.4GHz ch6")
+
+    summary = pub.finish()
+    assert summary["status"] == "FINISHED"
+    snap_after = backend_client.get("/api/v1/dashboard/snapshot").json()
+    assert snap_after["active_events"] == []
+    assert snap_after["recent_events"][0]["status"] == "RESOLVED"

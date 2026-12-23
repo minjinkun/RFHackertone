@@ -17,14 +17,22 @@ import com.github.takahirom.roborazzi.captureRoboImage
 import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
+import com.nyangi.proctor.data.BoardCue
 import com.nyangi.proctor.data.BoardPanel
+import com.nyangi.proctor.data.BoardWatch
 import com.nyangi.proctor.data.DistanceStore
+import com.nyangi.proctor.data.EventStatus
+import com.nyangi.proctor.data.ReviewStatus
+import com.nyangi.proctor.data.RfEvent
+import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.Strength
 import com.nyangi.proctor.data.strengthOf
 import com.nyangi.proctor.data.problem
+import com.nyangi.proctor.data.suggestedBoardCue
 import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.BoardState
 import com.nyangi.proctor.scan.BoardTarget
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Rule
@@ -39,7 +47,11 @@ class BoardTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private class Fake(override val state: BoardState, band: BoardBand = BoardBand.HOTSPOT) : BoardPanel {
+    private class Fake(
+        override val state: BoardState,
+        band: BoardBand = BoardBand.HOTSPOT,
+        override val cue: BoardCue? = null,
+    ) : BoardPanel {
         override val history = List(200) { if (it in 60..75) null else -72 + it / 5 }
         override val target = BoardTarget("ms1234", -35, band)
         override val strengths = mapOf(1 to Strength(-35, -38, -33), 3 to Strength(-52, -57, -49))
@@ -132,5 +144,86 @@ class BoardTest {
         DistanceStore(saved).save("a", 2, Strength(-50, -55, -45))
         assertEquals(mapOf(2 to Strength(-50, -55, -45)), DistanceStore(saved).load("a"))
         assertEquals(emptyMap<Int, Strength>(), DistanceStore(saved).load("b"))
+    }
+
+    private fun rfEvent(
+        id: String,
+        hint: String?,
+        state: RfState = RfState.ALERT,
+        status: EventStatus = EventStatus.ACTIVE,
+        review: ReviewStatus = ReviewStatus.UNREVIEWED,
+        band: String = "2.4GHz",
+        reasons: List<String> = emptyList(),
+        updatedAtSec: Long = 100L,
+    ) = RfEvent(
+        eventId = id,
+        status = status,
+        state = state,
+        reviewStatus = review,
+        startedAt = Instant.ofEpochSecond(50L),
+        updatedAt = Instant.ofEpochSecond(updatedAtSec),
+        endedAt = null,
+        durationSeconds = 10.0,
+        anomalyScore = 0.9,
+        bandName = band,
+        sensorIds = listOf("hackrf-pro-01"),
+        locationHint = hint,
+        reasonCodes = reasons,
+        explanation = "HackRF 감지",
+        evidence = emptyList(),
+    )
+
+    @Test fun hackRfEventsSuggestExpectedEsp32BandAndChannel() {
+        val wifi = rfEvent("e-wifi", "2.4GHz ch6 (83%)")
+        val ble = rfEvent("e-ble", "2.4GHz 광대역 FHSS", reasons = listOf("WIDEBAND_FHSS"))
+        val dismissed = rfEvent("e-dis", "2.4GHz ch11 (90%)", review = ReviewStatus.DISMISSED)
+        val closed = rfEvent("e-end", "2.4GHz ch1 (90%)", status = EventStatus.RESOLVED)
+
+        val wifiCue = wifi.suggestedBoardCue()
+        assertEquals(BoardBand.HOTSPOT, wifiCue?.band)
+        assertEquals(6, wifiCue?.channel)
+
+        val bleCue = ble.suggestedBoardCue()
+        assertEquals(BoardBand.BLE, bleCue?.band)
+        assertNull(bleCue?.channel)
+
+        assertNull(dismissed.suggestedBoardCue())
+        assertNull(closed.suggestedBoardCue())
+        assertEquals("e-ble", listOf(dismissed, closed, wifi.copy(state = RfState.WATCH), ble).suggestedBoardCue()?.eventId)
+    }
+
+    @Test fun boardWatchAutoSwitchesBandOnNewCueWithoutFightingManualOverride() {
+        val ctx = ApplicationProvider.getApplicationContext<Context>()
+        ctx.getSharedPreferences("board", Context.MODE_PRIVATE).edit().clear().commit()
+        val watch = BoardWatch(ctx)
+        assertEquals(BoardBand.HOTSPOT, watch.target.band)
+
+        val bleCue = BoardCue("e-ble", BoardBand.BLE, null, "HackRF 제안: 블루투스(BLE) 대역")
+        watch.followCue(bleCue)
+        assertEquals(BoardBand.BLE, watch.target.band)
+        assertEquals(bleCue, watch.cue)
+
+        // 감독관이 수동으로 핫스팟으로 되돌리면 같은 이벤트로 다시 덮어쓰지 않는다.
+        watch.listenTo(BoardBand.HOTSPOT)
+        watch.followCue(bleCue)
+        assertEquals(BoardBand.HOTSPOT, watch.target.band)
+
+        // 새 이벤트가 오면 다시 자동 전환한다.
+        val bleCue2 = BoardCue("e-ble-2", BoardBand.BLE, null, "HackRF 제안: 블루투스(BLE) 대역")
+        watch.followCue(bleCue2)
+        assertEquals(BoardBand.BLE, watch.target.band)
+
+        // 이벤트 종료 시 제안을 비운다.
+        watch.followCue(null)
+        assertNull(watch.cue)
+    }
+
+    @Test fun boardScreenShowsHackRfCueNoticeAndQuickSwitchButton() {
+        val cue = BoardCue("e-ble", BoardBand.BLE, null, "HackRF 제안: 블루투스(BLE) 대역")
+        val panel = Fake(near, band = BoardBand.HOTSPOT, cue = cue)
+        compose.setContent { NyangiTheme { Surface { BoardScreen(panel, {}) } } }
+        compose.onNodeWithText("HackRF 제안: 블루투스(BLE) 대역").assertExists()
+        compose.onNodeWithText("맞추기").performScrollTo().performClick()
+        assertEquals(listOf("BLE"), panel.calls)
     }
 }
