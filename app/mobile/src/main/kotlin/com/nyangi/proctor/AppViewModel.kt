@@ -13,7 +13,9 @@ import com.nyangi.proctor.core.LocationResult
 import com.nyangi.proctor.core.LocationSource
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.PhotoCamera
+import com.nyangi.proctor.core.HeardDevice
 import com.nyangi.proctor.core.Pin
+import com.nyangi.proctor.core.RoomCheck
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SavedRoom
@@ -24,6 +26,7 @@ import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
+import com.nyangi.proctor.data.CheckMemory
 import com.nyangi.proctor.data.ExampleSource
 import com.nyangi.proctor.data.Feed
 import com.nyangi.proctor.data.ModelInfo
@@ -92,6 +95,8 @@ class AppViewModel(
     /** 앱에 넣어 둔 서버 주소. 있으면 주소를 묻지 않고 바로 연결한다. */
     private val builtInServer: String? = null,
     private val clock: () -> Long = System::currentTimeMillis,
+    /** 시험 전에 점검한 것. [meter]와 같은 비밀값을 써야 기기를 알아본다. */
+    private val checks: CheckMemory = CheckMemory(saved, clock),
 ) : ViewModel(), AppActions {
 
     private val _setup = MutableStateFlow(
@@ -183,6 +188,8 @@ class AppViewModel(
 
     override fun chooseRoom(name: RoomName) {
         if (!name.isComplete) return
+        // 다른 교실에서 들리던 신호와는 비교할 수 없다.
+        if (_setup.value.room?.sameAs(name) != true) clearCheck()
         finding?.cancel()
         taking?.cancel()
         // 사진을 남겨 두면 줄과 칸을 바꿀 때 앞 교실의 사진으로 다시 찾게 된다.
@@ -294,9 +301,19 @@ class AppViewModel(
     override fun recheckSurvey() {
         val meter = meter ?: return
         if (_survey.value == null) return
-        val problems = meter.problems()
+        val problems = listen(meter)
         _survey.update { it?.copy(problems = problems) }
-        if (ScanProblem.PERMISSION !in problems && scanning?.isActive != true) scanning = viewModelScope.launch { meter.run() }
+    }
+
+    /** 권한이 있으면 신호를 듣기 시작한다. 재기와 점검이 스캔 하나를 나눠 쓴다. */
+    private fun listen(meter: SignalMeter): Set<ScanProblem> {
+        val problems = meter.problems()
+        val last = scanning
+        if (ScanProblem.PERMISSION !in problems && last?.isActive != true) scanning = viewModelScope.launch {
+            last?.join()
+            meter.run()
+        }
+        return problems
     }
 
     override fun measureStop(stop: Int) {
@@ -315,17 +332,73 @@ class AppViewModel(
             }
             zones[stop] = zone
             val soFar = zones.toMap()
-            val devices = withContext(Dispatchers.Default) { layout.findDevices(now.stops, soFar, clock()) }
+            val before = checks.baseline()
+            val devices = withContext(Dispatchers.Default) { layout.findDevices(now.stops, soFar, clock(), before) }
             _survey.update { it?.copy(measured = soFar.keys, measuring = null, startedAt = null, devices = devices) }
         }
     }
 
     override fun endSurvey() {
         measuring?.cancel()
-        scanning?.cancel()
         zones.clear()
         _survey.value = null
         surveying?.cancel()
+        stopListening()
+    }
+
+    private fun stopListening() {
+        if (_survey.value == null && !checkOpen) scanning?.cancel()
+    }
+
+    private var checkOpen = false
+    private var checking: Job? = null
+    private val _check = MutableStateFlow(remembered())
+    val check: StateFlow<RoomCheck> = _check.asStateFlow()
+
+    private fun remembered() = checks.baseline()?.let { RoomCheck(it.spots, it.at, it.keys.size, unmeasured = SignalKind.entries.toSet() - it.kinds) } ?: RoomCheck()
+
+    override fun openCheck() {
+        val meter = meter ?: return
+        checkOpen = true
+        val problems = listen(meter)
+        // 화면을 열어 둔 채 시간이 지나 지워진 것은 화면에서도 지운다.
+        _check.update { (if (checks.baseline() == null) RoomCheck() else it).copy(problems = problems, measuring = it.measuring, startedAt = it.startedAt) }
+    }
+
+    override fun measureCheck() {
+        if (_check.value.measuring) return
+        openCheck()
+        val meter = meter?.takeIf { scanning?.isActive == true } ?: return
+        _check.update { it.copy(measuring = true, startedAt = clock(), error = null) }
+        checking = viewModelScope.launch {
+            val zone = meter.measure("check")
+            if (zone.unmeasured.containsAll(SignalKind.entries)) {
+                val message = "신호를 재지 못했습니다. 블루투스와 Wi-Fi를 켜고 다시 재 주세요."
+                _check.update { it.copy(measuring = false, startedAt = null, error = message, problems = meter.problems()) }
+                return@launch
+            }
+            val now = checks.add(zone)
+            _check.update { old ->
+                val earlier = if (now.spots > 1) old.devices else emptyList()
+                val heard = zone.devices.map { HeardDevice(it.deviceKey, it.kind == SignalKind.BLE, it.name, it.maxRssiDbm) }
+                val devices = (earlier + heard).groupBy { it.key }.values
+                    .map { same -> same.maxBy { it.strongestDbm }.copy(name = same.firstNotNullOfOrNull { it.name }) }
+                remembered().copy(devices = devices.sortedByDescending { it.strongestDbm }, problems = old.problems)
+            }
+        }
+    }
+
+    override fun closeCheck() {
+        checkOpen = false
+        checking?.cancel()
+        _check.update { it.copy(measuring = false, startedAt = null, error = null) }
+        stopListening()
+    }
+
+    override fun clearCheck() {
+        checking?.cancel()
+        checks.clear()
+        _check.update { RoomCheck(problems = it.problems) }
     }
 
     override fun pinDevice(eventId: String, key: String) {
