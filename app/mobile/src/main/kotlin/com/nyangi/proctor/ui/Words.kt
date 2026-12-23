@@ -14,6 +14,7 @@ import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.SensorStatus
 import com.nyangi.proctor.data.SessionMode
+import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.place.UNKNOWN_PLACE
 import java.math.BigDecimal
@@ -70,10 +71,15 @@ val ModelStatus.word
         ModelStatus.OFFLINE -> "모델 꺼짐"
     }
 
+/** 실제 서버에 이어졌지만 아직 시험이 시작되지 않았다. */
+val MonitorState.beforeExam get() = mode == SourceMode.SERVER && snapshot.session.status == SessionStatus.PREPARING
+
 /** 서버 연결을 한마디로. 두 번째 값은 정상인지 여부다. */
 fun MonitorState.serverWord(): Pair<String, Boolean> = when {
     connection == Connection.LOST -> "서버 끊김" to false
     connection == Connection.CONNECTING -> "서버 연결 중" to false
+    // 서버가 보내는 상태는 센서와 모델이 도는지다. 시작 전에는 둘 다 없는 것이 보통이라 서버 탓으로 말하지 않는다.
+    beforeExam -> "서버 연결됨" to true
     snapshot.system.status == SystemStatus.DEGRADED -> "서버 일부 장애" to false
     snapshot.system.status == SystemStatus.OFFLINE -> "서버 멈춤" to false
     mode == SourceMode.EXAMPLE -> "예시 재생 중" to true
