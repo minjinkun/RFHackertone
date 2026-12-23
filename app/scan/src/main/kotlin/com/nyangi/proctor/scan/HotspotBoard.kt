@@ -68,7 +68,7 @@ sealed interface BoardState {
     data object Outdated : BoardState
 
     /** 들리는 기기가 없다. 기기가 없다는 뜻은 아니다. */
-    data class Searching(val band: BoardBand = BoardBand.HOTSPOT) : BoardState
+    data class Searching(val band: BoardBand = BoardBand.HOTSPOT, /** 들리지만 뺀 기기의 수. 이름이 아직 오지 않은 것도 센다. */ val leftOut: Int = 0) : BoardState
 
     /** 지금 가장 세게 들리는 기기. [BoardTarget.focus]를 정했으면 그 기기다. 폰이 잰 세기와 기준이 달라 위치 계산에 섞지 않는다. */
     data class Hearing(
@@ -130,10 +130,12 @@ class HotspotBoard internal constructor(
     target: BoardTarget,
     private val now: () -> Long,
     private val io: CoroutineDispatcher,
+    /** 핫스팟을 모두 들을 때 가장 센 기기와 경보에서 뺄 이름. null이면 보드가 정한 대로 쓴다. [seen]에서는 빼지 않는다. */
+    private val ignored: ((name: String) -> Boolean)? = null,
     private val onAlarm: (on: Boolean, lateMs: Long) -> Unit = { _, _ -> },
 ) {
-    constructor(context: Context, target: BoardTarget) :
-        this(AndroidBoardUsb(context.applicationContext), target, SystemClock::elapsedRealtime, Dispatchers.IO, { on, late -> Log.i("HotspotBoard", "alarm=$on late=${late}ms") })
+    constructor(context: Context, target: BoardTarget, ignored: ((name: String) -> Boolean)? = null) :
+        this(AndroidBoardUsb(context.applicationContext), target, SystemClock::elapsedRealtime, Dispatchers.IO, ignored, { on, late -> Log.i("HotspotBoard", "alarm=$on late=${late}ms") })
 
     private val running = AtomicBoolean()
     private val _state = MutableStateFlow<BoardState>(BoardState.Unplugged)
@@ -197,6 +199,7 @@ class HotspotBoard internal constructor(
         var sent: BoardTarget? = null
         val clock = BoardClock()
         var counted: Long? = null
+        val loudest = ignored?.let(::LoudestDevice)
         while (true) {
             yield()
             val said = lines.add(buffer, port.read(buffer)).mapNotNull(::boardMessage)
@@ -217,8 +220,12 @@ class HotspotBoard internal constructor(
                     // 하나만 들을 때는 목록 대신 상태가 자주 온다. 새로 들은 것이 없어도 같은 값을 되풀이하므로 센 수로 가린다.
                     val fresh = one.count == null || one.count != counted
                     counted = one.count
-                    if (fresh) one.sightings(want, heardAt - late).let { if (it.isNotEmpty()) _seen.emit(it) }
-                    one.state()?.let {
+                    if (fresh) one.sightings(want, heardAt - late).let {
+                        loudest?.add(it)
+                        if (it.isNotEmpty()) _seen.emit(it)
+                    }
+                    val state = one.state()?.let { if (loudest != null && want.band == BoardBand.HOTSPOT && want.focus == null) loudest.state(heardAt - late, want.alertDbm, _names.value) else it }
+                    state?.let {
                         if (it is BoardState.Hearing && it.alarm != (_state.value as? BoardState.Hearing)?.alarm) onAlarm(it.alarm, late)
                         _state.value = if (it is BoardState.Hearing) it.copy(lateMs = late) else it
                     }

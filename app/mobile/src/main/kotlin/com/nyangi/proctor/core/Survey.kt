@@ -47,24 +47,6 @@ enum class SearchBand(val board: BoardBand?, /** 보드로 찾아볼 수 있는�
 /** 경고 하나를 보고 찾으러 나선 것. */
 data class Search(val eventId: String, val band: SearchBand)
 
-enum class WalkPhase { READY, WALKING, /** 걸은 길 전체로 다시 계산하는 중 */ WORKING, DONE }
-
-/** 멈추지 않고 걸으며 재는 일. 지나갈 곳은 [SurveyState.stops], 지나온 곳은 [SurveyState.measured]다. */
-data class WalkState(
-    /** 꺾이는 곳까지 모두 든 길. */
-    val route: List<GridPoint>,
-    val meters: Double,
-    /** 맨 뒷줄 뒤로 지나갈 수 있는지. */
-    val backOpen: Boolean = true,
-    val phase: WalkPhase = WalkPhase.READY,
-    /** 걸음으로 어림한 감독관의 자리. */
-    val position: GridPoint? = null,
-    val walkedM: Double = 0.0,
-    val steps: Int = 0,
-    /** 신호를 들은 구간의 수. */
-    val spots: Int = 0,
-)
-
 /** ESP32를 꽂은 휴대폰을 들고 교실을 돌며 주변 기기의 위치를 찾는 일의 진행 상태. */
 data class SurveyState(
     /** 잴 지점. 측정 경로의 번호 순서와 같다. */
@@ -80,21 +62,19 @@ data class SurveyState(
     val problem: MeterProblem? = null,
     /** 방금 실패한 이유. 다시 재면 사라진다. */
     val error: String? = null,
-    /** 멈춰서 재는 동안에는 null. */
-    val walk: WalkState? = null,
     val listening: Listening = Listening(),
     /** 경고에서 시작했으면 그 경고. 그 뒤에 이벤트가 닫혀도 남는다. */
     val search: Search? = null,
 ) {
-    /** 재거나 걷거나 계산하는 중. 다른 경고가 와도 대역을 바꾸거나 처음부터 다시 하지 않는다. */
-    val busy get() = measuring != null || walk?.phase == WalkPhase.WALKING || walk?.phase == WalkPhase.WORKING
+    /** 재거나 계산하는 중. 다른 경고가 와도 대역을 바꾸거나 처음부터 다시 하지 않는다. */
+    val busy get() = measuring != null
 
     /** 다음에 갈 지점. 모두 쟀으면 null. */
     val next get() = stops.indices.firstOrNull { it !in measured }
 
     companion object {
-        /** 한 곳에서 이만큼(초) 잰다. */
-        const val SECONDS = 10
+        /** 한 곳에서 이만큼(초) 잰다. 교실에서 받은 기록으로 견주니 5초면 센 핫스팟의 93%가 들렸고 세기는 1dB쯤 달랐다. */
+        const val SECONDS = 5
 
         /** 이보다 적게 재면 위치를 구할 수 없다. */
         const val MIN_STOPS = 3

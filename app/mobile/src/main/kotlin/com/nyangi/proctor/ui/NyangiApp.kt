@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -122,7 +123,9 @@ fun NyangiApp(
     }
     // 이미 잰 것이 있으면 다른 경고를 찾으러 가기 전에 묻는다.
     var replacing by remember { mutableStateOf<RfEvent?>(null) }
-    fun go(event: RfEvent) { actions.searchFor(event); under = null; page = SURVEY }
+    // 잴 곳을 고르는 동안에는 아직 재는 상태가 없다.
+    var planning by remember { mutableStateOf(false) }
+    fun go(event: RfEvent) { planning = true; actions.searchFor(event); under = null; page = SURVEY }
     fun search(event: RfEvent) {
         if (survey == null || survey.measured.isEmpty() && !survey.busy && survey.search?.eventId != event.eventId) return go(event)
         if (survey.busy || survey.search?.eventId == event.eventId) { under = null; page = SURVEY } else replacing = event
@@ -203,14 +206,19 @@ fun NyangiApp(
                 modifier = whole,
             )
             // 앱이 꺼졌다 켜지면 재던 값은 남지 않으므로 감독 화면으로 돌아간다.
-            SURVEY -> if (survey == null || layout == null) LaunchedEffect(Unit) { delay(1_000); close() } else {
+            SURVEY -> if (survey == null || layout == null) Column(whole) {
+                if (planning) {
+                    TopBar("기기 위치 찾기", close)
+                    Hint("잴 곳을 고르는 중입니다", Modifier.padding(horizontal = EdgePadding, vertical = 12.dp))
+                }
+                LaunchedEffect(Unit) { delay(if (planning) 15_000 else 1_000); planning = false; close() }
+            } else {
+                LaunchedEffect(Unit) { planning = false }
                 Column(whole) {
                     val end = { actions.endSurvey(); close() }
-                    val walk = survey.walk
                     // 붙인 결과를 바로 보고, 잘못 붙였으면 그 자리에서 뗀다.
                     val pin = { eventId: String, device: FoundDevice -> actions.pinDevice(eventId, device.key); under = SURVEY; page = eventId }
-                    if (walk != null) WalkScreen(layout, survey, walk, monitor, actions::startWalk, actions::finishWalk, actions::prepareWalk, pin, actions::askForBoard, end, close, Modifier.weight(1f), actions::walkFor, ::go)
-                    else SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::askForBoard, end, close, Modifier.weight(1f), onWalk = { actions.prepareWalk() })
+                    SurveyScreen(layout, survey, monitor, actions::measureStop, pin, actions::askForBoard, end, close, Modifier.weight(1f), onSearch = ::go)
                     if (board != null) BoardBar(board) { page = BOARD_FROM_SURVEY }
                 }
             }

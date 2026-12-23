@@ -133,16 +133,8 @@ interface AppActions {
     /** 보드를 쓰게 해 달라고 다시 묻는다. 재는 화면과 점검 화면이 함께 쓴다. */
     fun askForBoard()
 
-    /** 정해진 길을 걸으며 재는 준비를 한다. 재던 것은 지운다. [backOpen]은 맨 뒷줄 뒤로 지나갈 수 있는지다. */
-    fun prepareWalk(backOpen: Boolean = true) = Unit
-    fun startWalk() = Unit
-    fun finishWalk() = Unit
-
-    /** 경고를 낸 신호를 찾으러 나선다. 보드가 들을 대역을 맞추고 걸을 준비를 한다. 재거나 걷는 중이면 아무것도 바꾸지 않는다. */
+    /** 경고를 낸 신호를 찾으러 나선다. 보드가 들을 대역을 맞추고 잴 곳을 정해 재기 시작한다. 재는 중이면 아무것도 바꾸지 않는다. */
     fun searchFor(event: RfEvent) = Unit
-
-    /** 이 기기([FoundDevice.key]) 하나만 훨씬 자주 들으며 처음부터 다시 걷는다. null이면 모두 듣는다. */
-    fun walkFor(key: String?) = Unit
 
     /** 측정을 끝내고 결과를 지운다. */
     fun endSurvey()

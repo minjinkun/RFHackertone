@@ -40,14 +40,11 @@ interface SignalMeter {
     val problem: Flow<MeterProblem?>
     val listening: StateFlow<Listening>
 
-    /** 걷는 동안 이어서 듣는 것. 받는 동안에는 [listening]이 바뀌지 않는다. */
-    val heard: Flow<List<Heard>>
-
     /** USB 사용을 거절했을 때 다시 묻는다. */
     fun askPermission()
 
-    /** [SurveyState.SECONDS]초 동안 잰다. 보드가 끊겨 제대로 못 들었으면 [ZoneMeasurement.unmeasured]에 모든 신호가 들어 있다. */
-    suspend fun measure(zoneId: String): ZoneMeasurement
+    /** [seconds]초 동안 잰다. 보드가 끊겨 제대로 못 들었으면 [ZoneMeasurement.unmeasured]에 모든 신호가 들어 있다. */
+    suspend fun measure(zoneId: String, seconds: Int = SurveyState.SECONDS): ZoneMeasurement
 
     /** 기기가 스스로 알린 이름. 아직 못 들었거나 숨겼으면 null. */
     fun nameOf(id: String): String?
@@ -58,6 +55,9 @@ interface SignalMeter {
     /** 이 대역의 기기를 모두 듣는다. 대역이 바뀌면 보드가 다시 켜지느라 몇 초 걸린다. */
     fun listenTo(band: BoardBand)
 
+    /** 여러 곳을 돌며 재는 동안에는 HackRF의 제안이 와도 대역을 저절로 바꾸지 않게 붙든다. 놓으면 미룬 것을 따른다. */
+    fun hold(on: Boolean)
+
     /** 점검할 때처럼 핫스팟을 하나도 빼지 않고 모두 듣는다. */
     fun listenToAllHotspots()
 
@@ -66,8 +66,7 @@ interface SignalMeter {
 }
 
 /**
- * 한 자리에서 들은 것을 기기별로 묶는다. 한 번만 들린 것도 쓴다. 전체를 들으면 1.5m를 걷는 동안 대개 한두 번뿐이라,
- * 세 번 넘게 들려야 한다고 하면 가상으로 걸었을 때 약한 기기의 셋 가운데 하나를 못 찾았다.
+ * 한 자리에서 들은 것을 기기별로 묶는다. 한 번만 들린 것도 쓴다. 모두 들으면 5초 동안 약한 기기는 한두 번뿐이다.
  * [interrupted]면 보드가 끊겨 안 들린 것과 못 들은 것을 가릴 수 없다. */
 internal fun zoneOf(zoneId: String, startedAt: Instant, durationMs: Long, heard: List<Heard>, listening: Listening, nameOf: (String) -> String?, interrupted: Boolean = false) =
     ZoneMeasurement(
@@ -102,10 +101,7 @@ private fun Collection<ZoneMeasurement>.couldMiss(): (ZoneMeasurement, String) -
 }
 
 /** 기기 하나마다 계산이 길어서 세게 들린 것만 구한다. */
-private const val MOST_DEVICES = 12
-
-/** 걷는 동안에는 1초마다 다시 구하므로 더 줄인다. 다 걸으면 [MOST_DEVICES]대를 모두 구한다. */
-internal const val MOST_WHILE_WALKING = 4
+private const val MOST_DEVICES = 40
 
 /** 교실 밖일 확률이 이보다 크면 구조도에 놓지 않는다. */
 private const val OUTSIDE = .5
@@ -115,15 +111,15 @@ const val CIRCLE_CHANCE = .8
 
 /**
  * 지점마다 잰 신호로 기기의 위치를 구한다. 세게 들린 순서다. [measured]의 열쇠는 [stops]의 번호다.
- * 시험 전에 점검한 [before]가 있으면 그 뒤에 새로 나타난 기기를 앞에 둔다. 약해도 열두 개에서 밀려나지 않는다.
+ * 시험 전에 점검한 [before]가 있으면 그 뒤에 새로 나타난 기기를 앞에 둔다. 약해도 [MOST_DEVICES]개에서 밀려나지 않는다.
  * 기기가 많으면 오래 걸리므로 화면 스레드에서 부르지 않는다.
  */
-fun ClassroomLayout.findDevices(stops: List<GridPoint>, measured: Map<Int, ZoneMeasurement>, at: Long, before: Baseline? = null, most: Int = MOST_DEVICES): List<FoundDevice> {
+fun ClassroomLayout.findDevices(stops: List<GridPoint>, measured: Map<Int, ZoneMeasurement>, at: Long, before: Baseline? = null): List<FoundDevice> {
     val strongest = measured.values.flatMap { it.devices }.groupBy { it.deviceKey }
         .filterValues { it.size >= SurveyState.MIN_STOPS }
         .mapValues { (key, heard) -> heard.maxOf { it.maxRssiDbm }.let { it to before?.arrivalOf(key, heard.first().kind, it) } }
         .entries.sortedWith(compareBy<Map.Entry<String, Pair<Int, Arrival?>>> { it.value.second != Arrival.NEW }.thenByDescending { it.value.first })
-        .take(most).associate { it.key to it.value }
+        .take(MOST_DEVICES).associate { it.key to it.value }
     if (strongest.isEmpty()) return emptyList()
 
     val room = withScale()

@@ -161,7 +161,7 @@ fun MonitorScreen(
                 }
             }
             val canWalk = layout != null && layout.desks.any { it.found }
-            // 보드로 들을 수 없는 신호를 찾으러 걷게 하지 않는다.
+            // 보드로 들을 수 없는 신호를 재러 가게 하지 않는다.
             val worthWalking = canWalk && (survey != null || !unknown || lead.searchBand.canHear)
             // 재러 가기로 했으면 그 일만 남긴다. 숨기면 확인함이 다시 나온다.
             if (measuring) {
@@ -182,7 +182,7 @@ fun MonitorScreen(
                     RecentBars(lead, monitor, Modifier.weight(1f).height(if (short) 28.dp else 40.dp))
                 }
                 if (worthWalking) TextButton({ if (survey != null) onSurvey(null) else measuring = true }, Modifier.heightIn(min = 48.dp)) {
-                    Text(if (survey?.walk != null) "걸으면서 재기" else if (survey != null) "재기 ${survey.measured.size}/${survey.stops.size}" else "측정 경로", style = MaterialTheme.typography.labelLarge)
+                    Text(if (survey != null) "재기 ${survey.measured.size}/${survey.stops.size}" else "측정 경로", style = MaterialTheme.typography.labelLarge)
                 }
             }
 

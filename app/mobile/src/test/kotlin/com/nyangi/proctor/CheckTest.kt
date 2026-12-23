@@ -128,10 +128,10 @@ class CheckTest {
     }
 
     @Test
-    fun `점검하지 않으면 새 기기라고 하지 않고, 점검하면 약한 새 기기도 열두 개에 든다`() {
-        val crowd = List(20) { "공유기 $it" }
+    fun `점검하지 않으면 새 기기라고 하지 않고, 점검하면 약한 새 기기도 마흔 개에 든다`() {
+        val crowd = List(50) { "공유기 $it" }
         val zones = (0..2).associateWith { i ->
-            zone(crowd.mapIndexed { n, key -> heard(key, GridPoint(3f, 3f), stops[i], power = -30.0 - n) } + heard("핫스팟", GridPoint(3f, 3f), stops[i], power = -55.0))
+            zone(crowd.mapIndexed { n, key -> heard(key, GridPoint(3f, 3f), stops[i], power = -30.0 - n / 2.0) } + heard("핫스팟", GridPoint(3f, 3f), stops[i], power = -55.0))
         }
         val plain = room.findDevices(stops, zones, 0)
         assertTrue(plain.all { it.arrival == null } && plain.none { it.key == "핫스팟" })
@@ -139,7 +139,7 @@ class CheckTest {
         val memory = CheckMemory(prefs) { time }
         val before = memory.add(zone(crowd.map { reading(it, -40.0) }))
         val found = room.findDevices(stops, zones, 0, before)
-        assertEquals(12, found.size)
+        assertEquals(40, found.size)
         assertEquals("핫스팟" to Arrival.NEW, found.first().let { it.key to it.arrival })
     }
 

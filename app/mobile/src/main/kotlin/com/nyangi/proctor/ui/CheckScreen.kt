@@ -44,7 +44,6 @@ import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.HeardDevice
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.RoomCheck
-import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.SessionStatus
 import kotlinx.coroutines.delay
 
@@ -56,7 +55,7 @@ fun checkSpot(index: Int) = when (index) {
 }
 
 /** 시간이 지난 뒤 다시 재면 앞의 것이 지워지므로 이어서 재게 하지 않는다. 재는 데 걸리는 시간만큼 일찍 끊는다. */
-fun RoomCheck.canAdd(now: Long) = at != null && now - at in 0..RoomCheck.ADD_WITHIN_MS - SurveyState.SECONDS * 1000
+fun RoomCheck.canAdd(now: Long) = at != null && now - at in 0..RoomCheck.ADD_WITHIN_MS - RoomCheck.SECONDS * 1000
 
 /** 다음에 잴 곳. 다 쟀거나 이어서 잴 수 없으면 null. */
 fun RoomCheck.next(now: Long): Int? = when {
@@ -145,7 +144,7 @@ fun CheckScreen(
             ReadoutRow(readout, listOf(readout.big, readout.side, readout.request).filter(String::isNotEmpty).joinToString(" "), elapsed.takeIf { check.measuring }, now = false)
             Hint(check.guide(next, elapsed), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp), if (check.error != null) Bright else Dim)
         }
-        MeasureLine(check.measuring, elapsed)
+        MeasureLine(check.measuring, elapsed, RoomCheck.SECONDS)
         // 재는 중에 잠깐 끊긴 것은 다 잰 뒤에 다시 재라고 알린다.
         if (check.problem != null && !check.measuring) {
             if (check.done) Hint("앞서 점검한 신호 ${check.count}개는 그대로 기억하고 있습니다", Modifier.padding(start = EdgePadding, end = EdgePadding, top = 12.dp))
@@ -191,7 +190,7 @@ fun CheckScreen(
 }
 
 private fun RoomCheck.guide(next: Int?, elapsed: Long): String = when {
-    measuring -> if (elapsed < SurveyState.SECONDS) STAND_STILL else "들은 신호를 기억하는 중입니다"
+    measuring -> if (elapsed < RoomCheck.SECONDS) standStill(RoomCheck.SECONDS) else "들은 신호를 기억하는 중입니다"
     problem != null -> "풀리면 바로 잴 수 있습니다"
     error != null -> error
     next == null -> summary() + if (spots < RoomCheck.GOOD_SPOTS) ". ${RoomCheck.GOOD_SPOTS}곳을 모두 재야 원래 있던 신호를 덜 놓칩니다" else ""

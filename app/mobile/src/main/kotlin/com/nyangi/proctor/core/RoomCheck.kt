@@ -48,6 +48,9 @@ data class RoomCheck(
         /** 이 시간(ms)이 지난 뒤 다시 재면 앞의 것에 더하지 않고 새로 점검한다. */
         const val ADD_WITHIN_MS = 10 * 60_000L
 
+        /** 한 곳에서 이만큼(초) 잰다. 짧게 재면 원래 있던 공유기를 놓쳐 나중에 새로 나타난 것이 된다. */
+        const val SECONDS = 10
+
         /** 이 시간(ms)이 지나면 다른 시험으로 보고 지운다. */
         const val KEEP_MS = 6 * 3_600_000L
     }
