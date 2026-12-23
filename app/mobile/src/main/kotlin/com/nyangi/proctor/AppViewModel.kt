@@ -35,13 +35,18 @@ import com.nyangi.proctor.data.RoomShare
 import com.nyangi.proctor.data.SCHEMA_VERSION
 import com.nyangi.proctor.data.ServerSource
 import com.nyangi.proctor.data.SessionInfo
+import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.Snapshot
 import com.nyangi.proctor.data.Summary
 import com.nyangi.proctor.data.SystemInfo
 import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.data.exampleScale
+import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.data.serverUrl
 import com.nyangi.proctor.place.resolvePlaces
+import com.nyangi.proctor.scan.ScanProblem
+import com.nyangi.proctor.scan.SignalKind
+import com.nyangi.proctor.scan.ZoneMeasurement
 import java.io.File
 import java.io.IOException
 import java.time.Instant
@@ -57,6 +62,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -66,6 +72,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
@@ -77,6 +84,7 @@ class AppViewModel(
     private val readExample: (String) -> String,
     /** 휴대폰 하나로 위치를 찾는 방식이 정해지면 여기에 넣는다. */
     private val phoneLocation: LocationSource? = null,
+    private val meter: SignalMeter? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel(), AppActions {
 
@@ -250,10 +258,61 @@ class AppViewModel(
     private val _survey = MutableStateFlow<SurveyState?>(null)
     val survey: StateFlow<SurveyState?> = _survey.asStateFlow()
 
-    override fun startSurvey(stops: List<GridPoint>) = Unit
-    override fun measureStop(stop: Int) = Unit
-    override fun recheckSurvey() = Unit
-    override fun endSurvey() = Unit
+    /** 지점 번호마다 잰 값. */
+    private val zones = HashMap<Int, ZoneMeasurement>()
+    private var surveying: Job? = null
+    private var scanning: Job? = null
+    private var measuring: Job? = null
+
+    override fun startSurvey(stops: List<GridPoint>) {
+        endSurvey()
+        val layout = _setup.value.layout ?: return
+        if (meter == null || stops.size < SurveyState.MIN_STOPS) return
+        _survey.value = SurveyState(stops)
+        recheckSurvey()
+        // 지점의 번호와 좌표는 이 구조도의 것이다. 구조도가 바뀌면 이어서 잴 수 없다.
+        surveying = viewModelScope.launch {
+            _setup.first { it.layout != layout }
+            endSurvey()
+        }
+    }
+
+    override fun recheckSurvey() {
+        val meter = meter ?: return
+        if (_survey.value == null) return
+        val problems = meter.problems()
+        _survey.update { it?.copy(problems = problems) }
+        if (ScanProblem.PERMISSION !in problems && scanning?.isActive != true) scanning = viewModelScope.launch { meter.run() }
+    }
+
+    override fun measureStop(stop: Int) {
+        val now = _survey.value ?: return
+        if (stop !in now.stops.indices || now.measuring != null) return
+        recheckSurvey()
+        val meter = meter?.takeIf { scanning?.isActive == true } ?: return
+        val layout = _setup.value.layout ?: return
+        _survey.update { it?.copy(measuring = stop, startedAt = clock(), error = null) }
+        measuring = viewModelScope.launch {
+            val zone = meter.measure("$stop")
+            if (zone.unmeasured.containsAll(SignalKind.entries)) {
+                val message = "신호를 재지 못했습니다. 블루투스와 Wi-Fi를 켜고 다시 재 주세요."
+                _survey.update { it?.copy(measuring = null, startedAt = null, error = message, problems = meter.problems()) }
+                return@launch
+            }
+            zones[stop] = zone
+            val soFar = zones.toMap()
+            val devices = withContext(Dispatchers.Default) { layout.findDevices(now.stops, soFar, clock()) }
+            _survey.update { it?.copy(measured = soFar.keys, measuring = null, startedAt = null, devices = devices) }
+        }
+    }
+
+    override fun endSurvey() {
+        measuring?.cancel()
+        scanning?.cancel()
+        zones.clear()
+        _survey.value = null
+        surveying?.cancel()
+    }
 
     override fun useExample() {
         saved.edit { remove(SERVER) }
