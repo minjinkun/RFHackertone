@@ -1,16 +1,42 @@
 package com.nyangi.proctor.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.AdaptiveIconDrawable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
+import androidx.compose.ui.test.performClick
+import androidx.core.graphics.createBitmap
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.nyangi.proctor.R
+import com.nyangi.proctor.core.AppActions
+import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
+import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
+import com.nyangi.proctor.core.SourceMode
+import com.nyangi.proctor.data.Evidence
+import com.nyangi.proctor.data.ReviewAction
+import com.nyangi.proctor.data.ReviewStatus
+import com.nyangi.proctor.data.RfState
+import java.io.File
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
 /** 휴대폰 없이 화면을 그려 mobile/build/screens에 PNG로 저장한다. */
@@ -20,14 +46,218 @@ class ScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun shoot(name: String, monitor: MonitorState?, layout: ClassroomLayout? = Samples.small) {
-        compose.setContent { NyangiApp(SetupState(layout = layout), monitor, Samples.NoActions) {} }
+    /** 앱을 띄우고 [taps]의 글자를 차례로 누른 뒤 찍는다. */
+    private fun shoot(name: String, monitor: MonitorState?, layout: ClassroomLayout? = Samples.small, vararg taps: String) =
+        shoot(name, monitor, SetupState(layout = layout), *taps)
+
+    private fun shoot(name: String, monitor: MonitorState?, setup: SetupState, vararg taps: String) {
+        compose.setContent {
+            NyangiApp(setup, monitor, Samples.NoActions) { Box(it.background(Color(0xFF6B7A80))) }
+        }
+        for (tap in taps) compose.onNodeWithText(tap).performClick()
         compose.onRoot().captureRoboImage("build/screens/$name.png")
     }
 
+    private val empty = Samples.quiet.run {
+        copy(
+            snapshot = snapshot.copy(
+                sensors = emptyList(),
+                recentEvents = emptyList(),
+                scoreHistory = emptyList(),
+                session = snapshot.session.copy(displayName = ""),
+            ),
+            mode = SourceMode.SERVER,
+            connection = Connection.LOST,
+            lastReceivedAt = null,
+            error = "서버에 연결할 수 없습니다. 주소와 와이파이를 확인해 주세요.",
+        )
+    }
+
+    /** 팀 서버가 실제로 보내는 모양. 센서마다 이벤트가 따로 있고 근거와 센서 위치가 없다. */
+    private val real = Samples.alert.run {
+        val event = snapshot.activeEvents.single()
+        val events = listOf("sensor-01" to "wifi-2g", "sensor-02" to "wifi-2g", "sensor-01" to "ble").mapIndexed { i, (sensor, band) ->
+            event.copy(
+                eventId = "real-$i",
+                sensorIds = listOf(sensor),
+                bandName = band,
+                evidence = emptyList(),
+                locationHint = null,
+                explanation = "$band 대역에서 평소와 다른 신호가 관측됨 (주요 특징: 평균 세기 증가, 짧은 간격으로 반복, 점유 시간 증가)",
+            )
+        }
+        copy(
+            snapshot = snapshot.copy(
+                activeEvents = events,
+                sensors = snapshot.sensors.map { it.copy(displayName = it.sensorId, location = null) },
+            ),
+            places = events.associate { it.eventId to places.values.single() },
+            mode = SourceMode.SERVER,
+        )
+    }
+
+    /** 위치 팀 결과가 붙기 전에 모델 팀 코드가 보내는 모양. 대역마다 이벤트 하나이고 자리를 모른다. */
+    private val unknown = Samples.alert.run {
+        val ids = snapshot.sensors.map { it.sensorId }
+        fun event(id: String, band: String, state: RfState, seconds: Double, ids: List<String>) = snapshot.activeEvents.single().copy(
+            eventId = id,
+            state = state,
+            bandName = band,
+            sensorIds = ids,
+            durationSeconds = seconds,
+            locationHint = null,
+            reasonCodes = listOf("PERSISTENT_SIGNAL", "MULTI_SENSOR_CORROBORATION"),
+            explanation = "센서 ${ids.size}개에서 $band 대역의 이상징후를 관찰 중입니다.",
+            evidence = listOf(
+                Evidence("경고 단계 센서 수", JsonPrimitive(ids.size), null, "count"),
+                Evidence("sensor-01 대역 점유율", JsonPrimitive(0.3137), JsonPrimitive(0.0412), "ratio"),
+                Evidence("sensor-02 평균 신호 세기", JsonPrimitive(-45.237), JsonPrimitive(-78.91), "dBm"),
+                Evidence("sensor-03 평균 송신 시간", JsonPrimitive(18.42), JsonPrimitive(2.4), "ms"),
+            ).take(ids.size + 1),
+        )
+        val events = listOf(
+            event("6f1c2d3e-8a7b-5c4d-9e0f-1a2b3c4d5e6f", "wifi-2g", RfState.ALERT, 9.0, ids),
+            event("0b9a8c7d-6e5f-5a4b-8c3d-2e1f0a9b8c7d", "ble", RfState.WATCH, 4.0, ids.take(1)),
+        )
+        copy(
+            snapshot = snapshot.copy(
+                activeEvents = events,
+                recentEvents = snapshot.recentEvents.map { it.copy(locationHint = null) },
+                sensors = snapshot.sensors.map { it.copy(displayName = it.sensorId, location = null) },
+            ),
+            places = (events + snapshot.recentEvents).associate { it.eventId to Place("위치 모름") },
+            mode = SourceMode.SERVER,
+        )
+    }
+
+    private val unknownOne = unknown.run { copy(snapshot = snapshot.copy(activeEvents = snapshot.activeEvents.drop(1).map { it.copy(bandName = "wifi-2g") })) }
+
+    /** 끊긴 뒤에는 센서 시각도 마지막 수신보다 늦을 수 없다. */
+    private val cut = Samples.disconnected.run {
+        val gap = (now - lastReceivedAt!!) / 1000
+        copy(
+            snapshot = snapshot.copy(
+                sensors = snapshot.sensors.map { it.copy(lastSeenAt = it.lastSeenAt?.minusSeconds(gap)) },
+                scoreHistory = snapshot.scoreHistory.map { it.copy(timestamp = it.timestamp.minusSeconds(gap)) },
+            ),
+        )
+    }
+
+    @Test fun small_quiet() = shoot("monitor-12-quiet", Samples.quiet)
+    @Test fun small_alert() = shoot("monitor-12-alert", Samples.alert)
+    @Test fun small_zoneOnly() = shoot("monitor-12-zoneOnly", Samples.zoneOnly)
+    @Test fun small_trackingLost() = shoot("monitor-12-trackingLost", Samples.trackingLost)
+    @Test fun small_busy() = shoot("monitor-12-busy", Samples.busy)
+    @Test fun small_disconnected() = shoot("monitor-12-disconnected", Samples.disconnected)
+
+    @Test fun large_quiet() = shoot("monitor-48-quiet", Samples.quiet, Samples.large)
+    @Test fun large_alert() = shoot("monitor-48-alert", Samples.alert, Samples.large)
+    @Test fun large_zoneOnly() = shoot("monitor-48-zoneOnly", Samples.zoneOnly, Samples.large)
+    @Test fun large_trackingLost() = shoot("monitor-48-trackingLost", Samples.trackingLost, Samples.large)
+    @Test fun large_busy() = shoot("monitor-48-busy", Samples.busy, Samples.large)
+    @Test fun large_disconnected() = shoot("monitor-48-disconnected", Samples.disconnected, Samples.large)
+
+    @Test fun real_together() = shoot("monitor-real", real)
+    @Test fun real_detail() = shoot("event-real", real, Samples.small, "B3 부근 확인 필요")
+    /** 작은 휴대폰. */
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_busy() = shoot("tiny-busy", Samples.busy, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_unknown() = shoot("tiny-unknown", unknown, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_room() = shoot("tiny-room", null, Samples.large, "교실", "좌석 수")
+    @Test @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun tiny_event() = shoot("tiny-event", unknown, Samples.small, "센서 3개 감지, 확인 필요")
+
+    /** 갤럭시 S처럼 폭이 좁은 휴대폰. */
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun narrow_alert() = shoot("narrow-alert", Samples.alert, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun narrow_busy() = shoot("narrow-busy", Samples.busy, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun narrow_unknown() = shoot("narrow-unknown", unknown, Samples.large)
+    @Test @Config(qualifiers = "w360dp-h780dp-480dpi")
+    fun narrow_unknown_one() = shoot("narrow-unknown-one", unknownOne)
+
+    /** 휴대폰 설정에서 글자를 1.5배로 키웠을 때. */
+    private fun big(name: String, monitor: MonitorState?, layout: ClassroomLayout?, vararg taps: String) {
+        RuntimeEnvironment.setFontScale(1.5f)
+        shoot(name, monitor, layout, *taps)
+    }
+    @Test fun big_busy() = big("big-busy", Samples.busy, Samples.large)
+    @Test fun big_unknown() = big("big-unknown", unknown, Samples.small)
+    @Test fun big_event() = big("big-event", Samples.busy, Samples.small, "A4 부근")
+    @Test fun big_room() = big("big-room", null, Samples.large, "교실", "좌석 수")
+    @Test fun big_sensors() = big("big-sensors", Samples.disconnected, Samples.small, "센서")
+    @Test fun big_start() = big("big-start", null, null)
+
+    /** 확인함을 누른 직후. */
     @Test
-    fun alert() = shoot("alert", Samples.alert)
+    fun marked() {
+        var monitor by mutableStateOf(Samples.alert)
+        val actions = object : AppActions by Samples.NoActions {
+            override fun review(eventId: String, action: ReviewAction) {
+                val status = if (action == ReviewAction.RESET) ReviewStatus.UNREVIEWED else ReviewStatus.ACKNOWLEDGED
+                monitor = monitor.copy(snapshot = monitor.snapshot.run { copy(activeEvents = activeEvents.map { it.copy(reviewStatus = status) }) })
+            }
+        }
+        compose.setContent { NyangiApp(SetupState(layout = Samples.small), monitor, actions) { Box(it) } }
+        compose.onNodeWithText("확인함").performClick()
+        compose.onRoot().captureRoboImage("build/screens/monitor-marked.png")
+        compose.onNodeWithText("되돌리기").performClick()
+        compose.onNodeWithText("B3 부근 확인 필요").assertExists()
+        compose.onNodeWithText("되돌리기").assertDoesNotExist()
+        compose.onNodeWithText("확인함").performClick()
+        compose.waitForIdle()
+        compose.mainClock.advanceTimeBy(7_000)
+        compose.onNodeWithText("되돌리기").assertDoesNotExist()
+    }
+
+    @Test fun unknown_place() = shoot("monitor-unknown", unknown)
+    @Test fun unknown_place_large() = shoot("monitor-48-unknown", unknown, Samples.large)
+    @Test fun unknown_one_sensor() = shoot("monitor-unknown-one", unknownOne)
+    @Test fun unknown_detail() = shoot("event-unknown", unknown, Samples.small, "센서 3개 감지, 확인 필요")
+    @Test
+    @Config(qualifiers = "w411dp-h1500dp-420dpi")
+    fun unknown_detail_whole() = shoot("event-unknown-whole", unknown, Samples.small, "센서 3개 감지, 확인 필요")
+    @Test fun unknown_records() = shoot("records-unknown", unknown, Samples.small, "기록")
+    @Test fun nothing_yet() = shoot("monitor-nothing", empty)
+    @Test fun no_layout() = shoot("monitor-no-layout", Samples.alert, null, "감독")
+
+    @Test fun event_alert() = shoot("event-alert", Samples.alert, Samples.small, "B3 부근 확인 필요")
+    @Test fun event_lost() = shoot("event-trackingLost", Samples.trackingLost, Samples.large, "B3 부근 확인 필요")
+    @Test fun event_reviewed() = shoot("event-reviewed", Samples.busy, Samples.small, "A4 부근")
+    @Test fun sensors_alert() = shoot("sensors-alert", Samples.alert, Samples.small, "센서")
+    @Test fun sensors_busy() = shoot("sensors-busy", Samples.busy, Samples.small, "센서")
+    @Test fun sensors_disconnected() = shoot("sensors-disconnected", cut, Samples.small, "센서")
+    @Test fun records() = shoot("records", Samples.quiet, Samples.small, "기록")
+    @Test fun records_detail() = shoot("records-detail", Samples.quiet, Samples.small, "기록", "교실 앞쪽")
+    @Test fun choose_source() = shoot("connection-start", null)
+
+    /** 휴대폰이 아이콘을 읽는 방법 그대로 불러와 그린다. */
+    @Test
+    fun app_icon() {
+        val icon = RuntimeEnvironment.getApplication().getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+        val bitmap = createBitmap(432, 432)
+        icon.setBounds(0, 0, 432, 432)
+        icon.draw(Canvas(bitmap))
+        File("build/screens").mkdirs()
+        File("build/screens/app-icon.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    @Test fun room_start() = shoot("room-start", null, null)
+    @Test fun room_edit() = shoot("room-edit-gaps", null, Samples.withGaps, "교실")
+    @Test fun room_seats() = shoot("room-edit-seats", null, Samples.longDesks, "교실", "좌석 수")
+    @Test fun room_aisles() = shoot("room-edit-aisles", null, Samples.large, "교실", "통로")
+    @Test fun room_scale() = shoot("room-scale", null, Samples.small, "교실", "책상 위치 (선택)")
+
+    private val photos = List(2) { CapturedPhoto("build/none-$it.jpg", FloatArray(9), 70f) }
 
     @Test
-    fun quiet() = shoot("quiet", Samples.quiet)
+    @Config(qualifiers = "w891dp-h411dp-land-420dpi")
+    fun camera() = shoot("room-camera", null, SetupState(photos), "교실 사진으로 만들기")
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land-420dpi")
+    fun camera_working() = shoot("room-camera-working", null, SetupState(photos, working = true), "교실 사진으로 만들기")
 }
