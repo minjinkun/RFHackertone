@@ -1,8 +1,8 @@
 # C → A 입력 호환성 및 데이터 저장 위치
 
-**결론** · 순정 Android 수신 폰 1대로 C가 시각·센서·세션 정보를 만들고 관측된 RSSI를 집계할 수 있다. 하지만 [A PR #1](https://github.com/minjinkun/RFHackertone/pull/1)이 요구하는 9개 특징을 다 채운 실측 행은 만들 수 없다. B에도 C의 학습 행을 수집하는 API가 없다. 아래의 BLE 입력안은 미승인 상태다.
+**현재 확인한 범위** · [공개 실측 전력 행렬](preprocessing/public_rf/README.md)은 기존 입력 1.0으로 전처리해 B에 저장할 수 있다. Android 폰 기본 BLE·Wi-Fi 스캔으로는 이 9개를 전부 측정할 수 없다. 아래 BLE 제안은 미승인 상태다.
 
-2026-12-23 확인 기준은 [A 입력 계약 afe9b21](https://github.com/minjinkun/RFHackertone/blob/afe9b21/docs/MODEL_INPUT_CONTRACT.md), [스키마](https://github.com/minjinkun/RFHackertone/blob/afe9b21/contracts/model.feature-window.schema.json), [실제 로더](https://github.com/minjinkun/RFHackertone/blob/afe9b21/src/rfhackertone/model/dataset.py#L74-L216), [B 브랜치 eba8c78](https://github.com/minjinkun/RFHackertone/tree/eba8c78/backend)다. 조회 시점에 B의 별도 PR은 없었다. C 브랜치에서는 공동 계약과 A·B 코드를 변경하지 않았다.
+2026-12-23 기준 [A PR #1](https://github.com/minjinkun/RFHackertone/pull/1)의 [입력 계약](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/docs/MODEL_INPUT_CONTRACT.md), [스키마](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/contracts/model.feature-window.schema.json), [로더](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/src/rfhackertone/model/dataset.py)와 [B의 학습 API](https://github.com/minjinkun/RFHackertone/blob/f89e436/backend/TRAINING_API.md)를 확인했다. C 브랜치에서는 공동 계약과 A·B 코드를 변경하지 않았다.
 
 ## 1. C가 맞출 수 있는 구조
 
@@ -39,15 +39,15 @@ UTF-8 JSONL 한 줄은 센서 하나·대역 하나·시간 창 하나다. 아�
 
 | 구간 | 경로 및 책임 |
 |---|---|
-| C 수집·보관 **제안** | 폰 앱 전용 저장소에 세션별 관측·수집 상태·manifest를 둔다. 참여자가 동의한 실험에서 식별 정보를 제거한 자료는 전처리용 PC에서 Git 저장소 밖의 `data/c/<session_id>/`에 모은다. 원본은 Git과 B DB에 넣지 않는다. |
-| C → A | [A의 파일 입력](https://github.com/minjinkun/RFHackertone/blob/afe9b21/docs/MODEL_DESIGN.md#L5-L23)은 개발용 `data/dev.jsonl`, 이후 별도 최종 평가용 `data/test.jsonl`, 단일 세션 재생용 `data/replay.jsonl`을 예로 든다. 경로는 CLI 인자로 지정한다. 승인된 특징만 전달한다. `pooled`는 센서·대역마다 수집한 정상 기준 단계들을 함께 쓰는 학습 옵션이다. |
-| C → A 실시간 | [`rf-model send <모델파일> -`](https://github.com/minjinkun/RFHackertone/blob/afe9b21/src/rfhackertone/model/cli.py#L93-L126)는 시간순 JSONL을 표준 입력으로 읽는다. 파일·표준 입력 모두 실행당 한 세션만 허용한다. 같은 시각의 센서는 연달아 쓴다. 폰에서 A 프로세스로 전달하는 전송 수단은 별도 합의가 필요하다. |
-| A → B | [`rf-model send`](https://github.com/minjinkun/RFHackertone/blob/afe9b21/src/rfhackertone/model/delivery.py#L50-L132)는 B의 `RF_EVENT_SOURCE=model`을 확인하고 `PUT /internal/v1/session`으로 세션을 등록한다. 점수는 `POST /internal/v1/predictions`, 이벤트는 `POST /internal/v1/messages`로 보낸다. `--end-session`이면 마지막 이벤트를 닫고 세션을 종료한다. |
-| C·B → E | [`POST /api/v1/location/observations`](https://github.com/minjinkun/RFHackertone/blob/eba8c78/backend/rf_backend/location.py#L42-L79)는 현재 세션에 등록된 이벤트·대역에 맞는 위치용 RSSI와 보정값을 받는다. E가 `GET /internal/v1/location/observations?after=0`으로 읽는다. 일반 수집 로그나 A 학습 행을 넣는 곳이 아니다. |
+| C 원본 | 공개 측정 파일은 Git 외부 캐시에 보관한다. B에는 출처 URL, SHA-256, 센서 정보와 전처리 설정을 남긴다. 폰 실험의 임시 기기 키와 광고 내용은 업로드하지 않는다. |
+| C → B 학습 저장 | B와 같은 컴퓨터에서 `/internal/v1/training` 아래 `PUT /sessions`, `PUT /sensors`, `POST /windows` 순으로 요청한다. 실측 출처는 `REAL`이다. 시험실 정답이 없는 공개 로그는 `LIVE/UNKNOWN`으로 보관한다. |
+| B → A 재생 | `POST /datasets`에 정확한 세션 목록과 `REAL`, `LIVE`, `UNKNOWN` 필터를 준다. `GET /datasets/{name}/{version}/export` 해시를 확인하고 A의 로더로 원래 행과 대조한다. 기본 학습 필터에는 미확인 행이 들어가지 않는다. |
+| C → A | [A의 파일 입력](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/docs/MODEL_DESIGN.md#L5-L23)은 개발용 `data/dev.jsonl`, 이후 별도 최종 평가용 `data/test.jsonl`, 단일 세션 재생용 `data/replay.jsonl`을 예로 든다. 경로는 CLI 인자로 지정한다. 승인된 특징만 전달한다. `pooled`는 센서·대역마다 수집한 정상 기준 단계들을 함께 쓰는 학습 옵션이다. |
+| C → A 실시간 | [`rf-model send <모델파일> -`](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/src/rfhackertone/model/cli.py#L93-L126)는 시간순 JSONL을 표준 입력으로 읽는다. 파일·표준 입력 모두 실행당 한 세션만 허용한다. 같은 시각의 센서는 연달아 쓴다. 폰에서 A 프로세스로 전달하는 전송 수단은 별도 합의가 필요하다. |
+| A → B | [`rf-model send`](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/src/rfhackertone/model/delivery.py#L50-L132)는 B의 `RF_EVENT_SOURCE=model`을 확인하고 `PUT /internal/v1/session`으로 세션을 등록한다. 점수는 `POST /internal/v1/predictions`, 이벤트는 `POST /internal/v1/messages`로 보낸다. `--end-session`이면 마지막 이벤트를 닫고 세션을 종료한다. |
+| C·B → E | [`POST /api/v1/location/observations`](https://github.com/minjinkun/RFHackertone/blob/f89e436/backend/rf_backend/location.py#L42-L79)는 현재 세션에 등록된 이벤트·대역에 맞는 위치용 RSSI와 보정값을 받는다. E가 `GET /internal/v1/location/observations?after=0`으로 읽는다. 일반 수집 로그나 A 학습 행을 넣는 곳이 아니다. |
 
-**B 저장 방식** · [설정](https://github.com/minjinkun/RFHackertone/blob/eba8c78/backend/rf_backend/config.py#L12-L46)의 기본값은 서버의 `backend/data/rf.sqlite3`다. `RF_DB_PATH`로 바꿀 수 있고 `--demo`는 `:memory:`를 사용한다. [Service](https://github.com/minjinkun/RFHackertone/blob/eba8c78/backend/rf_backend/service.py#L41-L94)가 SQLite 연결 하나를 열고 위치 저장소도 이를 공유한다. 별도 DB 연결 풀은 없다. [scores 보관](https://github.com/minjinkun/RFHackertone/blob/eba8c78/backend/rf_backend/service.py#L395-L417)은 기본 세션·센서·대역별 최근 300개 점수로 제한된다. 학습 데이터셋을 복원할 수 없다.
-
-**연동 확인** · 위 두 커밋을 분리해서 합성 데이터로 검사했다. A에서 유효한 특징 행을 B의 예측·메시지·위치 관측 API에 직접 보내면 세 경로 모두 HTTP 400이다. 합성 1.0 특징 16개 창을 A의 `rf-model send`에 파일과 표준 입력으로 각각 넣었다. B의 임시 DB마다 점수 16건과 이벤트 1건, 위치 관측 0건이 남았다. 안드로이드 실측이나 탐지 성능 검증은 포함하지 않았다.
+[B 서버 설정](https://github.com/minjinkun/RFHackertone/blob/f89e436/backend/rf_backend/config.py)은 학습 DB `backend/data/rf_training.sqlite3`와 운영 DB `backend/data/rf.sqlite3`를 분리한다. 각각 `RF_TRAINING_DB_PATH`와 `RF_DB_PATH`로 설정한다. 재생용 9개 특징은 학습 DB에 남고 A의 실시간 점수·이벤트는 운영 DB에 저장된다. `--demo`의 학습 DB는 임시 파일이다.
 
 ## 4. A와 협의할 BLE 전용 입력안
 
@@ -64,12 +64,6 @@ UTF-8 JSONL 한 줄은 센서 하나·대역 하나·시간 창 하나다. 아�
 | 5 | `strongest_id_median_dbm` | 키별 중앙값 중 최댓값, dBm |
 | 6 | `id_rssi_iqr_db` | 키별 중앙값의 Q75−Q25, dB. 정렬 후 (n−1)q 위치에서 선형 보간. 키 1개면 0 |
 
-앞 1초에 X −80, Y −60 dBm, 뒤 1초에 X −78 dBm을 받은 합성 예시다. 키별 중앙값은 −79와 −60이다.
-
-```json
-{"schema_version":"2.0","sample_id":"demo01-phone01-ble-000000","timestamp":"2026-12-23T03:00:00.000Z","sensor_id":"phone01","window_seconds":2.0,"band":{"name":"ble-adv","start_mhz":2400.0,"end_mhz":2483.5},"features":{"observation_count":3,"observed_id_count":2,"repeat_id_count":1,"median_id_rssi_dbm":-69.5,"strongest_id_median_dbm":-60.0,"id_rssi_iqr_db":9.5},"collection":{"session_id":"demo01","phase":"LIVE","scenario":null,"ground_truth":"UNKNOWN"}}
-```
-
 - 기존 `collection` 열거형을 유지한다. `phase`, `scenario`, `ground_truth`, 품질 판정, 이름, 위치 라벨은 특징 벡터에서 제외한다.
 - 필드 추가, 미지원 버전, 중복 ID, 비유한 수, 잘못된 대역·시각·개수 관계는 거절한다. 같은 ID로 같은 구간을 재전송할 때 중복 삽입을 막는다.
 - 유효 관측이 없거나 수집 중단을 걸치는 윈도우는 생략하고 품질 기록에 사유를 남긴다. 수집 중단과 관측 0건은 구분한다. 0건을 의미하는 가짜 RSSI는 만들지 않는다.
@@ -84,4 +78,4 @@ UTF-8 JSONL 한 줄은 센서 하나·대역 하나·시간 창 하나다. 아�
 | B | A의 점수·이벤트를 model 모드로 수신. 수집 중단 보고 방식은 별도 합의 | 누락 구간을 정상 점수로 채우지 않고 기존 센서 상태와 마지막 갱신 시각을 전달 |
 | D | 폰 화면은 기존 snapshot·SSE·review와 A의 상태를 사용. 설명에 ‘광고 관측 수’ 등 실측 단위 사용 | 데이터 지연·재생 표시, 스펙트럼 점유율·좌석·기기 주인으로 해석하는 문구가 없는지 확인 |
 
-승인 전에는 C 내부 재생 파일과 품질 보고서까지만 만든다. A와 합의하지 못하면 폰 실측 시연과 모델의 1.0 예시 시연을 분리해 표시한다. 센서·대역 키만 달리해 기존 모델에 6개 값을 넣는 방식은 지원하지 않는다.
+BLE 승인 전에도 스펙트럼 1.0의 공개 실측 재생과 저장은 가능하다. 폰에서 얻은 BLE 관측값은 별도 품질 보고서에만 담는다. 센서·대역 키만 달리해 기존 모델에 6개 값을 넣는 방식은 지원하지 않는다.
