@@ -12,7 +12,7 @@ data class SurveyState(
     val measuring: Int? = null,
     /** 재기 시작한 때(밀리초, 휴대폰 시계). */
     val startedAt: Long? = null,
-    /** 세 곳 이상 재면 채워진다. 세게 들린 순서다. */
+    /** 세 곳 이상 재면 채워진다. 시험 전 점검 뒤에 새로 나타난 것이 먼저고, 그 안에서는 세게 들린 순서다. */
     val devices: List<FoundDevice> = emptyList(),
     /** 잴 수 없게 하거나 결과를 줄이는 문제. 권한은 화면에서 요청한다. */
     val problems: Set<ScanProblem> = emptySet(),
@@ -44,4 +44,6 @@ data class FoundDevice(
     val place: Place,
     /** 교실 밖일 확률(0~1). 0.5를 넘으면 [place]를 믿지 않는다. */
     val outsideChance: Double,
+    /** 시험 전 점검에 비추어 본 것. 점검하지 않았으면 null. */
+    val arrival: Arrival? = null,
 )
