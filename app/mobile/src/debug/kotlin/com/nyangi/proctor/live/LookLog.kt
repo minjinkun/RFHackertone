@@ -1,7 +1,11 @@
 package com.nyangi.proctor.live
 
+import android.content.ContentProvider
+import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.graphics.Bitmap
+import android.net.Uri
 import com.nyangi.proctor.detect.Detection
 import com.nyangi.proctor.detect.SIZE
 import java.io.File
@@ -66,16 +70,30 @@ internal class LookLog(parent: File) : LookWatcher, AutoCloseable {
 
 /**
  * 이 인식이 보는 장면을 앱 전용 폴더에 모두 남긴다. 돌려준 것을 닫으면 그만 남긴다.
- * [play]가 있으면 카메라 대신 전에 담아 둔 것을 다시 본다.
+ * [play]가 있으면 카메라 대신 전에 담아 둔 것을 다시 본다. [all]이면 모델이 본 장면만이 아니라 카메라와 센서를 모두 담는다.
  */
-fun LiveScanner.attachLog(context: Context, play: String?): AutoCloseable {
+fun LiveScanner.attachLog(context: Context, play: String? = null, all: Boolean = true): AutoCloseable {
     val log = LookLog(File(context.getExternalFilesDir(null) ?: context.filesDir, "live"))
     watcher = log
-    if (play == null) tape = File(log.folder, "scene.mp4") else playback = File(play)
+    if (play != null) playback = File(play) else if (all) tape = File(log.folder, "scene.mp4")
     return AutoCloseable {
         if (watcher === log) watcher = null
         log.close()
     }
+}
+
+/** 번호를 붙인 시험판에서는 앱의 실시간 스캔 화면도 본 장면을 남긴다. 앱이 켜질 때 가장 먼저 불린다. */
+class KeepLooks : ContentProvider() {
+    override fun onCreate(): Boolean {
+        LiveScanner.keeper = { scanner, context -> scanner.attachLog(context, all = false) }
+        return true
+    }
+
+    override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, order: String?): Cursor? = null
+    override fun getType(uri: Uri): String? = null
+    override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+    override fun delete(uri: Uri, selection: String?, args: Array<String>?) = 0
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?) = 0
 }
 
 /** 시험 화면에 띄울 수치. */

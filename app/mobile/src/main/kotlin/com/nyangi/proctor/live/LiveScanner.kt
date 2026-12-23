@@ -94,6 +94,11 @@ class LiveScanner(context: Context) : DeskScan {
 
     private var scene: Scene? = null
 
+    internal companion object {
+        /** 시험판에서 화면을 열 때마다 본 장면을 남기려고 쓴다. 평소에는 비어 있다. */
+        var keeper: ((LiveScanner, Context) -> AutoCloseable)? = null
+    }
+
     override fun restart() {
         scene?.restart = true
     }
@@ -165,6 +170,8 @@ class LiveScanner(context: Context) : DeskScan {
         @Volatile
         private var tiles: List<DeskTile> = emptyList()
 
+        private val kept = if (watcher == null) keeper?.invoke(this@LiveScanner, app) else null
+
         init {
             worker.execute {
                 try {
@@ -209,7 +216,10 @@ class LiveScanner(context: Context) : DeskScan {
             val old = session
             session = null
             // 보고 있던 장면까지 끝난 다음에 모델을 닫는다. 세션을 닫는 데는 몇 초가 걸릴 수 있다.
-            worker.execute { detector?.close() }
+            worker.execute {
+                detector?.close()
+                kept?.close()
+            }
             worker.shutdown()
             if (old != null) thread { old.close() }
             _state.update { DeskScanState() }
@@ -448,14 +458,15 @@ class LiveScanner(context: Context) : DeskScan {
             val seen = SystemClock.elapsedRealtimeNanos()
             floor?.let { room.floorAt(it.toDouble()) }
             room.add(picture.look, found.mapNotNull { picture.boxOf(it) })
-            guide.saw(picture.look)
             val plan = room.plan()
-            val guidance = guide.check(plan, picture.look)
+            val here = plan.fix(picture.look)
+            guide.saw(here)
+            val guidance = guide.check(plan, here)
             val layout = plan.grid?.toLayout()
             tiles = tilesOf(plan, guidance, layout)
             val sure = plan.desks.count { it.sure }
             tell {
-                it.copy(aim = guidance.aim, layout = layout, inView = inView(plan, picture.look), checking = plan.desks.size - sure)
+                it.copy(aim = guidance.aim, layout = layout, inView = inView(plan, here), checking = plan.desks.size - sure)
             }
             val done = SystemClock.elapsedRealtimeNanos()
             watcher?.seen(picture, found, room, plan)
@@ -483,14 +494,21 @@ class LiveScanner(context: Context) : DeskScan {
             fun tile(id: Int, u: Double, v: Double, width: Double, kind: TileKind, names: List<String> = emptyList()): DeskTile {
                 // 가까운 왼쪽 모서리를 ARCore 좌표 (a, 높이, -b)로 되돌린다.
                 val (a, b) = plan.floor(u - width / 2, v - plan.depth)
-                return DeskTile(id, a.toFloat(), plan.height.toFloat(), (-b).toFloat(), plan.turn.toFloat(), width.toFloat(), plan.depth.toFloat(), kind, names)
+                return DeskTile(id, a.toFloat(), plan.rawHeight.toFloat(), (-b).toFloat(), plan.rawTurn.toFloat(), width.toFloat(), plan.depth.toFloat(), kind, names)
             }
             val names = layout?.seats().orEmpty().groupBy({ it.desk.row to it.desk.col }, { it.id })
-            val cells = plan.grid?.cells.orEmpty().filter { it.desk != null }.associateBy { it.desk?.id }
-            return plan.desks.map { d ->
-                val cell = cells[d.id]
-                tile(d.id, d.u, d.v, d.width, if (cell == null) TileKind.CHECKING else TileKind.FOUND, cell?.let { names[it.row to it.col] }.orEmpty())
-            } + guidance.unseen.filter { it.inside }.map { tile(-((it.u * 2).roundToInt() * 1000 + (it.v * 2).roundToInt()) - 1_000_000, it.u, it.v, it.width, TileKind.UNSEEN) }
+            val cells = plan.grid?.cells.orEmpty()
+            val shares = HashMap<Int, Int>()
+            val found = cells.mapNotNull { cell ->
+                val desk = cell.desk ?: return@mapNotNull null
+                // 묶여 잡힌 책상은 칸마다 따로 그린다.
+                val share = shares.merge(desk.id, 1, Int::plus) ?: 1
+                tile(desk.id * 8 + share, cell.u + desk.nudgeU, cell.v + desk.nudgeV, cell.drawn, TileKind.FOUND, names[cell.row to cell.col].orEmpty())
+            }
+            // 확실한데도 구조도에 들지 못한 것은 창가 선반이나 교탁이라 그리지 않는다.
+            val checking = plan.desks.filterNot { it.sure }.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.CHECKING) }
+            val unseen = guidance.unseen.filter { it.inside }.map { tile(-((it.u * 2).roundToInt() * 1000 + (it.v * 2).roundToInt()) - 1_000_000, it.u, it.v, it.width, TileKind.UNSEEN) }
+            return found + checking + unseen
         }
     }
 }

@@ -8,9 +8,16 @@ import kotlin.math.sin
 private const val CLEARLY = 0.06
 
 /** 지금까지 알아낸 방. 처음 선 자리가 앞쪽이다. 책상의 u와 v는 [turn]만큼 돌린 좌표다. */
-class RoomPlan(val desks: List<MappedDesk>, val grid: RoomGrid?, val turn: Double, val height: Double, val depth: Double) {
-    /** 방 좌표를 휴대폰이 재는 바닥 좌표 (a, b)로 되돌린다. */
-    fun floor(u: Double, v: Double) = doubleArrayOf(u * cos(turn) + v * sin(turn), -u * sin(turn) + v * cos(turn))
+class RoomPlan(val desks: List<MappedDesk>, val grid: RoomGrid?, val turn: Double, val height: Double, val depth: Double, private val drift: Drift = Drift()) {
+    /** 휴대폰이 지금 재는 좌표로 본 상판의 높이와 방의 방향. */
+    val rawHeight get() = height - drift.h
+    val rawTurn get() = turn + drift.turn
+
+    /** 방 좌표를 휴대폰이 지금 재는 바닥 좌표 (a, b)로 되돌린다. */
+    fun floor(u: Double, v: Double) = drift.undo(u * cos(turn) + v * sin(turn), -u * sin(turn) + v * cos(turn))
+
+    /** 휴대폰이 잰 카메라를 책상을 적어 둔 좌표로 옮긴다. */
+    fun fix(look: Look) = drift.fix(look)
 }
 
 /**
@@ -22,6 +29,8 @@ class RoomMap {
     val axis = RoomAxis()
     private val both = listOf(DeskMap(axis), DeskMap(axis, across = true))
     private var start: Look? = null
+    private var looks = 0
+    private var settled = false
 
     /** 지금 믿는 쪽. */
     var desks = both[0]
@@ -33,9 +42,13 @@ class RoomMap {
 
     fun add(look: Look, boxes: List<SeenBox>) {
         if (start == null) start = look
-        for (map in both) map.add(look, boxes)
         val other = both.first { it !== desks }
+        desks.add(look, boxes)
+        // 한쪽이 확실히 틀렸으면 더 풀지 않는다. 책상이 많은 방에서는 계산이 두 배로 걸린다.
+        if (settled) return
+        other.add(look, boxes)
         if (other.misfit < desks.misfit - CLEARLY) desks = other
+        settled = ++looks > 60 && other !== desks && other.misfit > desks.misfit + 2 * CLEARLY
     }
 
     fun plan(): RoomPlan {
@@ -45,10 +58,10 @@ class RoomMap {
         val from = start?.turned(turn)
         // 책상이 모두 처음 선 자리의 뒤쪽에 있으면 반 바퀴 돌려 본다. 그러면 가까운 쪽 변이 먼 쪽 변이 된다.
         return if (from != null && sure.isNotEmpty() && sure.map { it.v }.average() - depth / 2 < from.b) {
-            val turned = all.map { it.copy(u = -it.u, v = depth - it.v) }
-            RoomPlan(turned, gridOf(turned), turn + PI, height, depth)
+            val turned = all.map { it.copy(u = -it.u, v = depth - it.v, nudgeU = -it.nudgeU, nudgeV = -it.nudgeV) }
+            RoomPlan(turned, gridOf(turned), turn + PI, height, depth, desks.drift)
         } else {
-            RoomPlan(all, gridOf(all), turn, height, depth)
+            RoomPlan(all, gridOf(all), turn, height, depth, desks.drift)
         }
     }
 }
