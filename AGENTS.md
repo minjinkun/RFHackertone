@@ -21,7 +21,7 @@
 
 ### B
 
-`난 B 역할이야`라고 하면 `docs/roles/B_BACKEND.md`, `docs/CONTRACTS.md`, dashboard 스키마를 읽는다. B는 백엔드와 통합 API를 담당한다.
+`난 B 역할이야`라고 하면 `docs/roles/B_BACKEND.md`, `docs/ROOM_ROUTING.md`, `app/README.md`를 읽는다. B는 사진 촬영, 책상 인식, 시험실 구조도 생성, 감독관 이동 경로 계산을 맡는다. 첫 작업은 B9다. 기존 백엔드와 두 DB도 B가 유지한다.
 
 ### C
 
@@ -29,7 +29,7 @@
 
 ### D
 
-`난 D 역할이야`라고 하면 `docs/roles/D_PRODUCT_UI.md`, `docs/PROJECT_SPEC.md`, dashboard와 location 스키마를 읽는다. D는 설명 애니메이션과 애플리케이션 UI를 담당한다.
+`난 D 역할이야`라고 하면 `docs/roles/D_PRODUCT_UI.md`, `docs/ROOM_ROUTING.md`, `app/README.md`를 읽는다. D는 카메라 화면부터 구조도 편집, 감독관 경로 표시, 알림과 리뷰까지 앱 UI 전체를 맡는다. 첫 작업은 D9다.
 
 ### E
 
@@ -38,11 +38,13 @@
 ## 소유 경계
 
 - A: `src/rfhackertone/model/`, `model/`
-- B: `backend/`, `service/`
+- B: `backend/`, `service/`, 안드로이드의 `capture/`, `detect/`, `layout/`, `route/`와 `app/tools/`
 - C: `collector/`, `preprocessing/`
-- D: `assets/explainer/`, `app/`, `dashboard/`
+- D: 안드로이드의 `ui/`, `MainActivity.kt`, `AppViewModel.kt`, `data/`, 화면 리소스, `dashboard/`, `assets/explainer/`
 - E: `src/rfhackertone/location/`, `location/`
 - 공동: `contracts/`, `docs/CONTRACTS.md`, `docs/MODEL_INPUT_CONTRACT.md`
+
+안드로이드 패키지 기준 경로는 `app/mobile/src/main/kotlin/com/nyangi/proctor/`다. B와 D는 `team/room-routing`에서 분기한다. `core/`와 `place/`의 파일별 담당 및 경로 예시는 `docs/ROOM_ROUTING.md`를 따른다.
 
 공유 계약을 임의로 바꾸지 않는다. 변경이 필요하면 이유, 기존 형식, 제안 형식, 영향을 받는 역할, 호환 방법과 검증 방법을 기록한다.
 

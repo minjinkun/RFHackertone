@@ -53,6 +53,7 @@ import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.route.MeasurePlan
 import kotlin.math.roundToInt
 
 /** 구조도에 그릴 이벤트 하나. */
@@ -78,6 +79,9 @@ fun MonitorState.spots(events: List<RfEvent> = snapshot.activeEvents) = events.b
 private val podiumHeight = 34.dp
 private val maxPitch = 104.dp
 
+/** 측정 경로를 그릴 때 책상 바깥에 비워 두는 폭. */
+private val walkRoom = 24.dp
+
 /**
  * 책상 구조도와 그 위의 위치 표시.
  *
@@ -91,6 +95,8 @@ fun SeatMap(
     /** 좌석의 지금 상태를 모르면 사람 자리의 색을 뺀다. */
     live: Boolean = true,
     zoomable: Boolean = false,
+    /** 센서를 들고 멈춰서 잴 곳과 그 사이의 길. */
+    measure: MeasurePlan? = null,
     onSpot: ((String) -> Unit)? = null,
 ) {
     val text = rememberTextMeasurer()
@@ -103,7 +109,7 @@ fun SeatMap(
         val desk = layout.desks.firstOrNull { it.found && it.row == row && it.col == col } ?: return@Zoomable
         val index = (0 until desk.seats).minBy { kotlin.math.abs(g.seat(desk, it).center.x - p.x) }
         seatSpots[seatNames[(row to col) to index]]?.let { onSpot?.invoke(it.eventId) }
-    }, description = describe(layout, spots)) { g, zoom, pan ->
+    }, description = describe(layout, spots, measure), head = if (measure == null) 0.dp else walkRoom, side = if (measure == null) 0.dp else walkRoom) { g, zoom, pan ->
         withTransform({ translate(pan.x, pan.y); scale(zoom, zoom, Offset.Zero) }) {
             // 옅은 채움은 책상 아래에 깔고, 같은 곳의 이벤트가 여럿이어도 진해지지 않게 한 번에 칠한다.
             val ranges = Path()
@@ -118,14 +124,16 @@ fun SeatMap(
             // 범위의 선이 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
             for (desk in desks) drawNames(g, desk, text, name(desk), spot(desk))
             for (spot in spots) spot.place.center?.let { drawCat(g.point(it), (g.pitch * 0.42f).coerceIn(12.dp.toPx(), 34.dp.toPx()), spot.current) }
+            measure?.let { drawMeasure(g, it, text) }
         }
         for (spot in spots) drawNote(g, spot, seatNames, layout, text, label, zoom, pan)
     }
 }
 
-private fun describe(layout: ClassroomLayout, spots: List<Spot>) = buildString {
+private fun describe(layout: ClassroomLayout, spots: List<Spot>, measure: MeasurePlan?) = buildString {
     append("책상 구조도 ${layout.rows}줄 ${layout.cols}칸, ${layout.seats().size}석.")
     for (s in spots.asReversed()) append(" ${s.place.label} ${s.state.word}${s.note?.let { ", $it" } ?: ""}.")
+    if (measure != null) append(" 측정 지점 ${measure.stops.size}곳, ${measure.dwellSeconds}초씩.")
 }
 
 /** 확대와 이동을 맡는 틀. [draw]에는 확대 배율과 이동 거리를 넘긴다. */
@@ -138,13 +146,14 @@ fun Zoomable(
     onTap: (MapGeometry, Offset) -> Unit,
     doubleTap: Boolean = true,
     head: Dp = 0.dp,
+    side: Dp = 0.dp,
     draw: DrawScope.(MapGeometry, Float, Offset) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val area = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val g = remember(layout, area, density, head) {
-            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx()) }
+        val g = remember(layout, area, density, head, side) {
+            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx(), side.toPx()) }
         }
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
@@ -282,6 +291,21 @@ fun DrawScope.drawCentered(text: TextMeasurer, value: String, area: Rect, style:
         drawRect(behind, at + Offset(-3.dp.toPx(), trim), Size(t.size.width + 6.dp.toPx(), t.size.height - 2 * trim))
     }
     drawText(t, topLeft = at)
+}
+
+/** 걷는 길은 선으로, 멈춰서 잴 곳은 순서를 적은 원으로 그린다. */
+private fun DrawScope.drawMeasure(g: MapGeometry, plan: MeasurePlan, text: TextMeasurer) {
+    val points = plan.route.map(g::walk)
+    val line = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
+    drawPath(line, Ink, style = Stroke(2.dp.toPx(), join = androidx.compose.ui.graphics.StrokeJoin.Round))
+    points.firstOrNull()?.let { drawCircle(Ink, 4.dp.toPx(), it) }
+    val r = 10.dp.toPx()
+    plan.stops.forEachIndexed { i, stop ->
+        val at = g.walk(stop)
+        drawCircle(Paper, r + 1.5.dp.toPx(), at)
+        drawCircle(Ink, r, at)
+        drawCentered(text, "${i + 1}", Rect(at, r), TextStyle(Paper, 13.dp.toSp(), FontWeight.Bold))
+    }
 }
 
 /** 95% 범위의 테두리. */
