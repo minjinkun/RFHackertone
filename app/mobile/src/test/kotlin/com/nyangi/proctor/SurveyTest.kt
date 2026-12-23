@@ -17,7 +17,6 @@ import com.nyangi.proctor.data.CIRCLE_CHANCE
 import com.nyangi.proctor.core.WalkPhase
 import com.nyangi.proctor.data.Heard
 import com.nyangi.proctor.data.StepSource
-import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.example
 import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.place.placeOf
@@ -49,6 +48,8 @@ import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -97,6 +98,23 @@ class SurveyTest {
     }
 
     @Test
+    fun `하나만 추적한 지점이나 드물게 들리는 기기는 안 들렸어도 약하다고 하지 않는다`() {
+        val at = GridPoint(2f, 2f)
+        fun place(last: ZoneMeasurement, count: Int): GridPoint {
+            val zones = (0..2).associateWith { zone(listOf(room.heard("a", at, stops[it]).copy(sampleCount = count))) } + (3 to last)
+            return room.findDevices(stops, zones, 0).single().place.center!!
+        }
+        val three = place(zone(emptyList(), SignalKind.entries.toSet()), 20)
+        // 다른 기기만 추적한 곳은 듣지 않은 것과 같다.
+        assertEquals(three, place(zone(listOf(room.heard("b", at, stops[3]))).copy(focusKey = "b"), 20))
+        // 10초에 한 번 들리는 기기는 놓쳤을 수 있고, 스무 번 들리던 기기가 안 들린 것은 약한 것이다.
+        assertEquals(three, place(zone(emptyList()), 1))
+        assertNotEquals(three, place(zone(emptyList()), 20))
+        // 그 기기를 추적한 곳에서 안 들렸으면 근거가 된다. 모두 들은 곳의 빈도와는 섞지 않는다.
+        assertEquals(three, place(zone(emptyList()).copy(focusKey = "a"), 20))
+    }
+
+    @Test
     fun `80퍼센트 원을 그리고 이름은 95퍼센트 범위로 정한다`() {
         val desks = room.desks.filter { it.found }.map { d -> room.metersOf(GridPoint(d.col.toFloat(), d.row.toFloat())).let { (x, y) -> DeskSpot("${d.row},${d.col}", x, y) } }
         val positions = stops.mapIndexed { i, stop -> "$i" to room.metersOf(stop).let { (x, y) -> PositionM(x, y) } }.toMap()
@@ -142,15 +160,6 @@ class SurveyTest {
     }
     private val kept = mutableMapOf<String, String>()
 
-    private class FakeMeter : SignalMeter {
-        override val heard = MutableSharedFlow<Heard>(replay = 2000)
-        override fun reading(rssiDbm: List<Int>) = DeviceReading("a", SignalKind.WIFI_AP, "핫스팟", rssiDbm.sorted()[rssiDbm.size / 2].toDouble(), rssiDbm.max(), rssiDbm.size, emptyList())
-        override val problem = MutableStateFlow<MeterProblem?>(null)
-        var answer: (Int) -> ZoneMeasurement = { error("답 없음") }
-        override fun askPermission() { problem.value = null }
-        override suspend fun measure(zoneId: String) = answer(zoneId.toInt())
-    }
-
     private val meter = FakeMeter()
 
     private fun model() = AppViewModel(
@@ -177,7 +186,7 @@ class SurveyTest {
     @Test
     fun `세 곳을 재면 위치가 나오고 끝내면 지운다`() {
         val at = GridPoint(2f, 2f)
-        meter.answer = { zone(listOf(room.heard("a", at, stops[it]))) }
+        meter.answer = { zone(listOf(room.heard("a", at, stops[it.toInt()]))) }
         val model = model()
         model.startSurvey(stops)
         assertEquals(0, model.survey.value!!.next)
@@ -201,7 +210,7 @@ class SurveyTest {
         model.startSurvey(stops)
         model.measureStop(0)
         assertEquals(MeterProblem.PERMISSION to emptySet<Int>(), model.survey.value!!.run { problem to measured })
-        model.recheckSurvey()
+        model.askForBoard()
         model.measureStop(0)
         assertEquals(setOf(0), model.until { it.measured.isNotEmpty() }.measured)
     }
@@ -217,35 +226,57 @@ class SurveyTest {
         assertNull(state.measuring)
     }
 
-    @Test
-    fun `시작과 종료만 누르고 걸으면 위치가 나온다`() {
-        val model = model()
-        model.startSurvey(stops)
-        model.prepareWalk()
-        assertEquals(WalkPhase.READY, model.survey.value!!.walk!!.phase)
-        model.startWalk()
+    /** 길을 걸으며 [devices]마다 0.5초에 한 번쯤 듣는다. */
+    private fun walk(devices: Map<String, GridPoint>) {
         val path = WalkPath(room, room.walkStops()!!)
-        val (sx, sy) = room.metersOf(GridPoint(2f, 2f))
         val from = SystemClock.elapsedRealtime()
         for (i in 1..(path.meters / .6).toInt()) {
             val m = i * .6
             val (x, y) = room.metersOf(path.pointAt(m))
             steps.steps.tryEmit(Step(from + i * 700, path.headingAt(m) + 100))
-            for (k in 0..6) meter.heard.tryEmit(Heard(from + i * 700 - 300 + k * 90, (-45 - 24 * log10(hypot(hypot(x - sx, y - sy), .5))).toInt()))
+            meter.heard.tryEmit(devices.map { (id, at) ->
+                val (sx, sy) = room.metersOf(at)
+                Heard(id, from + i * 700 - 100, (-45 - 24 * log10(hypot(hypot(x - sx, y - sy), .5))).toInt(), 6)
+            })
         }
-        val walking = model.walkUntil { it.devices.isNotEmpty() }
+    }
+
+    @Test
+    fun `시작과 종료만 누르고 걸으면 들리는 기기 모두의 위치가 나온다`() {
+        val model = model()
+        meter.names["aaaaaaaaaaaa"] = "예시 핫스팟"
+        model.startSurvey(stops)
+        model.prepareWalk()
+        assertEquals(WalkPhase.READY, model.survey.value!!.walk!!.phase)
+        model.startWalk()
+        val placed = mapOf("aaaaaaaaaaaa" to GridPoint(2f, 2f), "bbbbbbbbbbbb" to GridPoint(6f, 4f))
+        walk(placed)
+        val walking = model.walkUntil { it.devices.size == 2 }
         assertEquals(WalkPhase.WALKING, walking.walk!!.phase)
         assertNotNull(walking.walk!!.position)
         model.finishWalk()
         val done = model.walkUntil { it.walk?.phase == WalkPhase.DONE }
         assertNull(done.error)
-        val center = done.devices.single().place.center!!
-        assertTrue("$center", abs(center.x - 2) < 1.6 && abs(center.y - 2) < 1.3)
+        for (device in done.devices) {
+            val center = device.place.center!!
+            val at = placed.getValue(device.key)
+            assertTrue("$at → $center", abs(center.x - at.x) < 1.6 && abs(center.y - at.y) < 1.3)
+            assertEquals(6, device.channel)
+        }
+        assertEquals(setOf("예시 핫스팟", null), done.devices.map { it.name }.toSet())
         assertNull(done.next)
-        assertTrue("기록을 남긴다", kept.values.single().contains("stepMs"))
+        val file = kept.values.single()
+        assertTrue("기기마다 묶어 남긴다", "stepMs" in file && "bbbbbbbbbbbb" in file && "\"focus\":null" in file)
+        assertFalse("주변 기기의 이름은 남기지 않는다", "예시 핫스팟" in file)
+
+        // 하나를 골라 그것만 들으며 다시 걷는다.
+        model.walkFor("bbbbbbbbbbbb")
+        assertEquals(WalkPhase.READY to "bbbbbbbbbbbb", model.survey.value!!.run { walk!!.phase to listening.focus })
+        assertTrue(model.survey.value!!.devices.isEmpty())
+        model.walkFor(null)
+        assertNull(model.survey.value!!.listening.focus)
         model.prepareWalk(false)
         assertEquals(WalkPhase.READY to false, model.survey.value!!.walk!!.run { phase to backOpen })
-        assertTrue(model.survey.value!!.devices.isEmpty())
     }
 
     @Test

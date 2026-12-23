@@ -27,7 +27,7 @@ data class DeskEstimate(val desks: List<DeskChance>, /** 책상이 있는 구역
 /** 이 구역에서 [deviceKey]를 들은 세기. 해당 신호를 제대로 재지 못해서 들었는지 알 수 없으면 null이다. */
 fun ZoneMeasurement.at(x: Double, y: Double, deviceKey: String, kind: SignalKind): StopReading? {
     val heard = devices.firstOrNull { it.deviceKey == deviceKey }
-    return if (heard == null && kind in unmeasured) null else StopReading(x, y, heard?.medianRssiDbm)
+    return if (heard == null && !listenedFor(deviceKey, kind)) null else StopReading(x, y, heard?.medianRssiDbm)
 }
 
 /**
@@ -69,7 +69,7 @@ private const val TAIL = 4.0
 /** 이보다 약하면 폰이 듣지 못한다고 본다(dBm). */
 private const val HEARING_LIMIT_DBM = -95.0
 /** 충분히 센데도 놓칠 확률 */
-private const val MISS_CHANCE = 0.1
+const val MISS_CHANCE = 0.1
 
 private const val LN10 = 2.302585092994046
 private const val TEN_OVER_LN10 = 10.0 / LN10

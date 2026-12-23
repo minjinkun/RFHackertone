@@ -6,32 +6,39 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performTextReplacement
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.nyangi.proctor.core.Arrival
 import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.data.BoardPanel
 import com.nyangi.proctor.data.DistanceStore
+import com.nyangi.proctor.data.NearDevice
+import com.nyangi.proctor.data.NearDevices
 import com.nyangi.proctor.data.Strength
-import com.nyangi.proctor.data.strengthOf
 import com.nyangi.proctor.data.problem
+import com.nyangi.proctor.data.strengthOf
 import com.nyangi.proctor.scan.BoardBand
+import com.nyangi.proctor.scan.BoardSighting
 import com.nyangi.proctor.scan.BoardState
 import com.nyangi.proctor.scan.BoardTarget
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+
+private const val ID = "000000000001"
 
 @RunWith(RobolectricTestRunner::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -39,25 +46,30 @@ class BoardTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private class Fake(override val state: BoardState, band: BoardBand = BoardBand.HOTSPOT) : BoardPanel {
+    private class Fake(override val state: BoardState, band: BoardBand = BoardBand.HOTSPOT, focus: String? = null, override val busy: Boolean = false) : BoardPanel {
         override val history = List(200) { if (it in 60..75) null else -72 + it / 5 }
-        override val target = BoardTarget("ms1234", -35, band)
-        override val strengths = mapOf(1 to Strength(-35, -38, -33), 3 to Strength(-52, -57, -49))
+        override val target = BoardTarget(-35, band, focus)
+        override val focusName = "예시 핫스팟".takeIf { focus != null }
+        override val near = listOf(
+            NearDevice(ID, "예시 핫스팟", -58, 6, Arrival.NEW),
+            NearDevice("000000000002", "예시대학교 와이파이", -44, 1, Arrival.BEFORE),
+            NearDevice("000000000003", null, -79, 11, Arrival.UNKNOWN),
+        ).map { if (band == BoardBand.BLE) it.copy(channel = null) else it }
+        override val strengths = if (focus == null) emptyMap() else mapOf(1 to Strength(-35, -38, -33), 3 to Strength(-52, -57, -49))
         override val measuring: Int? = null
         override val message: String? = null
-        var aimed: BoardTarget? = null
-        var measured: Int? = null
-        override fun aim(target: BoardTarget) { aimed = target }
-        override fun measure(meters: Int) { measured = meters }
         val calls = mutableListOf<String>()
+        override fun alertFrom(dbm: Int) { calls += "alert $dbm" }
+        override fun measure(meters: Int) { calls += "measure $meters" }
         override fun listenTo(band: BoardBand) { calls += "$band" }
+        override fun follow(id: String?) { calls += "follow $id" }
         override fun skipNearby(skip: Boolean) { calls += "skip $skip" }
         override fun askPermission() = Unit
     }
 
-    private val near = BoardState.Hearing("ms1234", -33, 80, 6, -35, true)
+    private val near = BoardState.Hearing(-33, 80, 6, -35, true, name = "예시 핫스팟", devices = 99)
 
-    private fun show(name: String, state: BoardState, band: BoardBand = BoardBand.HOTSPOT) = Fake(state, band).also { panel ->
+    private fun show(name: String, state: BoardState, band: BoardBand = BoardBand.HOTSPOT, focus: String? = null, busy: Boolean = false) = Fake(state, band, focus, busy).also { panel ->
         compose.setContent { NyangiTheme { Surface { BoardScreen(panel, {}) } } }
         compose.onRoot().captureRoboImage("build/screens/$name.png")
     }
@@ -74,20 +86,44 @@ class BoardTest {
         compose.onNodeWithText("-33").assertDoesNotExist()
     }
 
-    @Test fun choosesTheBand() {
-        val panel = show("board-hotspot", near)
-        compose.onNodeWithText("지금 들리는 기기 빼기").assertDoesNotExist()
-        compose.onNodeWithText("블루투스 (BLE)").performScrollTo().performClick()
-        assertEquals(listOf("BLE"), panel.calls)
+    @Test @Config(qualifiers = "w411dp-h1500dp-420dpi")
+    fun picksOneToFollow() {
+        val panel = show("board-hotspots", near.copy(rssiDbm = -48, alarm = false))
+        compose.onNodeWithText("가장 센 기기: 예시 핫스팟, 들리는 기기 99대").assertExists()
+        // 하나를 추적할 때만 뜻이 있다.
+        compose.onNodeWithText("거리별로 재기").assertDoesNotExist()
+        compose.onNodeWithText("점검 뒤 새로 나타남, 6번 채널, -58 dBm").assertExists()
+        compose.onNodeWithText("이름 없는 Wi-Fi 기기").assertExists()
+        compose.onNodeWithText("예시 핫스팟").performClick()
+        compose.onNodeWithText("블루투스 (BLE)").performClick()
+        compose.onNodeWithText("지금 들리는 기기 빼기").performClick()
+        assertEquals(listOf("follow $ID", "BLE", "skip true"), panel.calls)
     }
 
-    @Test fun bluetoothHasNoNameToFillIn() {
-        val panel = show("board-ble", near.copy(band = BoardBand.BLE, name = "Buds", devices = 4), BoardBand.BLE)
-        compose.onNodeWithText("가장 센 기기: Buds", substring = true).assertDoesNotExist()
-        compose.onNodeWithText("감시할 핫스팟 이름").assertDoesNotExist()
-        compose.onNodeWithText("지금 들리는 기기 빼기").performScrollTo().performClick()
-        assertEquals(listOf("skip true"), panel.calls)
-        assertEquals(MeterProblem.WRONG_BAND, panel.state.problem())
+    @Test @Config(qualifiers = "w411dp-h1500dp-420dpi")
+    fun followsOneAndMeasuresByDistance() {
+        val panel = show("board-following", near.copy(rssiDbm = -48, alarm = false, id = ID, devices = null), focus = ID)
+        compose.onNodeWithText("하나만 추적하는 중").assertExists()
+        compose.onNodeWithText("경보 기준").assertIsNotEnabled()
+        compose.onNodeWithText("여기부터 경보").performClick()
+        compose.onAllNodesWithText("재기")[0].performClick()
+        compose.onNodeWithText("모두 듣기").performClick()
+        assertEquals(listOf("alert -52", "measure 2", "follow null"), panel.calls)
+    }
+
+    @Test fun cannotChangeWhileLocating() {
+        val panel = show("board-busy", near, focus = ID, busy = true)
+        compose.onNodeWithText("블루투스 (BLE)").performScrollTo().performClick()
+        compose.onNodeWithText("모두 듣기").performScrollTo().assertIsNotEnabled()
+        assertEquals(emptyList<String>(), panel.calls)
+    }
+
+    @Test @Config(qualifiers = "w411dp-h1500dp-420dpi")
+    fun bluetooth() {
+        show("board-ble", near.copy(rssiDbm = -61, alarm = false, band = BoardBand.BLE, name = null, devices = 296), BoardBand.BLE)
+        // 블루투스는 늘 "모름"이라 줄마다 되풀이하지 않는다.
+        compose.onNodeWithText("점검", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("이름 없는 블루투스 기기").assertExists()
     }
 
     @Test fun unplugged() {
@@ -95,16 +131,16 @@ class BoardTest {
         compose.onNodeWithText("--").assertExists()
     }
 
-    @Test fun usesTheStrengthAtADistanceAsTheThreshold() {
-        val panel = show("board-watching", near.copy(rssiDbm = -48, alarm = false))
-        compose.onNodeWithText("경보 기준").assertIsNotEnabled()
-        compose.onNodeWithText("여기부터 경보").performScrollTo().performClick()
-        assertEquals(BoardTarget("ms1234", -52), panel.aimed)
-        compose.onAllNodesWithText("재기")[0].performScrollTo().performClick()
-        assertEquals(2, panel.measured)
-        compose.onNodeWithContentDescription("감시할 핫스팟 이름").performScrollTo().performTextReplacement("다른 폰")
-        compose.onNodeWithText("적용").performClick()
-        assertEquals(BoardTarget("다른 폰", -35), panel.aimed)
+    @Test fun oldFirmwareIsNotPassedOffAsHearingEverything() {
+        show("board-outdated", BoardState.Outdated)
+        compose.onNodeWithText("보드의 펌웨어가 예전 것입니다").assertExists()
+    }
+
+    @Test fun tellsWhatKeepsTheBoardFromMeasuring() {
+        assertNull(near.copy(band = BoardBand.BLE).problem())
+        assertEquals(MeterProblem.OUTDATED, BoardState.Outdated.problem())
+        assertEquals(MeterProblem.NOTHING_HEARD, BoardState.Searching().problem())
+        assertEquals(MeterProblem.FOCUS_LOST, BoardState.Searching().problem(following = true))
     }
 
     /** 감독 화면을 보는 동안에도 알리고, 누르면 감시 화면이 열린다. 보드가 없으면 감독 화면은 그대로다. */
@@ -112,7 +148,7 @@ class BoardTest {
         compose.setContent { NyangiApp(SetupState(layout = Samples.small), Samples.quiet, Samples.NoActions, board = Fake(near)) { Box(it) } }
         compose.onRoot().captureRoboImage("build/screens/board-bar.png")
         compose.onNodeWithText("핫스팟이 가까이 있음").performClick()
-        compose.onNodeWithText("거리별로 재기").assertExists()
+        compose.onNodeWithText("하나만 추적하기").assertExists()
     }
 
     @Test fun barHidesWithoutABoardExceptOnSensors() {
@@ -122,12 +158,26 @@ class BoardTest {
         compose.onNodeWithText("신호 감시: 보드를 꽂아 주세요").assertExists()
     }
 
+    @Test fun showsOnlyAFewWithTheNewOnesFirst() {
+        val near = NearDevices()
+        fun heard(id: Int, dbm: Int, at: Long) = BoardSighting("%012x".format(id), BoardBand.HOTSPOT, dbm, 6, at)
+        near.add(List(100) { heard(it, -40 - it / 2, 1_000) } + heard(200, -74, 1_000) + heard(200, -20, 1_100) + heard(200, -72, 1_200))
+        val fresh = "%012x".format(200)
+        val shown = near.strongest(2_000, { null }) { id, _ -> if (id == fresh) Arrival.NEW else Arrival.BEFORE }
+        assertEquals("한 번 튄 값은 쓰지 않는다", fresh to -72, shown.first().run { id to rssiDbm })
+        assertEquals(listOf(-40, -40, -41, -41, -42), shown.drop(1).map { it.rssiDbm })
+        assertTrue(near.strongest(20_000, { null }) { _, _ -> null }.isEmpty())
+        assertTrue("지금 안 들려도 이 보드로 들은 적은 있다", near.hasHeard(setOf(fresh, "없음")))
+        near.clear()
+        assertFalse(near.hasHeard(setOf(fresh)))
+    }
+
     @Test fun strengthIgnoresGapsAndRefusesMostlySilence() {
         assertEquals(Strength(-50, -58, -42), strengthOf(List(100) { if (it % 5 == 0) null else -(40 + it % 21) }))
         assertNull(strengthOf(List(100) { if (it < 60) null else -50 }))
     }
 
-    @Test fun strengthsAreKeptPerHotspot() {
+    @Test fun strengthsAreKeptPerDevice() {
         val saved = ApplicationProvider.getApplicationContext<Context>().getSharedPreferences("t", Context.MODE_PRIVATE)
         DistanceStore(saved).save("a", 2, Strength(-50, -55, -45))
         assertEquals(mapOf(2 to Strength(-50, -55, -45)), DistanceStore(saved).load("a"))

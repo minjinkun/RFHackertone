@@ -23,6 +23,7 @@ import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
 import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.Listening
 import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
@@ -66,7 +67,7 @@ class SurveyTest {
     private val actions = object : AppActions by Samples.NoActions {
         override fun startSurvey(stops: List<GridPoint>) { calls += "start"; survey = SurveyState(stops) }
         override fun measureStop(stop: Int) { calls += "measure $stop"; survey = survey?.copy(measuring = stop, startedAt = Samples.now) }
-        override fun recheckSurvey() { calls += "recheck" }
+        override fun askForBoard() { calls += "recheck" }
         override fun endSurvey() { calls += "end"; survey = null }
         override fun pinDevice(eventId: String, key: String) {
             calls += "pin $eventId $key"
@@ -79,12 +80,16 @@ class SurveyTest {
         }
         override fun prepareWalk(backOpen: Boolean) { calls += "walk $backOpen"; survey = walking(WalkPhase.READY, backOpen) }
         override fun startWalk() { calls += "go"; survey = walking(WalkPhase.WALKING) }
+        override fun walkFor(key: String?) {
+            calls += "only $key"
+            survey = walking(WalkPhase.READY).copy(listening = Listening(focus = key, name = "예시 핫스팟".takeIf { key != null }))
+        }
         override fun finishWalk() { calls += "finish"; survey = walking(WalkPhase.DONE) }
     }
 
     private fun walking(phase: WalkPhase, backOpen: Boolean = true): SurveyState {
         val path = WalkPath(Samples.large, Samples.large.walkStops(backOpen)!!)
-        val found = if (phase == WalkPhase.READY) emptyList() else Samples.survey.devices.take(1)
+        val found = if (phase == WalkPhase.READY) emptyList() else Samples.survey.devices
         val passed = when (phase) { WalkPhase.READY -> emptySet(); WalkPhase.WALKING -> setOf(0); else -> path.stops.indices.toSet() }
         return SurveyState(path.stops, passed, devices = found, walk = WalkState(path.points, path.meters, backOpen, phase, path.pointAt(5.0), 5.0, 9, 4))
     }
@@ -102,15 +107,73 @@ class SurveyTest {
         compose.onNodeWithText("측정 시작").performClick()
         compose.onNodeWithText("아직 임시 위치입니다", substring = true).assertExists()
         shoot("walk-walking")
-        survey = survey!!.copy(problem = MeterProblem.NO_HOTSPOT)
-        compose.onNodeWithText("지금 핫스팟이 들리지 않습니다", substring = true).assertExists()
+        // 걷는 동안에도 볼 기기를 고를 수 있다.
+        compose.onNodeWithText("이름 없는 블루투스 기기").performClick()
+        compose.onNode(hasContentDescription("고른 기기는 D6 부근", substring = true)).assertExists()
+        survey = survey!!.copy(problem = MeterProblem.SILENT)
+        compose.onNodeWithText("보드의 응답을 기다리는 중입니다. 보드가", substring = true).assertExists()
         survey = survey!!.copy(problem = null)
         compose.onNodeWithText("측정 종료").performClick()
+        compose.onNodeWithText("기기 3대의 위치를 어림했습니다", substring = true).assertExists()
         shoot("walk-done")
         assertEquals(listOf("walk true", "walk false", "walk true", "go", "finish"), calls)
         survey = survey!!.copy(problem = MeterProblem.UNPLUGGED, walk = survey!!.walk!!.copy(phase = WalkPhase.READY))
         compose.onNodeWithText("ESP32를 꽂아 주세요").assertExists()
         compose.onNodeWithText("측정 시작").assertDoesNotExist()
+    }
+
+    @Test
+    fun `다 걸은 뒤 핫스팟 하나만 골라 다시 걷고 모두 듣기로 돌아온다`() {
+        survey = walking(WalkPhase.DONE)
+        openApp(Samples.quiet)
+        compose.onNodeWithText("걸으면서 재기").performClick()
+        // 블루투스는 하나만 들어도 더 자주 들리지 않아 권하지 않는다.
+        compose.onNodeWithText("이름 없는 블루투스 기기").performClick()
+        compose.onNodeWithText("이 기기만 다시 걷기").assertDoesNotExist()
+        compose.onNodeWithText("예시 핫스팟").performClick()
+        compose.onNodeWithText("이 기기만 다시 걷기").performClick()
+        compose.onNodeWithText("예시 핫스팟 하나만 들으며", substring = true).assertExists()
+        shoot("walk-only-ready")
+        survey = survey!!.copy(problem = MeterProblem.FOCUS_LOST)
+        compose.onNodeWithText("신호 안 들림").assertExists()
+        shoot("walk-only-lost")
+        survey = survey!!.copy(problem = null)
+        compose.onNodeWithText("모두 듣기").performClick()
+        compose.onNodeWithText("핫스팟과 공유기를 모두 들으며", substring = true).assertExists()
+        assertEquals(listOf("only a", "only null"), calls)
+    }
+
+    @Test
+    fun `걷기 시작하고 끝내도 구조도는 움직이지 않는다`() {
+        survey = walking(WalkPhase.READY)
+        openApp(Samples.alert)
+        compose.onNodeWithText("걸으면서 재기").performClick()
+        val places = WalkPhase.entries.map {
+            survey = walking(it)
+            compose.waitForIdle()
+            compose.onNode(hasContentDescription("책상 구조도", substring = true)).fetchSemanticsNode().boundsInRoot
+        }
+        assertEquals(places.toString(), 1, places.toSet().size)
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun walk_tiny() {
+        survey = walking(WalkPhase.DONE)
+        openApp(one)
+        compose.onNodeWithText("걸으면서 재기").performClick()
+        shoot("tiny-walk-done")
+    }
+
+    @Test
+    fun walk_big() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        survey = walking(WalkPhase.READY)
+        openApp(one)
+        compose.onNodeWithText("걸으면서 재기").performClick()
+        shoot("big-walk-ready")
+        survey = walking(WalkPhase.DONE)
+        shoot("big-walk-done")
     }
 
     @OptIn(ExperimentalRoborazziApi::class)
@@ -127,7 +190,7 @@ class SurveyTest {
         compose.setContent {
             NyangiTheme {
                 Surface {
-                    survey?.let { SurveyScreen(Samples.large, it, monitor, actions::measureStop, { id, device -> actions.pinDevice(id, device.key) }, actions::recheckSurvey, actions::endSurvey, { calls += "back" }, clock = { at }) }
+                    survey?.let { SurveyScreen(Samples.large, it, monitor, actions::measureStop, { id, device -> actions.pinDevice(id, device.key) }, actions::askForBoard, actions::endSurvey, { calls += "back" }, clock = { at }) }
                 }
             }
         }
@@ -175,7 +238,7 @@ class SurveyTest {
         compose.onNodeWithText("확인할 이벤트 1건").performClick()
         compose.onNodeWithText("확인함").assertExists()
         compose.onNodeWithText("재기 0/6").performClick()
-        compose.onNodeWithText("핫스팟 위치 찾기").assertExists()
+        compose.onNodeWithText("기기 위치 찾기").assertExists()
     }
 
     @Test
@@ -305,13 +368,13 @@ class SurveyTest {
     }
 
     @Test
-    fun `보드를 꽂고 핫스팟을 찾으면 잴 수 있다`() {
+    fun `보드를 꽂고 신호가 들리면 잴 수 있다`() {
         open(SurveyState(Samples.survey.stops, problem = MeterProblem.UNPLUGGED))
         compose.onNodeWithText("ESP32를 꽂아 주세요").assertExists()
         shoot("survey-unplugged")
-        survey = survey!!.copy(problem = MeterProblem.NO_HOTSPOT)
-        compose.onNodeWithText("핫스팟을 찾는 중입니다").assertExists()
-        shoot("survey-no-hotspot")
+        survey = survey!!.copy(problem = MeterProblem.NOTHING_HEARD)
+        compose.onNodeWithText("들리지 않아도 기기가 없다는 뜻은 아닙니다", substring = true).assertExists()
+        shoot("survey-nothing-heard")
         survey = survey!!.copy(problem = null)
         compose.onNodeWithText("여기서 재기").assertExists()
     }
@@ -379,7 +442,7 @@ class SurveyTest {
         compose.onNodeWithText("자리는 아직 모릅니다").assertExists()
         // 뒤로 가면 재던 화면이다.
         compose.onNodeWithContentDescription("뒤로").performClick()
-        compose.onNodeWithText("핫스팟 위치 찾기").assertExists()
+        compose.onNodeWithText("기기 위치 찾기").assertExists()
     }
 
     @Test
@@ -394,7 +457,7 @@ class SurveyTest {
         compose.onNodeWithText("20초 전에 직접 잰 자리").assertExists()
         // 뒤로 가면 걷던 화면이다.
         compose.onNodeWithContentDescription("뒤로").performClick()
-        compose.onNodeWithText("다시 걷기").assertExists()
+        compose.onNodeWithText("이 기기만 다시 걷기").assertExists()
     }
 
     @Test

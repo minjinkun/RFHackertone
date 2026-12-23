@@ -95,7 +95,7 @@ data class BoardTarget(val alertDbm: Int, val band: BoardBand = BoardBand.HOTSPO
 }
 
 /** 기기 하나를 한 번 들은 것. 원래 주소는 보드 밖으로 나오지 않는다. */
-data class Sighting(
+data class BoardSighting(
     /** 보드에만 있는 값과 섞어 해시한 주소. 같은 보드면 다시 켜도 같다. */
     val id: String,
     val band: BoardBand,
@@ -139,10 +139,10 @@ class HotspotBoard internal constructor(
     private val _state = MutableStateFlow<BoardState>(BoardState.Unplugged)
     val state: StateFlow<BoardState> = _state.asStateFlow()
 
-    private val _seen = MutableSharedFlow<List<Sighting>>(extraBufferCapacity = 256)
+    private val _seen = MutableSharedFlow<List<BoardSighting>>(extraBufferCapacity = 256)
 
     /** 들은 것이 올 때마다 하나씩. 못 들은 기기는 들어 있지 않다. */
-    val seen: SharedFlow<List<Sighting>> = _seen.asSharedFlow()
+    val seen: SharedFlow<List<BoardSighting>> = _seen.asSharedFlow()
     private val _names = MutableStateFlow<Map<String, String>>(emptyMap())
 
     /** 기기가 알린 이름. 약 8초마다 오고, 이름을 숨긴 기기는 없다. */
@@ -212,7 +212,8 @@ class HotspotBoard internal constructor(
                 if (one.isOutdated) _state.value = BoardState.Outdated
                 else if (one.band() != want.band) _state.value = BoardState.Silent
                 else {
-                    if (one.names.isNotEmpty()) _names.update { it + one.names }
+                    val named = one.names + listOfNotNull(one.id?.let { id -> one.name?.ifBlank { null }?.let { id to it } })
+                    if (named.any { (id, name) -> _names.value[id] != name }) _names.update { it + named }
                     // 하나만 들을 때는 목록 대신 상태가 자주 온다. 새로 들은 것이 없어도 같은 값을 되풀이하므로 센 수로 가린다.
                     val fresh = one.count == null || one.count != counted
                     counted = one.count
@@ -281,6 +282,8 @@ internal data class BoardMessage(
     val devices: Int? = null,
     val id: String? = null,
     val focus: String? = null,
+    /** 예전 앱이 남긴 핫스팟 이름. 있으면 보드가 목록을 보내지 않는다. */
+    val ssid: String? = null,
     /** 하나만 들을 때 지금까지 들은 수. */
     val count: Long? = null,
     /** 기기마다 [해시한 주소, 세기, 채널, 몇 ms 전에 들었는지]. */
@@ -302,19 +305,20 @@ internal data class BoardMessage(
     }
 
     /** [now]는 보드가 이 줄을 보낸 때다. 모양이 다른 항목은 0으로 채우지 않고 버린다. */
-    fun sightings(target: BoardTarget, now: Long): List<Sighting> = when {
+    fun sightings(target: BoardTarget, now: Long): List<BoardSighting> = when {
         state == "seen" -> seen.mapNotNull { one ->
             runCatching {
                 val (id, rssi, channel, ago) = one.map { it.jsonPrimitive }
-                Sighting(id.content, band(), rssi.int, channel.int.takeIf { it > 0 }, now - ago.long)
+                BoardSighting(id.content, band(), rssi.int, channel.int.takeIf { it > 0 }, now - ago.long)
             }.getOrNull()?.takeIf { boardId.matches(it.id) }
         }
         state == "ok" && count != null && id != null && id == target.focus && rssi != null && heardMsAgo != null && heardMsAgo < 1000 ->
-            listOf(Sighting(id, band(), rssi, channel?.takeIf { it > 0 }, now - heardMsAgo - MEDIAN_MS / 2))
+            listOf(BoardSighting(id, band(), rssi, channel?.takeIf { it > 0 }, now - heardMsAgo - MEDIAN_MS / 2))
         else -> emptyList()
     }
 
-    fun agreesWith(target: BoardTarget) = band() == target.band && limit == target.alertDbm && focus.orEmpty() == target.focus.orEmpty()
+    fun agreesWith(target: BoardTarget) =
+        band() == target.band && limit == target.alertDbm && focus.orEmpty() == target.focus.orEmpty() && ssid.isNullOrEmpty()
 }
 
 private val boardJson = Json { ignoreUnknownKeys = true }

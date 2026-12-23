@@ -85,7 +85,7 @@ fun MonitorScreen(
     onConnection: () -> Unit,
     onRoom: () -> Unit,
     onRecords: () -> Unit,
-    /** 점검할 장치가 없으면 null이고, 점검으로 가는 길도 없다. */
+    /** 잴 장치가 없으면 null이고, 점검으로 가는 길도 없다. */
     check: RoomCheck?,
     onCheck: () -> Unit,
     /** 재던 것이 있으면 남아 있다. */
@@ -100,7 +100,7 @@ fun MonitorScreen(
     val lead = events.firstOrNull()?.takeIf { it.reviewStatus == ReviewStatus.UNREVIEWED }
     val live = monitor.connection != Connection.LOST
     var measuring by rememberSaveable { mutableStateOf(false) }
-    // ESP32가 찾는 핫스팟은 지금 뜬 이벤트와 다른 신호일 수 있어서, 이벤트의 자리 대신 교실 전체를 기준으로 고른다.
+    // 재서 찾는 기기는 지금 뜬 이벤트와 다른 신호일 수 있어서, 이벤트의 자리 대신 교실 전체를 기준으로 고른다.
     // 큰 교실은 고르는 데 오래 걸려서 화면이 멈칫하지 않게 따로 계산하고, 구조도가 바뀌면 이전 경로부터 지운다.
     val choice by produceState<Choice?>(null, layout, measuring) {
         value = null
