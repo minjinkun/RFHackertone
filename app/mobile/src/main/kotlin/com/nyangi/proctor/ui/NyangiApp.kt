@@ -41,10 +41,12 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.SetupState
+import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.ReviewStatus
+import kotlinx.coroutines.delay
 
 private enum class Tab(val word: String, val icon: ImageVector) {
     MONITOR("감독", Icons.Seats),
@@ -60,6 +62,7 @@ private const val CONNECTION = "connection"
 private const val ROOMS = "rooms"
 private const val NEW_ROOM = "new-room"
 private const val SAVE_ROOM = "save-room"
+private const val SURVEY = "survey"
 
 /** 다른 교실을 고르면 사라지는 것이 있는지. 저장하지 않은 구조도와, 아직 구조도로 만들지 않은 사진이다. */
 private val SetupState.losesWork get() = unsaved || layout == null && photos.isNotEmpty()
@@ -70,6 +73,7 @@ fun NyangiApp(
     setup: SetupState,
     monitor: MonitorState?,
     actions: AppActions,
+    survey: SurveyState? = null,
     cameraPreview: @Composable (Modifier) -> Unit,
 ) = NyangiTheme {
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
@@ -115,11 +119,11 @@ fun NyangiApp(
         val inside = Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
         val whole = inside.windowInsetsPadding(WindowInsets.systemBars.only(WindowInsetsSides.Bottom))
         val layout = setup.layout
+        val waiting = monitor?.snapshot?.activeEvents.orEmpty().count { it.reviewStatus == ReviewStatus.UNREVIEWED }
         when (val open = page) {
             null -> Column {
-                Tabs(tab, setup, monitor, actions, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f))
+                Tabs(tab, setup, monitor, actions, survey, flashed, edited, rooms, ::save, { page = it }, { tab = it }, inside.weight(1f))
                 HorizontalDivider(color = Rule)
-                val waiting = monitor?.snapshot?.activeEvents.orEmpty().count { it.reviewStatus == ReviewStatus.UNREVIEWED }
                 TabBar(tab, waiting) { tab = it }
             }
             CAMERA -> CameraScreen(
@@ -141,6 +145,10 @@ fun NyangiApp(
                 onBack = close,
                 modifier = whole,
             )
+            // 앱이 꺼졌다 켜지면 재던 값은 남지 않으므로 감독 화면으로 돌아간다.
+            SURVEY -> if (survey == null || layout == null) LaunchedEffect(Unit) { delay(1_000); close() } else {
+                SurveyScreen(layout, survey, waiting, actions::measureStop, actions::recheckSurvey, { actions.endSurvey(); close() }, close, whole)
+            }
             ROOMS -> rooms(back, whole)
             NEW_ROOM -> RoomNameScreen(setup, saving = false, remember { System.currentTimeMillis() }, { choose(it); tab = Tab.ROOM; close() }, back, whole)
             SAVE_ROOM -> RoomNameScreen(setup, saving = true, remember { System.currentTimeMillis() }, { name ->
@@ -191,6 +199,7 @@ private fun Tabs(
     setup: SetupState,
     monitor: MonitorState?,
     actions: AppActions,
+    survey: SurveyState?,
     flashed: MutableState<String?>,
     edited: MutableState<Boolean>,
     rooms: @Composable ((() -> Unit)?, Modifier) -> Unit,
@@ -220,7 +229,10 @@ private fun Tabs(
         monitor == null -> ConnectionScreen(null, actions::useServer, actions::useExample, onBack = null, modifier, setup) { onOpen(ROOMS) }
         tab == Tab.SENSORS -> SensorScreen(monitor, modifier)
         tab == Tab.RECORDS -> RecordScreen(monitor, onOpen, modifier)
-        else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, flashed, modifier)
+        else -> MonitorScreen(layout, setup.room, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, survey, { stops ->
+            if (stops != null) actions.startSurvey(stops)
+            onOpen(SURVEY)
+        }, flashed, modifier)
     }
 }
 
