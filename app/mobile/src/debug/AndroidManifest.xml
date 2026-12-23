@@ -15,5 +15,19 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- 휴대폰을 돌리며 실시간으로 책상을 찾는 것만 시험하는 화면. 본 장면을 앱 폴더에 남긴다. -->
+        <activity
+            android:name=".debug.LiveTrialActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="true"
+            android:label="실시간 인식 시험"
+            android:screenOrientation="sensorLandscape"
+            android:taskAffinity="com.nyangi.proctor.live">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
     </application>
 </manifest>

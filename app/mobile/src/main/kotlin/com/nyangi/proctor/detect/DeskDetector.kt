@@ -16,7 +16,9 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 private const val MODEL = "dfine_s_obj365.onnx"
-private const val SIZE = 640
+const val SIZE = 640
+
+private val BRIGHTNESS = FloatArray(256) { it / 255f }
 
 /**
  * D-FINE S 모델로 사진에서 책상과 의자를 찾는다. 메모리를 많이 쓰므로 다 쓰면 바로 닫는다.
@@ -32,12 +34,26 @@ class DeskDetector(context: Context, private val tilesPerSide: Int = 2, private 
     }
     private val input: FloatBuffer = ByteBuffer.allocateDirect(3 * SIZE * SIZE * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
     private val pixels = IntArray(SIZE * SIZE)
+    private val bytes = ByteArray(SIZE * SIZE * 4)
+    private val colors = FloatArray(3 * SIZE * SIZE)
 
     fun detect(path: String): PhotoDetections {
         val tiles = tiles(tilesPerSide)
         val photo = readUpright(path, shortSide = (SIZE / tiles.last().width).roundToInt())
         val found = tiles.flatMap { run(photo, it) }
         return PhotoDetections(photo.width, photo.height, mergeSame(found)).also { photo.recycle() }
+    }
+
+    /** 이미 640x640으로 줄인 장면을 한 번 본다. 점마다 빨강, 초록, 파랑, 빈칸 순서로 1바이트씩이다. */
+    fun see(rgba: ByteBuffer): List<Detection> {
+        rgba.rewind()
+        rgba.get(bytes)
+        var at = 0
+        for (color in 0..2) for (i in color until bytes.size step 4) colors[at++] = BRIGHTNESS[bytes[i].toInt() and 0xFF]
+        input.clear()
+        input.put(colors)
+        input.flip()
+        return mergeSame(infer(tiles(1).single()))
     }
 
     private fun run(photo: Bitmap, tile: Area): List<Detection> {
@@ -54,13 +70,16 @@ class DeskDetector(context: Context, private val tilesPerSide: Int = 2, private 
         input.clear()
         for (shift in intArrayOf(16, 8, 0)) for (p in pixels) input.put((p shr shift and 0xFF) / 255f)
         input.flip()
-        return OnnxTensor.createTensor(environment, input, longArrayOf(1, 3, SIZE.toLong(), SIZE.toLong())).use { tensor ->
+        return infer(tile)
+    }
+
+    private fun infer(tile: Area): List<Detection> =
+        OnnxTensor.createTensor(environment, input, longArrayOf(1, 3, SIZE.toLong(), SIZE.toLong())).use { tensor ->
             session.run(mapOf("pixel_values" to tensor)).use { result ->
                 fun output(name: String) = (result.get(name).get() as OnnxTensor).floatBuffer.let { FloatArray(it.remaining()).also(it::get) }
                 decode(output("logits"), output("pred_boxes"), tile, threshold)
             }
         }
-    }
 
     override fun close() = session.close()
 }
