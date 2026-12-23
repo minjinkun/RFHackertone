@@ -47,6 +47,9 @@ internal class NearDevices {
         }.sortedWith(compareBy<NearDevice> { it.arrival != Arrival.NEW }.thenByDescending { it.rssiDbm }).take(MOST_SHOWN)
     }
 
+    /** 최근 10초에 들은 것. 보드가 등록하는 것과 같은 시간이다. */
+    fun ids(now: Long): Set<String> = recent.filterValues { heard -> heard.any { now - it.atMs <= WINDOW_MS } }.keys.toSet()
+
     /** 대역이나 추적할 기기를 바꿨다. 보드는 그대로다. */
     fun forget() = recent.clear()
 

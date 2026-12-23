@@ -28,7 +28,7 @@ import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.Strength
 import com.nyangi.proctor.data.problem
-import com.nyangi.proctor.data.isSchoolWifi
+import com.nyangi.proctor.data.sharedNames
 import com.nyangi.proctor.data.strengthOf
 import com.nyangi.proctor.data.suggestedBoardCue
 import com.nyangi.proctor.scan.BoardBand
@@ -111,7 +111,7 @@ class BoardTest {
         compose.onNodeWithText("이름 없는 Wi-Fi 기기").assertExists()
         compose.onNodeWithText("예시 핫스팟").performClick()
         compose.onNodeWithText("블루투스 (BLE)").performClick()
-        compose.onNodeWithText("지금 들리는 기기 빼기").performClick()
+        compose.onNodeWithText("지금 들리는 것 등록").performClick()
         assertEquals(listOf("follow $ID", "BLE", "skip true"), panel.calls)
     }
 
@@ -179,7 +179,7 @@ class BoardTest {
     @Test fun barOpensTheScreen() {
         compose.setContent { NyangiApp(SetupState(layout = Samples.small), Samples.quiet, Samples.NoActions, board = Fake(near)) { Box(it) } }
         compose.onRoot().captureRoboImage("build/screens/board-bar.png")
-        compose.onNodeWithText("핫스팟이 가까이 있음").performClick()
+        compose.onNodeWithText("2.4GHz 신호가 가까이 있음").performClick()
         compose.onNodeWithText("하나만 추적하기").assertExists()
     }
 
@@ -204,19 +204,28 @@ class BoardTest {
         assertFalse(near.hasHeard(setOf(fresh)))
     }
 
-    @Test fun schoolWifiIsLeftOutByName() {
-        for (name in listOf("eduroam", "sejong", "sejong-guest", "sejong-help", "[LG_CeilingCassette A/C]005d")) assertTrue(name, isSchoolWifi(name))
-        for (name in listOf("ms1234", "sejong 학생 폰", "iPhone", "305", "AndroidHotspot1234")) assertFalse(name, isSchoolWifi(name))
+    @Test fun registersOnlyNamesThatManyAccessPointsShare() {
+        val names = mapOf("a" to "예시대학교", "b" to "예시대학교", "c" to "iPhone", "d" to "", "e" to "")
+        assertEquals("흔한 이름 하나로 학생 핫스팟까지 빼지 않는다", setOf("예시대학교"), sharedNames(names.keys + "f", names::get))
         val near = NearDevices()
-        near.add(listOf("a", "b", "c").map { BoardSighting(it, BoardBand.HOTSPOT, -50, 6, 1_000) })
-        val names = mapOf("a" to "eduroam", "b" to "ms1234")
-        assertEquals(listOf("b", "c"), near.strongest(1_500, names::get, { id -> names[id]?.let(::isSchoolWifi) == true }) { _, _ -> null }.map { it.id })
+        near.add(listOf(BoardSighting("a", BoardBand.HOTSPOT, -50, 6, 1_000), BoardSighting("c", BoardBand.HOTSPOT, -50, 6, 9_000)))
+        assertEquals("보드가 등록하는 10초와 같다", setOf("c"), near.ids(12_000))
+        assertEquals(listOf("c"), near.strongest(9_500, names::get, { names[it] == "예시대학교" }) { _, _ -> null }.map { it.id })
     }
 
-    @Test fun onlySchoolWifiAroundDoesNotStopTheMeasuring() {
+    @Test @Config(qualifiers = "w411dp-h1500dp-420dpi")
+    fun tellsHowManyAreRegistered() {
+        val panel = object : BoardPanel by Fake(near.copy(rssiDbm = -48, alarm = false)) { override val registered = 87 }
+        compose.setContent { NyangiTheme { Surface { BoardScreen(panel, {}) } } }
+        compose.onRoot().captureRoboImage("build/screens/board-registered.png")
+        compose.onNodeWithText("등록해서 뺀 기기 87대").assertExists()
+        compose.onNodeWithText("더 등록하기").assertExists()
+    }
+
+    @Test fun onlyRegisteredDevicesAroundDoesNotStopTheMeasuring() {
         assertNull(BoardState.Searching(leftOut = 3).problem(BoardTarget(-35)))
-        show("board-school-only", BoardState.Searching(leftOut = 3))
-        compose.onNodeWithText("학교 와이파이 말고는 아직 없습니다").assertExists()
+        show("board-registered-only", BoardState.Searching(leftOut = 3))
+        compose.onNodeWithText("등록한 것 말고는 아직 없습니다").assertExists()
     }
 
     @Test fun strengthIgnoresGapsAndRefusesMostlySilence() {
@@ -283,6 +292,23 @@ class BoardTest {
         val watch = BoardWatch(ctx)
         assertEquals(BoardBand.HOTSPOT, watch.target.band)
 
+        // HackRF가 지목한 채널에 머문다.
+        val wifiCue = BoardCue("e-ch6", BoardBand.HOTSPOT, 6, "HackRF 제안: 2.4GHz 6번 채널")
+        watch.followCue(wifiCue)
+        assertEquals(6, watch.target.cueChannel)
+        // 하나만 추적하면 그 기기가 다른 채널일 수 있다.
+        watch.follow(ID)
+        assertEquals(0, watch.target.cueChannel)
+        watch.follow(null)
+        assertEquals(6, watch.target.cueChannel)
+        // 위치를 재는 동안에는 모든 채널을 듣고, 끝나면 돌아온다.
+        watch.hold(true)
+        assertEquals(0, watch.target.cueChannel)
+        watch.hold(false)
+        assertEquals(6, watch.target.cueChannel)
+        watch.followCue(null)
+        assertEquals("이벤트가 끝나면 푼다", 0, watch.target.cueChannel)
+
         val bleCue = BoardCue("e-ble", BoardBand.BLE, null, "HackRF 제안: 블루투스(BLE) 대역")
         watch.followCue(bleCue)
         assertEquals(BoardBand.BLE, watch.target.band)
@@ -303,7 +329,7 @@ class BoardTest {
         watch.followCue(BoardCue("e-wifi", BoardBand.HOTSPOT, 6, "HackRF 제안: 2.4GHz 6번 채널"))
         assertEquals(BoardBand.BLE, watch.target.band)
         watch.hold(false)
-        assertEquals(BoardBand.HOTSPOT, watch.target.band)
+        assertEquals(BoardBand.HOTSPOT to 6, watch.target.run { band to cueChannel })
 
         // 이벤트 종료 시 제안을 비운다.
         watch.followCue(null)

@@ -4,9 +4,10 @@
 // 받는 명령(한 줄에 하나)
 //   B0, B1     핫스팟, 블루투스(BLE). 무선 회로가 하나라 바꿀 때마다 다시 켜서 하나만 쓴다
 //   T-35       경보 기준(dBm)
+//   C6         HackRF가 지목한 Wi-Fi 채널(1~13)에 집중한다. "C0"은 1~13 전체 스윕으로 복귀
 //   F3fa2...   이 기기만 듣는다. 핫스팟이면 그 채널에 머물러 훨씬 자주 잰다. "F"만 보내면 모두 듣는다
-//   X, Y       지금 들리는 기기를 빼기, 뺀 것 되돌리기
-//   Sms1234    예전 앱이 쓰는 방식. 이름으로 찾은 핫스팟 하나만 듣는다. "S"만 보내면 그만둔다
+//   X, Y       10초 안에 들린 기기(교내 Wi-Fi 등)를 등록해 빼기, 등록한 것 모두 지우기. 여러 번 보내면 더해지고, 꺼져도 대역마다 기억한다
+//   Sms1234    특정 핫스팟 이름 필터. "S"만 보내면 이름 없이 모든 미등록 2.4GHz 신호를 듣는다
 //   P50        기기 하나만 들을 때 묻는 간격(ms). 0이면 묻지 않고 듣기만 한다
 //
 // 기기 주소는 그대로 보내지 않고, 이 보드에만 있는 값과 섞어 해시한 것을 보낸다. 접속하거나 내용을 읽지 않는다.
@@ -21,6 +22,7 @@
 
 String target = "";             // 이름으로 찾을 핫스팟. 비어 있으면 모두 듣는다
 String focus = "";              // 이 기기만 들을 때 그 기기의 해시
+int cueChannel = 0;             // 1~13이면 HackRF가 지목한 해당 채널에 집중, 0이면 전체 스윕
 float alarmDbm = -35;
 const float REARM_DB = 4;       // 기준 근처에서 켜졌다 꺼졌다 하지 않게 한다
 const int BUZZER_PIN = -1;      // 능동 부저를 달면 그 핀 번호
@@ -58,7 +60,8 @@ struct Near {
   char name[33], id[13];
 };
 Near nearby[NEAR], view[NEAR];
-uint8_t skipped[NEAR][6];
+const int SKIPS = 512;
+uint8_t skipped[SKIPS][6];
 int skips = 0;
 
 uint32_t lastAt(const Near &d) { return d.n ? d.at[(d.n - 1) % SAMPLES] : 0; }
@@ -90,10 +93,21 @@ void note(const uint8_t *mac, int rssi, int ch, const uint8_t *name, int len) {
 }
 
 void onPacket(void *buf, wifi_promiscuous_pkt_type_t type) {
-  if (type != WIFI_PKT_MGMT) return;
   auto *p = (wifi_promiscuous_pkt_t *)buf;
   int end = p->rx_ctrl.sig_len - 4;
-  if (end < 24 || (p->payload[0] != 0x80 && p->payload[0] != 0x50)) return;
+  if (end < 24) return;
+  if (type == WIFI_PKT_DATA) {
+    // 이름 미지정(순수 미등록 신호 추적) 모드에서는 비콘 없는 Wi-Fi 데이터 송신 기기도 잡는다.
+    if (channel || target.length()) return;
+    const uint8_t *ta = p->payload + 10;
+    if (ta[0] & 1) return;      // 멀티캐스트/브로드캐스트 송신자 제외
+    portENTER_CRITICAL(&lock_);
+    note(ta, p->rx_ctrl.rssi, p->rx_ctrl.channel, nullptr, 0);
+    portEXIT_CRITICAL(&lock_);
+    return;
+  }
+  if (type != WIFI_PKT_MGMT) return;
+  if (p->payload[0] != 0x80 && p->payload[0] != 0x50) return;
   if (channel) {
     if (memcmp(p->payload + 16, bssid, 6) != 0) return;
     portENTER_CRITICAL(&lock_);
@@ -155,8 +169,8 @@ String quoted(const char *s) {
 
 // 받는 쪽이 설정이 맞는지 확인하도록 항상 함께 보낸다.
 String settings() {
-  return "\"fw\":4,\"band\":\"" + String(ble ? "ble" : "wifi") + "\",\"ssid\":" + quoted(target.c_str()) + ",\"focus\":\"" + focus +
-         "\",\"limit\":" + String((int)lroundf(alarmDbm));
+  return "\"fw\":5,\"band\":\"" + String(ble ? "ble" : "wifi") + "\",\"ssid\":" + quoted(target.c_str()) + ",\"focus\":\"" + focus +
+         "\",\"skipped\":" + String(skips) + ",\"cue\":" + String(cueChannel) + ",\"limit\":" + String((int)lroundf(alarmDbm));
 }
 
 void setAlarm(bool on) {
@@ -206,12 +220,24 @@ void ask(const String &name) {
   esp_wifi_80211_tx(WIFI_IF_STA, f, 26 + n + sizeof rates, true);
 }
 
-// 채널을 돌며 묻고 듣는다.
+// 채널을 돌며 묻고 듣는다. cueChannel이 1~13이면 HackRF가 지목한 채널에 머물러 반응 속도를 높인다.
 void sweep() {
   static int ch = 0;
   static uint32_t since = 0, stay = 0, asked = 0;
   static uint32_t busyAt[14];
   uint32_t now = millis();
+  if (cueChannel >= 1 && cueChannel <= 13) {
+    if (ch != cueChannel) {
+      ch = cueChannel;
+      since = now;
+      esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+      ask("");
+    } else if (now - since >= 120) {
+      since = now;
+      ask("");
+    }
+    return;
+  }
   if (now - since >= stay) {
     ch = ch % 13 + 1;
     since = now;
@@ -317,18 +343,29 @@ void report() {
   statusAt = now;
   if (best < 0) return say("{\"state\":\"searching\"," + settings() + "}");
   say("{\"state\":\"ok\",\"rssi\":" + String(bestRssi) + ",\"ago\":" + (now - lastAt(view[best])) + ",\"t\":" + now + ",\"ch\":" + view[best].ch +
-      ",\"alarm\":" + (alarming ? "true" : "false") + ",\"devices\":" + devices + ",\"skipped\":" + skips + ",\"id\":\"" + view[best].id + "\",\"name\":" +
+      ",\"alarm\":" + (alarming ? "true" : "false") + ",\"devices\":" + devices + ",\"id\":\"" + view[best].id + "\",\"name\":" +
       quoted(view[best].name) + "," + settings() + "}");
+}
+
+// HackRF의 제안으로 대역을 바꾸면 보드가 다시 켜진다. 그때마다 등록한 것이 사라지지 않게 남긴다.
+void saveSkips() {
+  Preferences saved;
+  saved.begin("alarm");
+  const char *key = ble ? "skipBle" : "skipWifi";
+  if (skips) saved.putBytes(key, skipped, skips * 6);
+  else saved.remove(key);
+  saved.end();
 }
 
 // 감독관 휴대폰이나 학교 공유기처럼 원래 있던 기기를 뺀다. 주소를 바꾸는 기기는 얼마 뒤 다시 들린다.
 void skipNearby() {
   portENTER_CRITICAL(&lock_);
   for (Near &d : nearby) {
-    if (d.n && millis() - lastAt(d) < 10000 && skips < NEAR) memcpy(skipped[skips++], d.mac, 6);
+    if (d.n && millis() - lastAt(d) < 10000 && skips < SKIPS) memcpy(skipped[skips++], d.mac, 6);
     memset(&d, 0, sizeof d);
   }
   portEXIT_CRITICAL(&lock_);
+  saveSkips();
 }
 
 void setBand(bool wantBle) {
@@ -344,9 +381,16 @@ void command(String s) {
   s.trim();
   if (s == "B0" || s == "B1") setBand(s == "B1");
   if (s == "X") skipNearby();
-  if (s == "Y") skips = 0;
+  if (s == "Y") {
+    skips = 0;
+    saveSkips();
+  }
   if (s.startsWith("T") && s.substring(1).toFloat() < 0) alarmDbm = s.substring(1).toFloat();
   if (s.startsWith("P")) askMs = s.substring(1).toInt();
+  if (s.startsWith("C")) {
+    int c = s.substring(1).toInt();
+    if (c >= 0 && c <= 13) cueChannel = c;
+  }
   if (s.startsWith("F") && s.substring(1) != focus) {
     focus = s.substring(1);
     channel = 0;
@@ -379,6 +423,7 @@ void setup() {
   Preferences saved;
   saved.begin("alarm");
   ble = saved.getBool("ble", false);
+  skips = saved.getBytes(ble ? "skipBle" : "skipWifi", skipped, sizeof skipped) / 6;
   if (saved.getBytes("salt", salt, sizeof salt) != sizeof salt) {
     esp_fill_random(salt, sizeof salt);
     saved.putBytes("salt", salt, sizeof salt);
@@ -394,7 +439,7 @@ void setup() {
   WiFi.mode(WIFI_STA);
   esp_wifi_set_country_code("KR", false);
   esp_wifi_set_ps(WIFI_PS_NONE);
-  wifi_promiscuous_filter_t only = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT};
+  wifi_promiscuous_filter_t only = {.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA};
   esp_wifi_set_promiscuous_filter(&only);
   esp_wifi_set_promiscuous_rx_cb(onPacket);
   esp_wifi_set_promiscuous(true);

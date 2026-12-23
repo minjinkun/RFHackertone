@@ -50,8 +50,13 @@ private const val MEASURE_TICKS = SurveyState.SECONDS * 10
 /** 한 지점을 재는 동안 보드가 이 가운데 하나(10분의 1)보다 오래 끊겨 있었으면 안 들린 것을 믿을 수 없어 다시 재게 한다. */
 private const val MOST_QUIET = 10
 
+private const val NAMES = "registered_names"
+
 /** 대역을 바꾼 보드가 이 안에 돌아오지 않으면 빠졌거나 고장 난 것으로 본다. */
 private const val SWITCH_MS = 12_000L
+
+/** 등록할 때 듣는 시간. 보드도 이만큼 거슬러 올라가 등록한다. */
+private const val REGISTER_MS = 10_000L
 
 /** 들리는 기기를 이 간격으로 다시 추린다. 더 자주 바꾸면 누르려던 줄이 옮겨 간다. */
 private const val NEAR_EVERY_MS = 2_000L
@@ -65,7 +70,10 @@ data class BoardCue(
     val band: BoardBand,
     val channel: Int? = null,
     val label: String,
-)
+) {
+    /** 보드가 머물 채널. 정하지 않았거나 2.4GHz Wi-Fi가 아니면 0. */
+    val wifiChannel get() = channel?.takeIf { band == BoardBand.HOTSPOT && it in 1..13 } ?: 0
+}
 
 /** 이보다 오래 못 들었으면 지금 값이 아니다. 모두 들을 때는 센 기기도 1초쯤 걸러 들린다. */
 val BoardState.now get() = (this as? BoardState.Hearing)?.takeIf { it.heardMsAgo < 2000 }
@@ -107,7 +115,13 @@ interface BoardPanel {
     /** 이 기기 하나만 듣는다. null이면 모두 듣는다. */
     fun follow(id: String?)
 
-    /** 지금 들리는 기기를 빼거나, 뺀 것을 되돌린다. */
+    /** 등록해서 빼고 있는 기기의 수. */
+    val registered: Int get() = 0
+
+    /** 등록하려고 듣는 중. */
+    val registering: Boolean get() = false
+
+    /** 원래 있던 공유기와 기기를 10초 듣고 등록해 뺀다. 여러 번 하면 더해진다. false면 등록한 것을 모두 지운다. */
     fun skipNearby(skip: Boolean)
     fun measure(meters: Int)
     fun askPermission()
@@ -123,7 +137,12 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
     override var target by mutableStateOf(targetOn(if (saved.getBoolean("ble", false)) BoardBand.BLE else BoardBand.HOTSPOT))
         private set
     private val targets = MutableStateFlow(target)
-    private val board = HotspotBoard(context, target, ::isSchoolWifi)
+
+    /** 등록한 학교 와이파이의 이름. 무선을 읽는 스레드도 본다. */
+    @Volatile
+    private var names = saved.getStringSet(NAMES, null).orEmpty().toSet()
+    private val registers = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    private val board = HotspotBoard(context, target) { it in names }
     private val nearby = NearDevices()
     override var state by mutableStateOf<BoardState>(BoardState.Unplugged)
         private set
@@ -147,7 +166,11 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
 
     override var cue by mutableStateOf<BoardCue?>(null)
         private set
-    private var appliedCueKey: Pair<String, BoardBand>? = null
+    private var appliedCueKey: Triple<String, BoardBand, Int>? = null
+    override var registered by mutableIntStateOf(0)
+        private set
+    override var registering by mutableStateOf(false)
+        private set
     private var held = false
 
     /** 앱이 보이는 동안 돌린다. 어느 화면에 있어도 경보가 울린다. */
@@ -162,6 +185,8 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
             }
         }
         launch { board.seen.collect { nearby.add(it) } }
+        launch { board.registered.collect { registered = it } }
+        launch { registers.collectLatest { register() } }
         launch {
             switches.collectLatest { on ->
                 switching = on
@@ -173,7 +198,7 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
         launch {
             while (true) {
                 val old = before()?.comparedBy(::hasHeard)
-                near = nearby.strongest(SystemClock.elapsedRealtime(), ::nameOf, ::isSchool) { id, dbm -> old?.arrivalOf(id, target.band.kind, dbm) }
+                near = nearby.strongest(SystemClock.elapsedRealtime(), ::nameOf, ::isRegistered) { id, dbm -> old?.arrivalOf(id, target.band.kind, dbm) }
                 delay(NEAR_EVERY_MS)
             }
         }
@@ -219,7 +244,11 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
 
     private inline fun <T> whileBusy(work: () -> T): T {
         holding++
-        return try { work() } finally { holding-- }
+        tune()
+        return try { work() } finally {
+            holding--
+            followCue(cue)
+        }
     }
 
     override suspend fun measure(zoneId: String, seconds: Int): ZoneMeasurement = whileBusy {
@@ -236,14 +265,14 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
             }
             listening.cancel()
         }
-        zoneOf(zoneId, startedAt, ticks * TICK_MS, got.filterNot { isSchool(it.id) }, listening.value, ::nameOf, interrupted = quiet > ticks / MOST_QUIET)
+        zoneOf(zoneId, startedAt, ticks * TICK_MS, got.filterNot { isRegistered(it.id) }, listening.value, ::nameOf, interrupted = quiet > ticks / MOST_QUIET)
     }
 
     override fun nameOf(id: String) = board.names.value[id]
 
-    /** 이름은 8초쯤마다 와서, 막 꽂은 보드로 재면 학교 와이파이가 이름 없는 기기로 남을 수 있다. */
-    private fun isSchool(id: String) = target.band == BoardBand.HOTSPOT && target.focus != id && nameOf(id)?.let(::isSchoolWifi) == true
-    override fun hasHeard(ids: Set<String>) = nearby.hasHeard(ids)
+    private fun isRegistered(id: String) = target.band == BoardBand.HOTSPOT && target.focus != id && nameOf(id) in names
+
+    override fun hasHeard(ids: Set<String>) = registered > 0 || nearby.hasHeard(ids)
 
     private fun aim(next: BoardTarget) {
         if (next.band != target.band || next.focus != target.focus) nearby.forget()
@@ -260,40 +289,72 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
     override fun alertFrom(dbm: Int) = aim(target.copy(alertDbm = dbm))
 
     override fun listenTo(band: BoardBand) {
-        if (!busy && (band != target.band || target.focus != null)) aim(targetOn(band))
+        if (busy || band == target.band && target.focus == null) return
+        aim(targetOn(band))
+        tune()
     }
 
     override fun followCue(cue: BoardCue?) {
         this.cue = cue
-        if (cue == null) {
-            appliedCueKey = null
-            return
+        if (cue == null) appliedCueKey = null
+        else {
+            val key = Triple(cue.eventId, cue.band, cue.wifiChannel)
+            if (key != appliedCueKey && !busy && !held) {
+                appliedCueKey = key
+                listenTo(cue.band)
+            }
         }
-        val key = cue.eventId to cue.band
-        if (key == appliedCueKey || busy || held) return
-        appliedCueKey = key
-        if (target.band != cue.band) listenTo(cue.band)
+        tune()
+    }
+
+    /** HackRF가 지목한 채널에 머문다. 위치를 재거나 등록할 때는 다른 채널의 기기도 들어야 해서 모든 채널을 돈다. */
+    private fun tune() {
+        val channel = cue?.takeIf { it.band == target.band && !busy && !held && target.focus == null }?.wifiChannel ?: 0
+        if (channel != target.cueChannel) aim(target.copy(cueChannel = channel))
     }
 
     override fun hold(on: Boolean) {
-        val before = held
         held = on
-        if (before && !on) followCue(cue)
+        followCue(cue)
+    }
+
+    private suspend fun register() {
+        registering = true
+        try {
+            whileBusy {
+                delay(REGISTER_MS)
+                if (target.band == BoardBand.HOTSPOT) keepNames(names + sharedNames(nearby.ids(SystemClock.elapsedRealtime()), ::nameOf))
+                board.skipNearby(true)
+                nearby.forget()
+            }
+        } finally {
+            registering = false
+        }
+    }
+
+    private fun keepNames(all: Set<String>) {
+        names = all
+        saved.edit { putStringSet(NAMES, all) }
     }
 
     override fun follow(id: String?) {
-        if (!busy && id != target.focus) aim(target.copy(focus = id))
+        if (busy || id == target.focus) return
+        aim(target.copy(focus = id, cueChannel = 0))
+        tune()
     }
 
     override fun listenToAllHotspots() {
         if (busy) return
         aim(targetOn(BoardBand.HOTSPOT))
-        // 빼 둔 기기는 점검할 때 들리지 않아서, 되돌리면 새로 나타난 것이 된다.
-        board.skipNearby(false)
     }
 
     override fun skipNearby(skip: Boolean) {
-        if (!busy) board.skipNearby(skip)
+        if (busy) return
+        if (skip) registers.tryEmit(Unit)
+        else {
+            if (target.band == BoardBand.HOTSPOT) keepNames(emptySet())
+            board.skipNearby(false)
+        }
     }
 
     private fun alertKey(band: BoardBand) = if (band == BoardBand.BLE) "alertBle" else "alert"
