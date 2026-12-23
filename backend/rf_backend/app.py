@@ -183,7 +183,12 @@ def create_app(settings: Settings | None = None, service: Service | None = None)
     @app.get("/api/v1/dashboard/snapshot")
     async def get_snapshot() -> JSONResponse:
         etag = f'"snapshot-{service.epoch}-{service.log_end()}"'
-        return JSONResponse(service.snapshot(), headers={"ETag": etag, "Cache-Control": "no-cache"})
+        return JSONResponse(service.snapshot(), headers={
+            "ETag": etag,
+            "Cache-Control": "no-cache",
+            # A가 이벤트를 보내기 전에 서버의 모드를 확인한다.
+            "X-RF-Event-Source": settings.event_source,
+        })
 
     @app.get("/api/v1/dashboard/stream")
     async def get_stream(request: Request) -> StreamingResponse:
