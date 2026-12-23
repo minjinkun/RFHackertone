@@ -53,7 +53,7 @@ found.toJson()
 [{"device_key":"a1b2c3d4e5f60718","type":"WIFI_AP","name":"hotspot",
   "position":{"x_m":4.2,"y_m":2.7},
   "uncertainty":{"confidence":0.95,"major_axis_m":4.8,"minor_axis_m":3.1,"angle_deg":18.0},
-  "circles":[{"chance":0.5,"radius_m":1.6,"edge_rssi_dbm":-49.5},{"chance":0.8,"radius_m":2.7,"edge_rssi_dbm":-55.0}],
+  "circles":[{"chance":0.5,"radius_m":1.6},{"chance":0.8,"radius_m":2.7}],
   "outside_chance":0.08,"heard_zone_ids":["1","2","3"],
   "likely_desks":[{"desk_id":"B3","chance":0.31}]}]
 ```
@@ -66,28 +66,30 @@ found.toJson()
 - 구역이 한 줄로 늘어서면 양쪽을 구분할 수 없다. 교실에 고르게 퍼뜨린다.
 - 한 기기만 찾을 때는 `locateDesk(desks, stops)`를 쓴다. 유력한 책상 옆에서 더 재어 함께 넣으면 정확해진다.
 
-### 원 안에 들어오면 진동
+### 신호가 세지면 진동
 
 ```kotlin
-val target = found.first()
-scanner.vibrateInside(context, target.deviceKey, target.circles.last())   // 취소할 때까지 돈다
-// 화면도 바꾸려면: scanner.live().insideCircle(target.deviceKey, circle).collect { inside -> }
+scanner.vibrateWhenStrong(context, deviceKey)          // 기준 ALERT_DBM(-10dBm). 취소할 때까지 돈다
+scanner.vibrateWhenStrong(context, deviceKey, -35.0)   // 기준을 바꿀 때
+// 화면도 바꾸려면: scanner.live().strongerThan(deviceKey, -35.0).collect { strong -> }
 ```
 
-위치를 잰 `SignalScanner`가 `run()` 중이어야 한다. 폰의 위치를 아는 것이 아니라 대상의 신호가 원 가장자리(`edge_rssi_dbm`)보다 4dB 넘게 세졌는지 본다. 그래서 원 밖에서 울리거나 원 안에서 울리지 않을 수 있다. 핫스팟은 약 6초마다 갱신되므로 천천히 걷는다.
+`run()` 중이어야 한다. 한 번 울린 뒤에는 기준보다 4dB 넘게 약해졌다가 다시 세져야 또 울린다. 위치 추정 결과와는 상관없이 세기만 본다. 핫스팟은 약 6초마다 갱신되므로 늦게 울릴 수 있다.
+
+**-10dBm은 매우 센 값이다.** 시연 준비 중 S26 Ultra로 들은 핫스팟은 가장 셀 때도 -26dBm이었다(거리는 재지 않았다). 이 기준으로는 거의 울리지 않는다. 시연할 기기로 재어 보고 정한다.
 
 ### 실측 자료로 계산한 오차
 
 공개 자료 [CampusRSSI](https://github.com/jinyi-yoon/CampusRSSI)의 약 10×10m 공간 네 곳, 공유기 48대의 Wi-Fi 세기로 480번 계산했다. 방 크기는 아는 것으로 했다. **교실에서 S26 Ultra로 잰 값이 아니다.**
 
-| 잰 곳 | 80% 원의 반지름 중앙값 | 실제로 원 안에 든 비율 | 진동이 울린 자리가 원 안인 비율 |
-|---|---|---|---|
-| 3곳 | 4.0m | 85% | 75% |
-| 4곳 | 3.4m | 81% | 71% |
-| 6곳 | 3.0m | 83% | 71% |
-| 6곳 + 추정 위치 근처 6곳 | 2.0m | 86% | 71% |
+| 잰 곳 | 80% 원의 반지름 중앙값 | 실제로 원 안에 든 비율 |
+|---|---|---|
+| 3곳 | 4.0m | 85% |
+| 4곳 | 3.4m | 81% |
+| 6곳 | 3.0m | 83% |
+| 6곳 + 추정 위치 근처 6곳 | 2.0m | 86% |
 
-원 안의 자리 가운데 진동이 울리는 곳은 34~46%다. 더 큰 방에서는 오차가 훨씬 커진다. 16.7×10.8m 사무실에서 휴대폰끼리 4곳만 잰 [공개 자료](https://zenodo.org/records/6463354)로는 오차 중앙값이 4.8m였다.
+더 큰 방에서는 오차가 훨씬 커진다. 16.7×10.8m 사무실에서 휴대폰끼리 4곳만 잰 [공개 자료](https://zenodo.org/records/6463354)로는 오차 중앙값이 4.8m였다.
 
 ### 합성 신호로 계산한 오차
 

@@ -98,15 +98,13 @@ class DeviceLocatorTest {
         }
     }
 
-    /** 원의 가장자리 세기는 실제로 그 거리에서 들리는 세기와 비슷하고, 큰 원일수록 약해야 한다. */
     @Test
-    fun circlesGrowWithChanceAndKnowTheirEdgeStrength() {
+    fun circlesGrowWithChance() {
         val zones = positions.map { (id, at) -> zone(id, device("a", rssi(at, 3.5, 3.0))) }
         val found = locateDevices(zones, positions).single()
         val (small, large) = found.circles
         assertEquals(CIRCLE_CHANCES, found.circles.map { it.chance })
-        assertTrue(small.radius < large.radius && small.edgeRssiDbm > large.edgeRssiDbm)
-        for (circle in found.circles) assertEquals(rssi(PositionM(3.5 + circle.radius, 3.0), 3.5, 3.0), circle.edgeRssiDbm, 4.0)
+        assertTrue(small.radius < large.radius)
         assertTrue("\"circles\":[{\"chance\":0.5,\"radius_m\":" in listOf(found).toJson())
     }
 
