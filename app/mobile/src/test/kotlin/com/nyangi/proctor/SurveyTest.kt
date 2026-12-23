@@ -16,6 +16,7 @@ import com.nyangi.proctor.core.Search
 import com.nyangi.proctor.core.SearchBand
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.CIRCLE_CHANCE
+import com.nyangi.proctor.data.MAX_CIRCLE_RADIUS_M
 import com.nyangi.proctor.data.example
 import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.place.placeOf
@@ -111,29 +112,25 @@ class SurveyTest {
     }
 
     @Test
-    fun `80퍼센트 원을 그리고 이름은 95퍼센트 범위로 정한다`() {
+    fun `50퍼센트 핵심 원을 그리고 이름도 같은 원으로 정한다`() {
         val desks = room.desks.filter { it.found }.map { d -> room.metersOf(GridPoint(d.col.toFloat(), d.row.toFloat())).let { (x, y) -> DeskSpot("${d.row},${d.col}", x, y) } }
         val positions = stops.mapIndexed { i, stop -> "$i" to room.metersOf(stop).let { (x, y) -> PositionM(x, y) } }.toMap()
-        var kept = 0
         for (row in 0..5) for (col in listOf(0, 2, 4, 7)) {
             val zones = stops.indices.associateWith { zone(listOf(room.heard("a", GridPoint(col.toFloat(), row.toFloat()), stops[it]))) }
             val place = room.findDevices(stops, zones, 7).single().place
             val raw = locateDevices(zones.map { (i, z) -> z.copy(zoneId = "$i") }, positions, desks).single()
 
             // scan 모듈이 원의 확률을 바꾸면 앱에서 죽기 전에 여기서 걸린다.
-            val radius = raw.circles.first { it.chance == CIRCLE_CHANCE }.radius
+            val radius = raw.circles.first { it.chance == CIRCLE_CHANCE }.radius.coerceAtMost(MAX_CIRCLE_RADIUS_M)
             assertEquals(48, place.outline.size)
             for (p in place.outline) {
                 val (x, y) = room.toMeters(p)!!
                 assertEquals("원의 반지름", radius, hypot(x - raw.position.x, y - raw.position.y), .01)
             }
-            val wide = raw.run { MeterArea(position.x, position.y, uncertainty.majorAxis, uncertainty.minorAxis, uncertainty.angleDeg) }
             val circle = MeterArea(raw.position.x, raw.position.y, radius * 2, radius * 2, 0.0)
-            assertEquals("이름은 95% 범위", room.placeOf(wide)!!.label, place.label)
+            assertEquals("이름도 핵심 원 기준", room.placeOf(circle)!!.label, place.label)
             assertEquals("칠하는 좌석은 원", room.placeOf(circle)!!.seatIds, place.seatIds)
-            if (room.placeOf(circle)!!.label != place.label) kept++
         }
-        assertTrue("원으로 이름을 정했으면 달라졌을 자리가 있어야 이 시험이 뜻이 있다", kept > 0)
     }
 
     private val meter = FakeMeter()

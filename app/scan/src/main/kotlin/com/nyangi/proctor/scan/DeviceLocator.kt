@@ -149,17 +149,28 @@ private fun locateAreaWithGrid(
     for (v in outsideLogs) if (v > best) best = v
     val weights = DoubleArray(inside.size) { exp(inRoom[it] - best) }
     var insideSum = 0.0
-    for (w in weights) insideSum += w
+    var maxWeight = 0.0
+    for (w in weights) {
+        insideSum += w
+        if (w > maxWeight) maxWeight = w
+    }
     if (insideSum == 0.0) return null
+    // 교실 전체 평균 대신 가장 확률이 모인 봉우리(최대값의 절반 이상) 무게중심을 잡아
+    // 대칭·다봉 분포에서 원 중심이 교실 빈 한가운데로 끌리는 현상을 줄인다.
+    val peakCut = maxWeight * 0.5
     var xSum = 0.0
     var ySum = 0.0
+    var peakSum = 0.0
     for (i in inside.indices) {
         val w = weights[i]
-        xSum += w * inside[i].first
-        ySum += w * inside[i].second
+        if (w >= peakCut) {
+            xSum += w * inside[i].first
+            ySum += w * inside[i].second
+            peakSum += w
+        }
     }
-    val x = xSum / insideSum
-    val y = ySum / insideSum
+    val x = xSum / peakSum
+    val y = ySum / peakSum
     var xxSum = 0.0
     var yySum = 0.0
     var xySum = 0.0
@@ -225,9 +236,12 @@ internal fun locateArea(stops: List<StopReading>, desks: List<DeskSpot> = emptyL
     val weights = inRoom.map { exp(it - best) }
     val insideSum = weights.sum()
     if (insideSum == 0.0) return null
+    val peakCut = weights.max() * 0.5
+    val peakIdx = inside.indices.filter { weights[it] >= peakCut }
+    val peakSum = peakIdx.sumOf { weights[it] }
     fun mean(value: (Pair<Double, Double>) -> Double) = inside.indices.sumOf { weights[it] * value(inside[it]) } / insideSum
-    val x = mean { it.first }
-    val y = mean { it.second }
+    val x = peakIdx.sumOf { weights[it] * inside[it].first } / peakSum
+    val y = peakIdx.sumOf { weights[it] * inside[it].second } / peakSum
     // 격자 한 칸 안의 어디인지는 알 수 없으므로 그만큼 더한다.
     val cell = GRID_STEP * GRID_STEP / 12
     val xx = mean { (it.first - x) * (it.first - x) } + cell

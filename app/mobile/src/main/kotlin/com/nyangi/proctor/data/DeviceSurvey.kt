@@ -106,8 +106,11 @@ private const val MOST_DEVICES = 40
 /** 교실 밖일 확률이 이보다 크면 구조도에 놓지 않는다. */
 private const val OUTSIDE = .5
 
-/** 구조도에 그리는 원. 기기가 이 안에 있을 추정 확률이다. 95% 범위는 여러 곳을 재도 교실의 절반쯤을 덮어 볼 곳을 좁혀 주지 못한다. */
-const val CIRCLE_CHANCE = .8
+/** 구조도에 그리는 핵심 후보 원. 50% 반경으로 좁혀 실제 의심 책상 2~4칸을 바로 가리킨다. */
+const val CIRCLE_CHANCE = .5
+
+/** 측정이 흩어져도 원이 교실 전체를 덮지 않도록 반경 상한(m)을 둔다. */
+const val MAX_CIRCLE_RADIUS_M = 2.0
 
 /**
  * 지점마다 잰 신호로 기기의 위치를 구한다. 세게 들린 순서다. [measured]의 열쇠는 [stops]의 번호다.
@@ -128,17 +131,16 @@ fun ClassroomLayout.findDevices(stops: List<GridPoint>, measured: Map<Int, ZoneM
     val positions = stops.mapIndexed { i, stop -> "$i" to meters(stop) }.toMap()
     val desks = room.desks.filter { it.found }.map { d -> meters(GridPoint(d.col.toFloat(), d.row.toFloat())).let { DeskSpot("${d.row},${d.col}", it.x, it.y) } }
     return locateDevices(zones, positions, desks, measured.values.couldMiss()).map { device ->
-        val wide = device.run { MeterArea(position.x, position.y, uncertainty.majorAxis, uncertainty.minorAxis, uncertainty.angleDeg) }
-        val across = device.circles.first { it.chance == CIRCLE_CHANCE }.radius * 2
-        // 이름은 95% 범위로 정한다. 좁은 원으로 정하면 아직 모르는데도 "B3 부근"처럼 한 자리를 대게 된다.
-        val named = if (device.outsideChance > OUTSIDE) null else room.placeOf(wide)
-        val drawn = room.placeOf(wide.copy(major = across, minor = across, angleDeg = 0.0))
+        val radius = device.circles.first { it.chance == CIRCLE_CHANCE }.radius.coerceAtMost(MAX_CIRCLE_RADIUS_M)
+        val core = MeterArea(device.position.x, device.position.y, radius * 2, radius * 2, 0.0)
+        // 글자와 화면의 원을 같은 핵심 범위로 맞춰, 원이 가리키는 책상 이름을 그대로 보여 준다.
+        val drawn = if (device.outsideChance > OUTSIDE) null else room.placeOf(core)
         FoundDevice(
             key = device.deviceKey,
             bluetooth = device.kind == SignalKind.BLE,
             name = device.name,
             strongestDbm = strongest.getValue(device.deviceKey).first,
-            place = named?.let { drawn?.copy(label = it.label, measuredAt = at) } ?: Place(UNKNOWN_PLACE),
+            place = drawn?.copy(measuredAt = at) ?: Place(UNKNOWN_PLACE),
             outsideChance = device.outsideChance,
             arrival = strongest.getValue(device.deviceKey).second,
             channel = measured.values.firstNotNullOfOrNull { zone -> zone.devices.find { it.deviceKey == device.deviceKey }?.channel },

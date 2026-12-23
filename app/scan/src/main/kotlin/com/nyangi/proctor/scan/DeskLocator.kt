@@ -58,8 +58,8 @@ private const val WALL_MARGIN = 1.5
 private const val OUTSIDE_REACH = 7.5
 private const val OUTSIDE_STEP = 1.5
 
-/** 사람과 책상에 막히고 반사되어 생기는 흔들림(dB) */
-private const val NOISE_DB = 5.0
+/** 사람과 책상에 막히고 반사되어 생기는 흔들림(dB). ESP32 5초 중앙값 기준. */
+private const val NOISE_DB = 3.5
 /** 감독관이 표시된 지점에서 벗어나 선 거리(m). 가까울수록 세기에 크게 영향을 준다. */
 private const val STANDING_ERROR_M = 0.4
 /** 폰과 기기의 높이 차이 때문에 이보다 가까워지지 않는다(m). */
@@ -76,9 +76,9 @@ private const val TEN_OVER_LN10 = 10.0 / LN10
 private const val HALF_TAIL_PLUS_ONE = (TAIL + 1) / 2
 private const val HIT_CHANCE = 1.0 - MISS_CHANCE
 
-/** 1m에서의 세기와 감쇠 지수로 넣어 볼 값 */
+/** 1m에서의 세기와 실내 2.4GHz 감쇠 지수로 넣어 볼 값 */
 private val powers = (-85..-20 step 2).map(Int::toDouble).toDoubleArray()
-private val decays = doubleArrayOf(1.6, 2.0, 2.4, 2.8, 3.2, 3.6)
+private val decays = doubleArrayOf(2.0, 2.4, 2.8, 3.2)
 
 internal val LIKELIHOOD_SCRATCH_SIZE = powers.size * decays.size
 
