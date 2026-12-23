@@ -42,7 +42,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.Arrival
+import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.BOARD_HISTORY
+import com.nyangi.proctor.data.BoardCue
 import com.nyangi.proctor.data.BoardPanel
 import com.nyangi.proctor.data.Strength
 import com.nyangi.proctor.data.now
@@ -64,6 +66,7 @@ fun BoardScreen(panel: BoardPanel, onBack: () -> Unit, modifier: Modifier = Modi
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Now(panel)
         History(panel)
+        panel.cue?.let { CueNotice(it, panel.target.band, !panel.busy, panel::listenTo) }
         Bands(panel.target.band, !panel.busy, panel::listenTo)
         if (panel.target.focus != null) Followed(panel) else Near(panel)
         Threshold(panel.target, panel::alertFrom)
@@ -104,6 +107,7 @@ fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
     val alarm = now?.alarm == true
     val following = panel.target.focus != null
     val thing = if (following) "추적하는 기기" else if (panel.target.band == BoardBand.BLE) "블루투스 신호" else "핫스팟"
+    val cueSuffix = panel.cue?.let { c -> c.channel?.let { " · ${it}번 채널" } ?: " · 자동 전환" }.orEmpty()
     Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = "신호 감시 열기", onClick = onOpen).background(if (alarm) Warm else Cell)
             .heightIn(min = 48.dp).padding(start = EdgePadding, end = 12.dp),
@@ -111,13 +115,30 @@ fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            if (now == null) "신호 감시: ${if (panel.switching) SWITCHING else panel.state.title(following)}" else if (alarm) "$thing${if (following) "가" else "이"} 가까이 있음" else if (following) "기기 하나만 추적 중" else "$thing 감시 중",
+            (if (now == null) "신호 감시: ${if (panel.switching) SWITCHING else panel.state.title(following)}" else if (alarm) "$thing${if (following) "가" else "이"} 가까이 있음" else if (following) "기기 하나만 추적 중" else "$thing 감시 중") + cueSuffix,
             Modifier.weight(1f),
             color = if (alarm) Now else Bright,
             style = MaterialTheme.typography.titleMedium,
         )
         if (now != null) Text("${now.rssiDbm} dBm", color = if (alarm) Now else Bright, style = MaterialTheme.typography.titleMedium)
         Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
+    }
+}
+
+/** 서버(HackRF)가 보낸 추천 대역·채널 안내. */
+@Composable
+private fun CueNotice(cue: BoardCue, current: BoardBand, enabled: Boolean, onBand: (BoardBand) -> Unit) {
+    val matched = current == cue.band
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 6.dp).background(Cell).padding(horizontal = 12.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(cue.label, color = Bright, style = MaterialTheme.typography.titleMedium)
+            Hint(if (matched) "보드가 이 대역을 듣고 있습니다" else "보드는 다른 대역을 듣는 중입니다")
+        }
+        if (!matched) SideButton("맞추기", { onBand(cue.band) }, enabled = enabled)
     }
 }
 
@@ -132,7 +153,7 @@ private fun Bands(band: BoardBand, enabled: Boolean, onBand: (BoardBand) -> Unit
             RadioDot(on)
             Column(Modifier.weight(1f)) {
                 Text(if (one == BoardBand.BLE) "블루투스 (BLE)" else "2.4GHz 핫스팟", style = MaterialTheme.typography.titleMedium)
-                Hint(if (one == BoardBand.BLE) "주소가 저절로 바뀌는 기기가 많습니다. 신호를 내지 않는 이어폰은 잡히지 않습니다" else "공유기도 함께 들립니다. 5GHz로 켠 핫스팟은 잡히지 않습니다")
+                Hint(if (one == BoardBand.BLE) "주소가 저절로 바뀌는 기기가 많습니다. 신호를 내지 않는 이어폰은 잡히지 않습니다" else "학교 와이파이는 뺍니다. 5GHz로 켠 핫스팟은 잡히지 않습니다")
             }
         }
     }
@@ -196,14 +217,14 @@ private fun Threshold(target: BoardTarget, onAlert: (Int) -> Unit) {
     }
 }
 
-/** 추적하는 기기를 거리마다 10초씩 재고, 고른 거리의 세기를 경보 기준으로 쓴다. */
+/** 추적하는 기기를 거리마다 재고, 고른 거리의 세기를 경보 기준으로 쓴다. */
 @Composable
 private fun Distances(panel: BoardPanel) {
     val measuring = panel.measuring
     val heard by remember(panel) { derivedStateOf { panel.state.now != null } }
     SectionTitle("거리별로 재기")
     Hint(
-        panel.message ?: if (measuring != null) "${measuring}m 재는 중. 10초 동안 그대로 서 있으세요" else "추적하는 기기에서 그만큼 떨어져 서서 재기를 누르세요",
+        panel.message ?: if (measuring != null) "${measuring}m 재는 중. ${SurveyState.SECONDS}초 동안 그대로 서 있으세요" else "추적하는 기기에서 그만큼 떨어져 서서 재기를 누르세요",
         Modifier.padding(horizontal = EdgePadding),
         if (panel.message != null || measuring != null) Bright else Dim,
     )
@@ -246,7 +267,7 @@ private fun BoardState.title(following: Boolean) = when (this) {
     BoardState.Silent -> "보드의 응답을 기다리는 중"
     BoardState.Outdated -> "보드의 펌웨어가 예전 것입니다"
     is BoardState.Failed -> "보드와 연결하지 못했습니다"
-    is BoardState.Searching -> if (following) "추적하는 기기를 찾는 중" else "아직 들리는 기기가 없습니다"
+    is BoardState.Searching -> if (following) "추적하는 기기를 찾는 중" else if (leftOut > 0) "학교 와이파이 말고는 아직 없습니다" else "아직 들리는 기기가 없습니다"
     is BoardState.Hearing -> if (now == null) "신호가 끊겼습니다" else "감시 중"
 }
 

@@ -39,6 +39,7 @@ class HotspotBoardTest {
     private var clock = 0
     private var said = 0
     private var counting = true
+    private var ignored: ((String) -> Boolean)? = null
 
     private val usb = object : BoardUsb {
         override fun obstacle() = if (!plugged) BoardState.Unplugged else if (!allowed) BoardState.NeedsPermission else null
@@ -105,7 +106,7 @@ class HotspotBoardTest {
             }
         }
         val scope = TestScope(StandardTestDispatcher())
-        board = HotspotBoard(counted, target, { time }, StandardTestDispatcher(scope.testScheduler))
+        board = HotspotBoard(counted, target, { time }, StandardTestDispatcher(scope.testScheduler), ignored)
         heard.clear()
         scope.backgroundScope.launch(UnconfinedTestDispatcher(scope.testScheduler)) { board.seen.collect { heard += it } }
         val end = assertThrows(IllegalStateException::class.java) { scope.runTest { board.run() } }
@@ -182,6 +183,35 @@ class HotspotBoardTest {
         assertEquals("X\n", written.last())
         assertTrue(BoardState.Silent in seen.drop(3))
         assertEquals(BoardBand.BLE, (seen.last() as BoardState.Hearing).band)
+    }
+
+    /** 학교 공유기가 더 세도 경보는 남은 기기로 정한다. */
+    @Test
+    fun theAlarmSkipsIgnoredNames() {
+        val loudest = LoudestDevice { it == "school" }
+        fun heard(id: String, rssi: Int, vararg at: Long) = loudest.add(at.map { BoardSighting(id, BoardBand.HOTSPOT, rssi, 6, it) })
+        val names = mapOf("ap" to "school", "phone" to "폰")
+        heard("ap", -20, 0, 500)
+        assertEquals(BoardState.Searching(leftOut = 1), loudest.state(600, -35, names))
+        heard("phone", -50, 600, 1000)
+        heard("ap", -20, 900)
+        assertEquals(BoardState.Hearing(-50, 100, 6, -35, false, id = "phone", name = "폰", devices = 1), loudest.state(1100, -35, names))
+        heard("phone", -30, 3200, 3600)
+        assertTrue((loudest.state(3700, -35, names) as BoardState.Hearing).alarm)
+        assertEquals("못 들으면 꺼진다", BoardState.Searching(), loudest.state(9000, -35, names))
+        // 이름이 아직 오지 않은 기기에는 바로 울리지 않고, 끝내 없으면 이름을 숨긴 것으로 보고 울린다.
+        heard("hidden", -20, 9000, 9400)
+        assertEquals(BoardState.Searching(leftOut = 1), loudest.state(9500, -35, names))
+        heard("hidden", -20, 19000, 19400)
+        assertTrue((loudest.state(19500, -35, names) as BoardState.Hearing).alarm)
+    }
+
+    /** 보드가 고른 기기 대신 앱이 이름으로 걸러 고른다. 하나만 추적할 때는 고른 것이므로 거르지 않는다. */
+    @Test
+    fun leavesOutTheIgnoredDeviceUnlessFollowed() {
+        ignored = { it == "예시 핫스팟" }
+        assertEquals(BoardState.Searching(leftOut = 2), board(12).second.last())
+        assertEquals(A, (board(12, BoardTarget(-50, focus = A)).second.last() as BoardState.Hearing).id)
     }
 
     @Test

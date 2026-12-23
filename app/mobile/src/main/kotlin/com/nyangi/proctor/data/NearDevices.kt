@@ -36,12 +36,12 @@ internal class NearDevices {
     /** 이 보드로 하나라도 들은 적이 있는지. */
     fun hasHeard(ids: Set<String>) = ids.any(ever::contains)
 
-    fun strongest(now: Long, nameOf: (String) -> String?, arrivalOf: (String, Int) -> Arrival?): List<NearDevice> {
+    fun strongest(now: Long, nameOf: (String) -> String?, leaveOut: (String) -> Boolean = { false }, arrivalOf: (String, Int) -> Arrival?): List<NearDevice> {
         recent.values.removeAll { heard ->
             while (heard.isNotEmpty() && now - heard.first().atMs > WINDOW_MS) heard.removeFirst()
             heard.isEmpty()
         }
-        return recent.map { (id, heard) ->
+        return recent.filterKeys { !leaveOut(it) }.map { (id, heard) ->
             val dbm = heard.map { it.rssiDbm }.sorted()[heard.size / 2]
             NearDevice(id, nameOf(id), dbm, heard.last().channel, arrivalOf(id, dbm))
         }.sortedWith(compareBy<NearDevice> { it.arrival != Arrival.NEW }.thenByDescending { it.rssiDbm }).take(MOST_SHOWN)

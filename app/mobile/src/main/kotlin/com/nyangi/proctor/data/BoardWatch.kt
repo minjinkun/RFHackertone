@@ -13,6 +13,8 @@ import androidx.core.content.edit
 import com.nyangi.proctor.core.Listening
 import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.SurveyState
+import com.nyangi.proctor.place.channel
+import com.nyangi.proctor.place.isHopping
 import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.BoardState
 import com.nyangi.proctor.scan.BoardTarget
@@ -29,10 +31,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -48,8 +47,8 @@ private const val HOTSPOT_ALERT_DBM = -35
 private const val TICK_MS = 100L
 private const val MEASURE_TICKS = SurveyState.SECONDS * 10
 
-/** 한 지점을 재는 동안 보드가 이보다 오래 끊겨 있었으면(0.1초 단위) 안 들린 것을 믿을 수 없어 다시 재게 한다. */
-private const val MOST_QUIET_TICKS = MEASURE_TICKS / 10
+/** 한 지점을 재는 동안 보드가 이 가운데 하나(10분의 1)보다 오래 끊겨 있었으면 안 들린 것을 믿을 수 없어 다시 재게 한다. */
+private const val MOST_QUIET = 10
 
 /** 대역을 바꾼 보드가 이 안에 돌아오지 않으면 빠졌거나 고장 난 것으로 본다. */
 private const val SWITCH_MS = 12_000L
@@ -60,8 +59,16 @@ private const val NEAR_EVERY_MS = 2_000L
 /** 한 거리에서 잰 세기(dBm). [low]와 [high] 사이에 가운데 80%가 들어간다. */
 data class Strength(val median: Int, val low: Int, val high: Int)
 
-/** 1초 넘게 못 들었으면 지금 값이 아니다. */
-val BoardState.now get() = (this as? BoardState.Hearing)?.takeIf { it.heardMsAgo < 1000 }
+/** 서버(HackRF) 활성 이벤트에서 추출한 ESP32 추천 대역과 채널. */
+data class BoardCue(
+    val eventId: String,
+    val band: BoardBand,
+    val channel: Int? = null,
+    val label: String,
+)
+
+/** 이보다 오래 못 들었으면 지금 값이 아니다. 모두 들을 때는 센 기기도 1초쯤 걸러 들린다. */
+val BoardState.now get() = (this as? BoardState.Hearing)?.takeIf { it.heardMsAgo < 2000 }
 
 /** USB로 꽂은 ESP32의 신호 감시. 화면이 보는 것이고, 시험에서는 가짜로 바꾼다. */
 interface BoardPanel {
@@ -91,8 +98,11 @@ interface BoardPanel {
     val strengths: Map<Int, Strength>
     val measuring: Int?
     val message: String?
+    /** 서버(HackRF)가 현재 제안한 대역/채널. 없으면 null. */
+    val cue: BoardCue? get() = null
     fun alertFrom(dbm: Int)
     fun listenTo(band: BoardBand)
+    fun followCue(cue: BoardCue?) = Unit
 
     /** 이 기기 하나만 듣는다. null이면 모두 듣는다. */
     fun follow(id: String?)
@@ -113,7 +123,7 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
     override var target by mutableStateOf(targetOn(if (saved.getBoolean("ble", false)) BoardBand.BLE else BoardBand.HOTSPOT))
         private set
     private val targets = MutableStateFlow(target)
-    private val board = HotspotBoard(context, target)
+    private val board = HotspotBoard(context, target, ::isSchoolWifi)
     private val nearby = NearDevices()
     override var state by mutableStateOf<BoardState>(BoardState.Unplugged)
         private set
@@ -134,6 +144,11 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
         private set
     override var message by mutableStateOf<String?>(null)
         private set
+
+    override var cue by mutableStateOf<BoardCue?>(null)
+        private set
+    private var appliedCueKey: Pair<String, BoardBand>? = null
+    private var held = false
 
     /** 앱이 보이는 동안 돌린다. 어느 화면에 있어도 경보가 울린다. */
     suspend fun run() = alone.withLock { watch() }
@@ -158,7 +173,7 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
         launch {
             while (true) {
                 val old = before()?.comparedBy(::hasHeard)
-                near = nearby.strongest(SystemClock.elapsedRealtime(), ::nameOf) { id, dbm -> old?.arrivalOf(id, target.band.kind, dbm) }
+                near = nearby.strongest(SystemClock.elapsedRealtime(), ::nameOf, ::isSchool) { id, dbm -> old?.arrivalOf(id, target.band.kind, dbm) }
                 delay(NEAR_EVERY_MS)
             }
         }
@@ -188,7 +203,7 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
         try {
             val heard = List(MEASURE_TICKS) {
                 delay(TICK_MS)
-                board.state.value.now?.takeIf { it.id == focus }?.rssiDbm
+                board.state.value.now?.takeIf { it.id == focus && it.heardMsAgo < 1000 }?.rssiDbm
             }
             val found = strengthOf(heard)
             if (found == null) message = "신호가 자주 끊겨 재지 못했습니다. 다시 재 주세요" else store.save(focus, meters, found)
@@ -202,30 +217,32 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
 
     override val listening = MutableStateFlow(Listening(target.band))
 
-    private inline fun <T> hold(work: () -> T): T {
+    private inline fun <T> whileBusy(work: () -> T): T {
         holding++
         return try { work() } finally { holding-- }
     }
 
-    override val heard = flow { hold { emitAll(board.seen.map { all -> all.map { Heard(it.id, it.atMs, it.rssiDbm, it.channel) } }) } }
-
-    override suspend fun measure(zoneId: String): ZoneMeasurement = hold {
+    override suspend fun measure(zoneId: String, seconds: Int): ZoneMeasurement = whileBusy {
+        val ticks = seconds * 10
         val startedAt = Instant.now()
         val from = SystemClock.elapsedRealtime()
         val got = ArrayList<Heard>()
         var quiet = 0
         coroutineScope {
-            val listening = launch(start = CoroutineStart.UNDISPATCHED) { heard.collect { all -> got += all.filter { it.atMs >= from } } }
-            repeat(MEASURE_TICKS) {
+            val listening = launch(start = CoroutineStart.UNDISPATCHED) { board.seen.collect { all -> got += all.filter { it.atMs >= from }.map { Heard(it.id, it.atMs, it.rssiDbm, it.channel) } } }
+            repeat(ticks) {
                 delay(TICK_MS)
                 if (board.state.value.let { it !is BoardState.Hearing && it !is BoardState.Searching }) quiet++
             }
             listening.cancel()
         }
-        zoneOf(zoneId, startedAt, MEASURE_TICKS * TICK_MS, got, listening.value, ::nameOf, interrupted = quiet > MOST_QUIET_TICKS)
+        zoneOf(zoneId, startedAt, ticks * TICK_MS, got.filterNot { isSchool(it.id) }, listening.value, ::nameOf, interrupted = quiet > ticks / MOST_QUIET)
     }
 
     override fun nameOf(id: String) = board.names.value[id]
+
+    /** 이름은 8초쯤마다 와서, 막 꽂은 보드로 재면 학교 와이파이가 이름 없는 기기로 남을 수 있다. */
+    private fun isSchool(id: String) = target.band == BoardBand.HOTSPOT && target.focus != id && nameOf(id)?.let(::isSchoolWifi) == true
     override fun hasHeard(ids: Set<String>) = nearby.hasHeard(ids)
 
     private fun aim(next: BoardTarget) {
@@ -244,6 +261,24 @@ class BoardWatch(private val context: Context, /** 시험 전에 점검한 것 *
 
     override fun listenTo(band: BoardBand) {
         if (!busy && (band != target.band || target.focus != null)) aim(targetOn(band))
+    }
+
+    override fun followCue(cue: BoardCue?) {
+        this.cue = cue
+        if (cue == null) {
+            appliedCueKey = null
+            return
+        }
+        val key = cue.eventId to cue.band
+        if (key == appliedCueKey || busy || held) return
+        appliedCueKey = key
+        if (target.band != cue.band) listenTo(cue.band)
+    }
+
+    override fun hold(on: Boolean) {
+        val before = held
+        held = on
+        if (before && !on) followCue(cue)
     }
 
     override fun follow(id: String?) {
@@ -288,7 +323,7 @@ internal fun BoardState.problem(target: BoardTarget, switching: Boolean = false)
     BoardState.Silent, is BoardState.Failed -> if (switching) MeterProblem.SWITCHING else MeterProblem.SILENT
     BoardState.Outdated -> MeterProblem.OUTDATED
     // 방금 바꿨으면 아직 옛 대역의 값이 남아 있다. 그것으로 재기 시작하지 않는다.
-    is BoardState.Searching -> if (band != target.band) MeterProblem.SWITCHING else if (target.focus != null) MeterProblem.FOCUS_LOST else MeterProblem.NOTHING_HEARD
+    is BoardState.Searching -> if (band != target.band) MeterProblem.SWITCHING else if (target.focus != null) MeterProblem.FOCUS_LOST else MeterProblem.NOTHING_HEARD.takeIf { leftOut == 0 }
     is BoardState.Hearing -> MeterProblem.SWITCHING.takeIf { band != target.band }
 }
 
@@ -311,3 +346,30 @@ internal class DistanceStore(private val saved: SharedPreferences) {
         meters to Strength(median, low, high)
     }.toMap()
 }
+
+/** 활성 이벤트 한 건에서 ESP32가 감시할 추천 대역과 채널을 뽑는다. */
+fun RfEvent.suggestedBoardCue(): BoardCue? {
+    if (status != EventStatus.ACTIVE || reviewStatus == ReviewStatus.DISMISSED) return null
+    val bandLower = bandName.lowercase()
+    val isBleHint = isHopping ||
+        reasonCodes.any { it.equals("WIDEBAND_FHSS", ignoreCase = true) } ||
+        "ble" in bandLower ||
+        "bluetooth" in bandLower
+    if (isBleHint) {
+        return BoardCue(eventId, BoardBand.BLE, label = "HackRF 제안: 블루투스(BLE) 대역")
+    }
+    val ch = channel
+    if (ch != null) {
+        return BoardCue(eventId, BoardBand.HOTSPOT, ch, "HackRF 제안: 2.4GHz ${ch}번 채널")
+    }
+    if ("wifi" in bandLower || "hotspot" in bandLower || "2.4" in bandLower) {
+        return BoardCue(eventId, BoardBand.HOTSPOT, label = "HackRF 제안: 2.4GHz 핫스팟")
+    }
+    return null
+}
+
+/** 진행 중인 이벤트 가운데 가장 시급하고 최신인 HackRF 추천 대역을 고른다. */
+fun List<RfEvent>.suggestedBoardCue(): BoardCue? =
+    filter { it.status == EventStatus.ACTIVE && it.reviewStatus != ReviewStatus.DISMISSED }
+        .sortedWith(compareByDescending<RfEvent> { it.state }.thenByDescending { it.updatedAt })
+        .firstNotNullOfOrNull(RfEvent::suggestedBoardCue)

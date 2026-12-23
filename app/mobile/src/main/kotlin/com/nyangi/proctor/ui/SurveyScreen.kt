@@ -49,9 +49,11 @@ import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.place.UNKNOWN_PLACE
+import com.nyangi.proctor.place.searchBand
 import com.nyangi.proctor.route.RouteRequest
 import com.nyangi.proctor.route.planRoute
 import com.nyangi.proctor.route.podiumPoint
+import com.nyangi.proctor.scan.BoardBand
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -122,7 +124,8 @@ fun SurveyScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     clock: () -> Long = System::currentTimeMillis,
-    onWalk: (() -> Unit)? = null,
+    /** 이 경고에 맞춰 다시 시작한다. */
+    onSearch: (RfEvent) -> Unit = {},
 ) {
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
@@ -160,9 +163,10 @@ fun SurveyScreen(
                 ReadoutRow(readout, listOf(readout.big, readout.side, readout.request).filter(String::isNotEmpty).joinToString(" "), elapsed.takeIf { survey.measuring != null }, now = false)
                 Hint(guide(survey, stop, elapsed), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp).heightIn(min = linesHeight(lines)), if (survey.error != null) Bright else Dim)
             }
-            MeasureLine(survey.measuring != null, elapsed)
+            MeasureLine(survey.measuring != null, elapsed, SurveyState.SECONDS)
             survey.problem?.let {
                 notice()
+                if (survey.measured.isEmpty()) Goal(survey, monitor, onSearch)
                 Problem(it, onRecheck, Modifier.weight(1f))
                 return@Column
             }
@@ -172,10 +176,11 @@ fun SurveyScreen(
                 Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp).height(mapHeight),
                 zoomable = true,
                 walk = Walk(survey.stops, route, survey.measured, stop, surveying = true),
+                others = survey.devices.filter { it != device && !it.isOutside }.mapNotNull { it.place.center },
                 onStop = { if (survey.measuring == null) picked = it.takeIf { i -> i != survey.next } },
             )
             notice()
-            Column(Modifier.weight(1f).padding(top = if (waiting > 0) 8.dp else 0.dp)) { Found(survey, device) { chosen = it.key } }
+            Column(Modifier.weight(1f).padding(top = if (waiting > 0) 8.dp else 0.dp)) { Found(survey, monitor, device, onSearch) { chosen = it.key } }
             Row(Modifier.padding(horizontal = EdgePadding, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
                 val wide = Modifier.weight(2f).heightIn(min = 58.dp)
                 val side = Modifier.weight(1.4f).heightIn(min = 58.dp)
@@ -190,7 +195,6 @@ fun SurveyScreen(
                     else -> {
                         MainButton(if (stop in survey.measured) "여기서 다시 재기" else "여기서 재기", { picked = null; onMeasure(stop) }, wide)
                         if (picked != null) SideButton("취소", { picked = null }, side)
-                        else if (survey.measured.isEmpty() && onWalk != null) SideButton("걸으면서 재기", onWalk, side)
                         else if (pin != null) SideButton("자리 붙이기", pin, side)
                     }
                 }
@@ -237,27 +241,47 @@ internal fun PickEvent(device: FoundDevice, monitor: MonitorState, events: List<
 
 private fun guide(survey: SurveyState, stop: Int?, elapsed: Long): String = when {
     survey.problem != null -> "풀리면 바로 잴 수 있습니다"
-    survey.measuring != null && elapsed < SurveyState.SECONDS -> STAND_STILL
+    survey.measuring != null && elapsed < SurveyState.SECONDS -> standStill(SurveyState.SECONDS)
     survey.measuring != null -> "위치를 계산하는 중입니다"
     survey.error != null -> survey.error
-    stop == null -> "구조도의 지점을 누르면 다시 잴 수 있습니다"
+    stop == null -> listOfNotNull(survey.count, "지점을 누르면 다시 잽니다").joinToString(". ")
     survey.measured.isEmpty() -> "구조도에서 희게 칠한 번호에 서서 재기를 누르세요"
     // 두 번째부터는 큰 글자로 충분하다.
-    else -> ""
+    else -> survey.count.orEmpty()
 }
+
+/** 고른 것 말고는 구조도에 점으로만 나오므로 모두 몇 대인지 알린다. */
+private val SurveyState.count
+    get() = devices.size.takeIf { it > 0 }?.let { "기기 ${it}대 찾음, 교실 안 ${devices.count { d -> !d.isOutside }}대" }
 
 /** 구조도에 그릴 위치. 확인할 이벤트가 아니므로 분홍과 빨강을 쓰지 않는다. */
 internal fun FoundDevice.spot() = Spot(key, RfState.NORMAL, place, current = true, reviewed = true, note = null, found = true)
 
 /** 찾은 기기. 고른 것을 구조도에 그린다. */
 @Composable
-private fun Found(survey: SurveyState, selected: FoundDevice?, onSelect: (FoundDevice) -> Unit) {
+private fun Found(survey: SurveyState, monitor: MonitorState?, selected: FoundDevice?, onSearch: (RfEvent) -> Unit, onSelect: (FoundDevice) -> Unit) {
     val left = SurveyState.MIN_STOPS - survey.measured.size
-    if (left > 0) return Column(Modifier.padding(horizontal = EdgePadding)) {
-        Hint("${left}곳${if (survey.measured.isEmpty()) "을" else " 더"} 재면 기기의 위치가 나옵니다")
-        if (survey.measured.isEmpty()) Hint(listOfNotNull(survey.listening.band.goal, survey.reason(), survey.listening.band.limit).joinToString(". "))
+    if (left > 0) return Column {
+        Hint("${left}곳${if (survey.measured.isEmpty()) "을" else " 더"} 재면 기기의 위치가 나옵니다", Modifier.padding(horizontal = EdgePadding))
+        if (survey.measured.isEmpty()) Goal(survey, monitor, onSearch)
     }
     FoundList(survey.devices, selected, selected.note, onSelect)
+}
+
+/** 재기 전에 무엇을 왜 듣는지, 무엇은 못 듣는지 알린다. */
+@Composable
+private fun Goal(survey: SurveyState, monitor: MonitorState?, onSearch: (RfEvent) -> Unit) = LineRow {
+    val listening = survey.listening
+    // 서버는 경고 중에도 추정을 바꾼다. 핫스팟으로 알고 왔는데 그사이 블루투스라고 하면 재기 전에 바꿀 수 있게 한다.
+    val other = monitor?.toCheck.orEmpty().byUrgency().firstOrNull()
+        ?.takeIf { it.eventId != survey.search?.eventId && it.isPlaceUnknown(monitor?.places?.get(it.eventId)) && it.searchBand.board.let { band -> band != null && band != listening.band } }
+    Column(Modifier.weight(1f)) {
+        val title = if (listening.focus != null) deviceTitle(listening.name, listening.band == BoardBand.BLE) else listening.band.goal
+        Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (other != null) Hint("지금 확인할 경고는 ${other.signalWord()}입니다", color = Bright)
+        else Hint(listOfNotNull(if (listening.focus != null) "신호 감시에서 이 기기만 듣게 했습니다" else survey.reason(), listening.band.limit).joinToString(". "))
+    }
+    if (other != null) SideButton("경고에 맞추기", { onSearch(other) })
 }
 
 @Composable

@@ -28,7 +28,7 @@ import kotlinx.coroutines.delay
 
 // 신호를 재는 화면들이 함께 쓰는 것. 재는 장비를 바꾸면 이 파일의 말만 고친다.
 
-const val STAND_STILL = "이 자리에 가만히 서 있어 주세요. ${SurveyState.SECONDS}초 걸립니다"
+fun standStill(seconds: Int) = "이 자리에 가만히 서 있어 주세요. ${seconds}초 걸립니다"
 
 /** 재기 시작한 뒤 지난 시간(초). 재지 않을 때는 0이다. */
 @Composable
@@ -45,8 +45,8 @@ fun elapsedSeconds(measuring: Boolean, startedAt: Long?, clock: () -> Long): Lon
 
 /** 큰 글자 아래의 선. 재는 동안에는 차오른다. 굵기가 달라져도 아래의 구조도가 밀리지 않게 높이는 같다. */
 @Composable
-fun MeasureLine(measuring: Boolean, elapsed: Long) = Box(Modifier.fillMaxWidth().height(4.dp)) {
-    if (measuring) LinearProgressIndicator({ elapsed / SurveyState.SECONDS.toFloat() }, Modifier.fillMaxWidth(), color = Bright, trackColor = Cell, gapSize = 0.dp, drawStopIndicator = {})
+fun MeasureLine(measuring: Boolean, elapsed: Long, seconds: Int) = Box(Modifier.fillMaxWidth().height(4.dp)) {
+    if (measuring) LinearProgressIndicator({ elapsed / seconds.toFloat() }, Modifier.fillMaxWidth(), color = Bright, trackColor = Cell, gapSize = 0.dp, drawStopIndicator = {})
     else HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
 }
 
@@ -115,12 +115,12 @@ internal fun SurveyState.reason() = when {
     else -> "경고의 대역과 다릅니다"
 }
 
-/** 경고의 신호를 찾으러 가는 길. 보드로 들을 수 없는 신호면 걷게 하지 않는다. */
+/** 경고의 신호를 찾으러 가는 길. 보드로 들을 수 없는 신호면 재러 가게 하지 않는다. */
 @Composable
 internal fun SearchEntry(event: RfEvent, survey: SurveyState?, canWalk: Boolean, onSearch: () -> Unit, modifier: Modifier) {
     val band = event.searchBand
     if (!band.canHear) Column(modifier) {
         Sentence("직접 둘러보세요", style = MaterialTheme.typography.titleMedium)
         Hint("${if (band == SearchBand.LTE) "LTE" else "5GHz Wi-Fi"}는 이 장비로 위치를 찾을 수 없습니다")
-    } else if (canWalk) MainButton(if (survey != null && (survey.busy || survey.search?.eventId == event.eventId)) "재던 화면으로" else "걸으며 위치 찾기", onSearch, modifier.fillMaxWidth().heightIn(min = 58.dp))
+    } else if (canWalk) MainButton(if (survey != null && (survey.busy || survey.search?.eventId == event.eventId)) "재던 화면으로" else "위치 찾기", onSearch, modifier.fillMaxWidth().heightIn(min = 58.dp))
 }
