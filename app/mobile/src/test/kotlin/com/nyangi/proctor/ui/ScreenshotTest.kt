@@ -1,12 +1,13 @@
 package com.nyangi.proctor.ui
 
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Samples
-import com.nyangi.proctor.core.SetupState
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -20,14 +21,17 @@ class ScreenshotTest {
     @get:Rule
     val compose = createComposeRule()
 
-    private fun shoot(name: String, monitor: MonitorState?, layout: ClassroomLayout? = Samples.small) {
-        compose.setContent { NyangiApp(SetupState(layout = layout), monitor, Samples.NoActions) {} }
+    private fun shoot(name: String, content: @Composable () -> Unit) {
+        compose.setContent { NyangiTheme { Surface { content() } } }
         compose.onRoot().captureRoboImage("build/screens/$name.png")
     }
 
-    @Test
-    fun alert() = shoot("alert", Samples.alert)
+    private fun monitor(name: String, state: MonitorState, layout: ClassroomLayout = Samples.small) =
+        shoot("monitor-$name") { MonitorScreen(layout, state, {}, { _, _ -> }, {}) }
 
     @Test
-    fun quiet() = shoot("quiet", Samples.quiet)
+    fun monitorAlert() = monitor("alert", Samples.alert)
+
+    @Test
+    fun monitorQuiet() = monitor("quiet", Samples.quiet)
 }
