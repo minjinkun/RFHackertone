@@ -23,6 +23,7 @@ import com.nyangi.proctor.data.SystemStatus
 import com.nyangi.proctor.place.outlineOf
 import com.nyangi.proctor.place.toGrid
 import java.time.Instant
+import com.nyangi.proctor.scan.ScanProblem
 import kotlin.math.abs
 import kotlin.math.sin
 import kotlinx.serialization.json.JsonPrimitive
@@ -200,6 +201,20 @@ object Samples {
         SavedRoom(RoomName("예시고등학교", "본관", "2학년 3반"), withGaps, now - 90 * 86_400_000L),
     )
 
+    private val stops = listOf(GridPoint(5.5f, 0f), GridPoint(5.5f, 2f), GridPoint(7.75f, 5f), GridPoint(1.5f, 5f), GridPoint(1.5f, 3f), GridPoint(-.75f, 0f))
+
+    /** 48석 교실에서 세 곳을 재고 네 번째로 가는 중. */
+    val survey = SurveyState(
+        stops, measured = setOf(0, 1, 2),
+        devices = listOf(
+            FoundDevice("a", bluetooth = false, "예시 핫스팟", -48, located.copy(tracking = null, quality = null, trail = emptyList()), .04),
+            FoundDevice("b", bluetooth = true, null, -61, Place("D6 부근", listOf("D6", "D5"), GridPoint(4.8f, 3f)), .11),
+            FoundDevice("c", bluetooth = true, "이름이 아주 긴 무선 이어폰 Pro 3세대", -83, Place("교실 뒤쪽 오른쪽", center = GridPoint(7.6f, 5.6f)), .62),
+        ),
+    )
+    val surveyMeasuring = survey.copy(measuring = 3, startedAt = now - 4_000)
+    val surveyBlocked = SurveyState(stops, problems = setOf(ScanProblem.PERMISSION, ScanProblem.WIFI_THROTTLED))
+
     /** 누르면 아무 일도 하지 않는 동작. */
     object NoActions : AppActions {
         override fun takePhoto() = Unit
@@ -211,6 +226,10 @@ object Samples {
         override fun saveRoom(name: RoomName) = Unit
         override fun deleteRoom(name: RoomName) = Unit
         override fun refreshRooms() = Unit
+        override fun startSurvey(stops: List<GridPoint>) = Unit
+        override fun measureStop(stop: Int) = Unit
+        override fun recheckSurvey() = Unit
+        override fun endSurvey() = Unit
         override fun review(eventId: String, action: ReviewAction) = Unit
         override fun useExample() = Unit
         override fun useServer(address: String) = Unit

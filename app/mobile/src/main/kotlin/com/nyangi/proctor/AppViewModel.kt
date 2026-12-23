@@ -8,6 +8,7 @@ import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.DeskRecognizer
+import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.LocationResult
 import com.nyangi.proctor.core.LocationSource
 import com.nyangi.proctor.core.MonitorState
@@ -17,6 +18,7 @@ import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
+import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
@@ -244,6 +246,14 @@ class AppViewModel(
     }
 
     private fun fail(message: String) = _setup.update { it.copy(error = message) }
+
+    private val _survey = MutableStateFlow<SurveyState?>(null)
+    val survey: StateFlow<SurveyState?> = _survey.asStateFlow()
+
+    override fun startSurvey(stops: List<GridPoint>) = Unit
+    override fun measureStop(stop: Int) = Unit
+    override fun recheckSurvey() = Unit
+    override fun endSurvey() = Unit
 
     override fun useExample() {
         saved.edit { remove(SERVER) }
