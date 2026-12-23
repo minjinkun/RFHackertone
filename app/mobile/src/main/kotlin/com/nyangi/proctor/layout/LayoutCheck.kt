@@ -13,14 +13,14 @@ enum class LayoutProblem {
     DESK_OUTSIDE,
     /** 같은 칸에 책상이 둘 이상 있다. */
     DUPLICATE_DESK,
-    /** 좌석 수가 1~3이 아니다. */
+    /** 좌석 수가 1~4가 아니다. */
     BAD_SEATS,
     /** 통로의 오른쪽에 칸이 없다. */
     BAD_AISLE,
 }
 
 private val COUNTS = 1..20
-private val SEATS = 1..3
+private val SEATS = 1..4
 
 /** 확정하기 전에 구조도를 확인한다. 비어 있으면 그대로 써도 된다. */
 fun ClassroomLayout.problems(): Set<LayoutProblem> = buildSet {
