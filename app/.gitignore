@@ -1,0 +1,10 @@
+.gradle/
+.kotlin/
+.idea/
+build/
+local.properties
+*.apk
+
+# 모델 변환본에는 라이선스 표시가 없고, 교실 사진에는 얼굴이 나올 수 있다.
+*.onnx
+photos/
