@@ -50,9 +50,11 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
+import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.core.TrackingState
 import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.EventStatus
@@ -79,6 +81,10 @@ fun MonitorScreen(
     onReview: (String, ReviewAction) -> Unit,
     onConnection: () -> Unit,
     onRoom: () -> Unit,
+    /** 재던 것이 있으면 남아 있다. */
+    survey: SurveyState?,
+    /** 지점을 넘기면 처음부터 재고, null이면 재던 것을 이어서 연다. */
+    onSurvey: (List<GridPoint>?) -> Unit,
     /** 마지막으로 번쩍인 이벤트. 다른 화면에 다녀와도 같은 이벤트로 다시 번쩍이지 않게 밖에서 기억한다. */
     flashed: MutableState<String?>,
     modifier: Modifier = Modifier,
@@ -125,25 +131,30 @@ fun MonitorScreen(
                         Modifier.weight(1f).fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 8.dp),
                         live = live && monitor.lastReceivedAt != null && !placeless,
                         zoomable = true,
-                        measure = measure,
+                        walk = measure?.let { Walk(it.stops, it.route) },
                         onSpot = onEvent,
                     )
                 }
             }
-            Row(
+            // 재러 가기로 했으면 그 일만 남긴다. 숨기면 확인함이 다시 나온다.
+            if (measuring) {
+                MeasureText(choice, target?.label, Modifier.padding(horizontal = EdgePadding))
+                Row(Modifier.padding(horizontal = EdgePadding, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
+                    MainButton("재기 시작", { measure?.let { measuring = false; onSurvey(it.stops) } }, Modifier.weight(2f).heightIn(min = 58.dp), measure != null)
+                    SideButton("숨기기", { measuring = false }, Modifier.weight(1f).heightIn(min = 58.dp))
+                }
+            } else Row(
                 Modifier.padding(start = EdgePadding, end = 8.dp, bottom = if (lead == null) 8.dp else 0.dp),
                 Arrangement.spacedBy(8.dp),
                 Alignment.CenterVertically,
             ) {
-                if (measuring) {
-                    MeasureText(choice, events.isEmpty(), target?.label, Modifier.weight(1f))
-                } else if (unknown) {
+                if (unknown) {
                     Hint("걸어 다니며 잴 곳", Modifier.weight(1f))
                 } else {
                     RecentBars(lead, monitor, Modifier.weight(1f).height(if (short) 28.dp else 40.dp))
                 }
-                if (layout != null && layout.desks.any { it.found }) TextButton({ measuring = !measuring }, Modifier.heightIn(min = 48.dp)) {
-                    Text(if (measuring) "숨기기" else "측정 경로", style = MaterialTheme.typography.labelLarge)
+                if (layout != null && layout.desks.any { it.found }) TextButton({ if (survey != null) onSurvey(null) else measuring = true }, Modifier.heightIn(min = 48.dp)) {
+                    Text(if (survey != null) "재기 ${survey.measured.size}/${survey.stops.size}" else "측정 경로", style = MaterialTheme.typography.labelLarge)
                 }
             }
 
@@ -156,7 +167,7 @@ fun MonitorScreen(
                     marked = emptyList()
                 }
             }
-            if (lead != null) {
+            if (lead != null && !measuring) {
                 Row(Modifier.padding(horizontal = EdgePadding, vertical = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                     MainButton(
                         if (group.size > 1) "${group.size}건 확인함" else "확인함",
@@ -246,15 +257,16 @@ private class Choice(val plan: MeasurePlan?)
 
 /** 걸어 다니며 어디서 몇 초씩 잴지. 자세한 자리는 구조도의 번호로 보여 준다. */
 @Composable
-private fun MeasureText(choice: Choice?, quiet: Boolean, around: String?, modifier: Modifier) = Column(modifier) {
+private fun MeasureText(choice: Choice?, around: String?, modifier: Modifier) = Column(modifier) {
     val plan = choice?.plan
     if (plan == null) {
         Hint(if (choice == null) "잴 곳을 고르는 중입니다" else "이 구조도에서는 잴 곳을 고를 수 없습니다. 통로를 확인해 주세요")
         return@Column
     }
-    Text("번호 순서로 ${plan.stops.size}곳, ${plan.dwellSeconds}초씩 멈추기", style = MaterialTheme.typography.titleMedium)
-    val time = "약 ${lengthOf(plan.totalSeconds.toLong())}"
-    Hint(if (quiet) "신호가 없어 미리 보기입니다. $time" else "$time, ${around?.let { "$it 기준" } ?: "교실 전체 기준"}")
+    Text("번호 순서로 ${plan.stops.size}곳, 한 곳에 ${SurveyState.LEAST_SECONDS}초 넘게", style = MaterialTheme.typography.titleMedium)
+    // 경로 계산이 어림한 멈추는 시간 대신 실제로 재는 시간을 쓴다.
+    val seconds = plan.totalSeconds + plan.stops.size * (SurveyState.LEAST_SECONDS - plan.dwellSeconds)
+    Hint("모두 ${lengthOf(seconds.toLong())} 넘게 걸립니다. ${around?.let { "$it 기준" } ?: "교실 전체 기준"}")
 }
 
 /** 최근 1분의 막대 한 줄. 이벤트가 있으면 그것을 잡은 센서들의, 없으면 모든 센서의 가장 높은 값이다. */

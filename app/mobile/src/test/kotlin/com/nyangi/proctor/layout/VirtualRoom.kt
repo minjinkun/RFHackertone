@@ -26,20 +26,17 @@ class Random(private var state: Int) {
 class RealDesk(val cell: Cell, val x: Double, val y: Double, val z: Double)
 
 /** tools/layout_sim.mjs의 room. slope는 뒤로 갈수록 바닥이 올라가는 정도다. */
-enum class RoomKind(val rows: Int, val xs: List<Double>, val rowGap: Double, val deskWidth: Double, val slope: Double, val aisles: Set<Int>) {
-    SMALL(3, listOf(-1.5, -.5, .5, 1.5), 1.1, .6, .0, emptySet()),
-    FLAT(6, listOf(-3.1, -2.3, -1.5, -.7, .7, 1.5, 2.3, 3.1), 1.1, .6, .0, setOf(3)),
-    LONG(5, listOf(-3.0, .0, 3.0), 1.3, 1.8, .0, emptySet()),
-    STAIRS(7, listOf(-3.2, -2.4, -.8, .0, .8, 2.4, 3.2), .95, .5, .25, setOf(1, 4)),
-}
+enum class RoomKind(val rows: Int, val xs: List<Double>, val rowGap: Double, val deskWidth: Double, val slope: Double) {
+    SMALL(3, listOf(-1.5, -.5, .5, 1.5), 1.1, .6, .0),
+    FLAT(6, listOf(-3.1, -2.3, -1.5, -.7, .7, 1.5, 2.3, 3.1), 1.1, .6, .0),
+    LONG(5, listOf(-3.0, .0, 3.0), 1.3, 1.8, .0),
 
-/** 상자를 만드는 방법. */
-enum class BoxModel {
-    /** 책상 네 모서리를 투영한다. 옆에서 비스듬히 보면 상자가 넓어지고, 가장자리에서는 잘린다. */
-    CORNERS,
+    /** 두 명씩 앉는 책상. */
+    PAIR(5, listOf(-2.85, -.95, .95, 2.85), 1.2, 1.2, .0),
 
-    /** tools/layout_sim.mjs의 방법. 책상을 두께 없는 막대로 보고 잘린 것은 버린다. */
-    BAR,
+    /** 네 명씩 앉는 긴 책상. */
+    WIDE(7, listOf(-3.2, .0, 3.2), 1.2, 2.4, .0),
+    STAIRS(7, listOf(-3.2, -2.4, -.8, .0, .8, 2.4, 3.2), .95, .5, .25),
 }
 
 /** 책상 하나를 찍은 것. desk가 null이면 잘못 찾은 상자다. */
@@ -49,7 +46,14 @@ class VirtualPhotos(val rotations: List<FloatArray>, val shots: List<Shot>, val 
     val sightings get() = shots.map(Shot::sighting)
     val seen get() = shots.mapNotNull(Shot::desk).toSet()
 
-    fun solve(rows: Int?, cols: Int?) = LayoutSolver.solve(rotations.map(::photoPose), sightings, rows, cols)
+    /** 맨 뒤 [rows]줄이 사진에 하나도 안 나온 경우. */
+    fun without(rows: Int): VirtualPhotos {
+        val last = desks.maxOf { it.cell.row } - rows
+        return VirtualPhotos(rotations, shots.filter { it.desk == null || it.desk.cell.row <= last }, desks)
+    }
+
+    /** 교실을 수백 개 풀어야 해서 한 번씩만 푼다. */
+    fun solve(rows: Int?, cols: Int?) = LayoutSolver.solve(rotations.map(::photoPose), sightings, rows, cols, tries = 1)
 
     /** 사진에 찍힌 책상 가운데 제자리에 놓인 비율. */
     fun placed(solution: LayoutSolution?): Double {
@@ -82,21 +86,22 @@ private fun landscapeRotation(axes: List<DoubleArray>): FloatArray {
 
 /**
  * tools/layout_sim.mjs의 room과 shoot. 교탁에서 왼쪽, 가운데, 오른쪽을 한 장씩 찍는다.
- * misplaced는 책상이 줄과 칸에서 어긋나게 놓이는 정도(m)다. north는 회전 센서의 기준 방위다. 실제 센서는 이 값이 켤 때마다 제멋대로다.
+ * misplaced는 책상이 줄과 칸에서 어긋나게 놓이는 정도(m)이고, wander는 찍는 사람이 사진마다 움직이는 정도(m)다.
+ * north는 회전 센서의 기준 방위다. 실제 센서는 이 값이 켤 때마다 제멋대로다.
  */
 fun Random.photograph(
     kind: RoomKind,
     detectionRate: Double,
     north: Double = .0,
-    model: BoxModel = BoxModel.CORNERS,
     misplaced: Double = .07,
+    wander: Double = .05,
 ): VirtualPhotos {
     val desks = List(kind.rows * kind.xs.size) { i ->
         val cell = Cell(i / kind.xs.size, i % kind.xs.size)
         val y = 2.6 + cell.row * kind.rowGap
         RealDesk(cell, kind.xs[cell.col] + normal(misplaced), y + normal(misplaced), .72 + kind.slope * (y - 2.6))
     }
-    val height = 1.8 + normal(.08)
+    val height = 1.5 + normal(.08)
     val tilt = rad(uniform(-12.0, 12.0))
     val pitchBias = rad(normal(.8))
     val rollBias = rad(normal(.5))
@@ -106,7 +111,7 @@ fun Random.photograph(
         val yaw = rad(direction + normal(3.0))
         val pitch = rad(-11 + normal(2.0))
         val roll = rad(normal(2.0))
-        val camera = doubleArrayOf(arm * sin(yaw + tilt), arm * cos(yaw + tilt), height)
+        val camera = doubleArrayOf(arm * sin(yaw + tilt) + normal(wander), arm * cos(yaw + tilt) + normal(wander), height + normal(.3 * wander))
         val real = axes(yaw + tilt, pitch, roll)
         val measured = axes(north + yaw + rad(normal(.7)), pitch + pitchBias + rad(normal(.25)), roll + rollBias)
         fun pixel(x: Double, y: Double, z: Double): DoubleArray? {
@@ -126,17 +131,16 @@ fun Random.photograph(
             val far = pixel(d.x, d.y + .22, d.z) ?: continue
             val corners = listOf(-1, 1).flatMap { side ->
                 val x = d.x + side * kind.deskWidth / 2
-                if (model == BoxModel.BAR) listOf(pixel(x, d.y, d.z)) else listOf(pixel(x, d.y + .22, d.z), pixel(x, d.y - .22, d.z))
+                listOf(pixel(x, d.y + .22, d.z), pixel(x, d.y - .22, d.z))
             }
             if (null in corners) continue
             val left = corners.minOf { it!![0] }
             val right = corners.maxOf { it!![0] }
-            if (model == BoxModel.BAR && (left < 0 || right > W || far[1] < 20 || far[1] > H - 20)) continue
             if (right < 0 || left > W) continue
             if (next() > min(.98, max(.1, detectionRate + .1 - (far[2] - 2.6) * .035))) continue
             val width = right - left
-            val u = if (model == BoxModel.BAR) far[0] else (left + right) / 2
-            val v = if (model == BoxModel.BAR) far[1] else corners.minOf { it!![1] }
+            val u = (left + right) / 2
+            val v = corners.minOf { it!![1] }
             add(u + normal(max(4.0, .03 * width)), v + normal(max(4.0, .04 * F * .6 / far[2])), width * (1 + normal(.06)), d)
         }
         repeat(3) {

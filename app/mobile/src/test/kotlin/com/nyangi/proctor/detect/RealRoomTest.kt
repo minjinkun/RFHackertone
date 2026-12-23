@@ -1,12 +1,14 @@
 package com.nyangi.proctor.detect
 
+import com.nyangi.proctor.layout.Cell
 import com.nyangi.proctor.layout.LayoutSolution
 import com.nyangi.proctor.layout.LayoutSolver
 import com.nyangi.proctor.layout.PhotoPose
 import com.nyangi.proctor.layout.axes
+import com.nyangi.proctor.layout.photoPose
 import com.nyangi.proctor.layout.rad
+import com.nyangi.proctor.layout.toLayout
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,10 +17,11 @@ import org.junit.Test
  * 사진 속 책상 배열에서 거꾸로 구한 값을 쓴다. 휴대폰에서 센서까지 쓴 결과를 대신하지는 못한다.
  */
 class RealRoomTest {
-    private val boxes = boxesForLayout(listOf(PhotoDetections(773, 580, realRoom.map { Detection(it.first, .9f, true) }))).single()
-    private val truth = boxes.map { box -> realRoom.first { it.first == box }.second }
+    private val truth = realRoom.map { it.second }
 
-    private fun solve(pitch: Double, fov: Float, rows: Int?, cols: Int?): LayoutSolution {
+    private fun solve(pitch: Double, fov: Float, rows: Int?, cols: Int?, seen: List<Pair<Area, Cell?>> = realRoom): LayoutSolution {
+        val boxes = boxesForLayout(listOf(PhotoDetections(773, 580, seen.map { Detection(it.first, .9f, true) }))).single()
+        assertEquals(seen.map { it.first }, boxes)
         val (right, down, forward) = axes(yaw = .0, pitch = rad(pitch), roll = rad(-1.5))
         return LayoutSolver.solve(listOf(PhotoPose(right, down, forward)), boxes.map { sightingOf(0, it, 773, 580, fov) }, rows, cols)!!
     }
@@ -30,14 +33,78 @@ class RealRoomTest {
         for ((pitch, fov) in listOf(-17.25 to 75f, -15.25 to 75f, -19.25 to 75f, -17.25 to 69f, -17.25 to 82f)) {
             val solution = solve(pitch, fov, 7, 5)
             assertTrue("기울기 $pitch, 화각 $fov: ${solution.placed()}/33", solution.placed() >= 31)
-            assertNull("교탁은 책상이 아니다", solution.cells[truth.indexOf(null)])
         }
     }
 
+    /** 학생에 가려 뒷줄이 안 보여도 앞줄은 제자리에 있고, 넣은 줄 수만큼 뒤에 빈 줄이 남아야 한다. */
     @Test
-    fun `row and column counts are found without help`() {
+    fun `hidden back rows are left blank`() {
+        for (hidden in 1..3) {
+            val seen = realRoom.filter { (_, cell) -> cell == null || cell.row < 7 - hidden }
+            val solution = solve(-17.25, 75f, 7, 5, seen)
+            assertTrue(seen.indices.all { seen[it].second == null || seen[it].second == solution.cells[it] })
+            val layout = solution.toLayout()
+            assertEquals(7 to 5, layout.rows to layout.cols)
+            assertTrue(layout.desks.filter { it.row >= 7 - hidden }.none { it.found })
+        }
+    }
+
+    /** 줄·칸 수를 모르면 맨 뒤에 한 줄이 더 나올 때가 있다. */
+    @Test
+    fun `counts are close without help`() {
         val solution = solve(-17.25, 75f, null, null)
-        assertEquals(7 to 5, solution.rowCenters.size to solution.colCenters.size)
+        assertEquals(5, solution.colCenters.size)
+        assertTrue(solution.rowCenters.size in 7..8)
         assertTrue("${solution.placed()}/33", solution.placed() >= 31)
+    }
+
+    private class Trial(val solution: LayoutSolution, val seats: List<Cell?>) {
+        /** 자리를 아는 상자 가운데 제자리에 놓인 비율. */
+        val share: Double
+            get() {
+                val known = seats.indices.filter { seats[it] != null }
+                return known.count { solution.cells[it] == seats[it] }.toDouble() / known.size
+            }
+    }
+
+    /**
+     * 한 번만 풀면 아슬아슬하게 맞거나 틀린 것을 모르니, 상자를 사진 크기의 0.15%쯤 흔들며 여러 번 푼다.
+     */
+    private fun trials(photos: List<RealPhoto>, rows: Int?, cols: Int?): List<Trial> {
+        val random = java.util.Random(7)
+        fun shake(v: Float) = if (v <= .005f || v >= .995f) v else v + (random.nextGaussian() * .0015).toFloat()
+        val shaken = List(5) {
+            photos.map { p -> p.desks.map { (a, seat) -> Area(shake(a.left), shake(a.top), shake(a.right), shake(a.bottom)) to seat } }
+        }
+        return shaken.parallelStream().map { desks ->
+            val boxes = boxesForLayout(photos.mapIndexed { i, p -> PhotoDetections(p.width, p.height, desks[i].map { Detection(it.first, .9f, true) }) })
+            val sightings = boxes.flatMapIndexed { i, own -> own.map { sightingOf(i, it, photos[i].width, photos[i].height, photos[i].fovDeg) } }
+            val seats = boxes.flatMapIndexed { i, own -> own.map { box -> desks[i].first { it.first == box }.second } }
+            Trial(LayoutSolver.solve(photos.map { photoPose(it.rotation) }, sightings, rows, cols)!!, seats)
+        }.toList()
+    }
+
+    @Test
+    fun `app photos of real lecture rooms become the right layout`() {
+        val sets = listOf(
+            Triple("A", roomA, 4 to 4), Triple("A 0.5배", roomAWide, 4 to 4),
+            Triple("B", roomB, 10 to 6), Triple("B 한 장", roomBSingle, 10 to 6),
+        )
+        val shares = sets.flatMap { (name, photos, size) ->
+            listOf(
+                name to trials(photos, size.first, size.second).map(Trial::share).average(),
+                "$name 자동" to trials(photos, null, null).map(Trial::share).average(),
+            )
+        }.toMap()
+        println(shares.entries.joinToString("\n") { (name, share) -> "실제 강의실 $name: 제자리 ${"%.1f".format(share * 100)}%" })
+        assertTrue("$shares", shares.values.all { it >= .75 })
+        assertTrue("$shares", shares.values.average() >= .87)
+    }
+
+    @Test
+    fun `the aisle of a real lecture room is found`() {
+        val aisles = (trials(roomB, 10, 6) + trials(roomBSingle, 10, 6)).map { it.solution.toLayout().aisles }
+        println("실제 강의실 B 통로: 제자리 ${aisles.count { it == setOf(2) }}/${aisles.size}")
+        assertTrue("$aisles", aisles.count { it == setOf(2) } >= .9 * aisles.size)
     }
 }

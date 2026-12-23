@@ -3,6 +3,7 @@ package com.nyangi.proctor.scan
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.ln
 import kotlin.math.max
 import kotlin.math.sqrt
@@ -23,6 +24,15 @@ data class UncertaintyM(
     @SerialName("angle_deg") val angleDeg: Double,
 )
 
+/** [position][DeviceLocation.position]을 중심으로 그릴 원. 기기가 이 안에 있을 추정 확률이 [chance]다. */
+@Serializable
+data class CircleM(
+    val chance: Double,
+    @SerialName("radius_m") val radius: Double,
+    /** 원의 가장자리에서 들릴 것으로 보는 세기. 이보다 세게 들리면 원 안에 들어온 것으로 본다. */
+    @SerialName("edge_rssi_dbm") val edgeRssiDbm: Double,
+)
+
 @Serializable
 data class LikelyDesk(@SerialName("desk_id") val deskId: String, val chance: Double)
 
@@ -35,6 +45,8 @@ data class DeviceLocation(
     /** 구조도에 점을 찍을 곳. 측정 지점과 같은 좌표계다. */
     val position: PositionM,
     val uncertainty: UncertaintyM,
+    /** 구조도에 그릴 원. 작은 것부터 [CIRCLE_CHANCES] 순서다. */
+    val circles: List<CircleM>,
     /** 교실 바깥일 추정 확률. 크면 점을 믿지 않는다. */
     @SerialName("outside_chance") val outsideChance: Double,
     @SerialName("heard_zone_ids") val heardZoneIds: List<String>,
@@ -57,7 +69,7 @@ fun locateDevices(zones: List<ZoneMeasurement>, positions: Map<String, PositionM
         val area = locateArea(stops, desks) ?: return@mapNotNull null
         DeviceLocation(
             device.deviceKey, device.kind, heard.firstNotNullOfOrNull { it.name },
-            area.position, area.uncertainty, area.outsideChance,
+            area.position, area.uncertainty, area.circles, area.outsideChance,
             used.filter { zone -> zone.devices.any { it.deviceKey == device.deviceKey } }.map { it.zoneId },
             locateDesk(desks, stops)?.desks.orEmpty().take(MAX_DESKS).map { LikelyDesk(it.desk.id, it.chance) },
         )
@@ -79,7 +91,9 @@ private const val INSIDE_MARGIN = 1.0
 /** 2차원 정규분포에서 95%가 들어가는 거리의 제곱 */
 private const val CHI2_95 = 5.991
 
-internal class Area(val position: PositionM, val uncertainty: UncertaintyM, val outsideChance: Double)
+val CIRCLE_CHANCES = listOf(0.5, 0.8)
+
+internal class Area(val position: PositionM, val uncertainty: UncertaintyM, val circles: List<CircleM>, val outsideChance: Double)
 
 /** 책상을 모르는 채 교실 안의 어느 점인지 추정한다. 점은 가능한 위치의 평균이라 평균 오차가 가장 작다. */
 internal fun locateArea(stops: List<StopReading>, desks: List<DeskSpot> = emptyList()): Area? {
@@ -104,9 +118,16 @@ internal fun locateArea(stops: List<StopReading>, desks: List<DeskSpot> = emptyL
     val xy = mean { (it.first - x) * (it.second - y) }
     val half = (xx + yy) / 2
     val swing = sqrt((xx - yy) * (xx - yy) / 4 + xy * xy)
+    val byDistance = inside.indices.map { hypot(inside[it].first - x, inside[it].second - y) to weights[it] }.sortedBy { it.first }
+    val circles = CIRCLE_CHANCES.map { chance ->
+        var sum = 0.0
+        val radius = byDistance.first { sum += it.second; sum >= chance * insideSum * (1 - 1e-9) }.first.coerceAtLeast(GRID_STEP)
+        CircleM(chance, radius, expectedRssi(x, y, stops, radius))
+    }
     return Area(
         PositionM(x, y),
         UncertaintyM(0.95, 2 * sqrt(CHI2_95 * (half + swing)), 2 * sqrt(CHI2_95 * (half - swing).coerceAtLeast(0.0)), atan2(2 * xy, xx - yy) / 2 * 180 / PI),
+        circles,
         away.sumOf { exp(it - best) }.let { it / (it + insideSum) },
     )
 }

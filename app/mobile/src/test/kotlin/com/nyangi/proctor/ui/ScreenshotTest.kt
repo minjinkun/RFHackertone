@@ -30,6 +30,7 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
+import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
@@ -41,6 +42,7 @@ import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.data.knownRooms
 import java.io.File
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
@@ -227,7 +229,7 @@ class ScreenshotTest {
     @Test fun big_event() = big("big-event", Samples.busy, Samples.small, "A4 부근")
     @Test fun big_room() = big("big-room", null, Samples.large, "교실", "좌석 수")
     @Test fun big_sensors() = big("big-sensors", Samples.disconnected, Samples.small, "센서")
-    @Test fun big_start() = big("big-start", null, null)
+    @Test fun big_start() { RuntimeEnvironment.setFontScale(1.5f); shoot("big-start", null, SetupState(room = named)) }
 
     /** 새 이벤트가 온 순간. 위쪽이 빨강으로 물든다. */
     @Test
@@ -301,7 +303,8 @@ class ScreenshotTest {
         File("build/screens/app-icon.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
-    @Test fun room_start() = shoot("room-start", null, null)
+    private val named = RoomName("예시대학교", "공학관", "202호")
+    @Test fun room_start() = shoot("room-start", null, SetupState(room = named))
     @Test fun room_edit() = shoot("room-edit-gaps", null, Samples.withGaps, "교실")
     /** 줄이나 칸의 이름을 누른다. 구조도는 그림이라 같은 계산으로 자리를 구한다. */
     private fun tapStrip(layout: ClassroomLayout, strip: Strip) = compose.onNode(hasContentDescription("책상 구조도", substring = true)).performTouchInput {
@@ -368,6 +371,10 @@ class ScreenshotTest {
     fun wide_narrow() = shoot("wide-narrow", wideAlert, wide)
     @Test fun wide_measure() = shoot("wide-measure", wideAlert, wide, "측정 경로")
 
+    @Test fun known_b105() = shoot("known-b105", Samples.quiet, knownRooms[0].layout)
+    @Test fun known_b107() = shoot("known-b107", Samples.quiet, knownRooms[1].layout)
+    @Test fun known_b107_measure() = shoot("known-b107-measure", Samples.quiet, knownRooms[1].layout, "측정 경로")
+
     @Test fun room_seats() = shoot("room-edit-seats", null, Samples.longDesks, "교실", "좌석 수")
     @Test fun room_aisles() = shoot("room-edit-aisles", null, Samples.large, "교실", "통로")
     @Test fun room_scale() = shoot("room-scale", null, Samples.small, "교실", "책상 위치 (선택)")
@@ -376,13 +383,13 @@ class ScreenshotTest {
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")
-    fun camera() = shoot("room-camera", null, SetupState(photos), "교실 사진으로 만들기")
+    fun camera() = shoot("room-camera", null, SetupState(photos, room = named), "교실 사진으로 만들기")
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")
-    fun camera_full() = shoot("room-camera-full", null, SetupState(photos + photos.first()), "교실 사진으로 만들기")
+    fun camera_full() = shoot("room-camera-full", null, SetupState(photos + photos.first(), room = named), "교실 사진으로 만들기")
 
     @Test
     @Config(qualifiers = "w891dp-h411dp-land-420dpi")
-    fun camera_working() = shoot("room-camera-working", null, SetupState(photos, working = true), "교실 사진으로 만들기")
+    fun camera_working() = shoot("room-camera-working", null, SetupState(photos, working = true, room = named), "교실 사진으로 만들기")
 }

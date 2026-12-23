@@ -57,10 +57,11 @@ internal class WifiSource(private val context: Context) : SignalSource {
                     val at = result.timestamp / 1000
                     if (at <= (lastHeard[result.BSSID] ?: -1)) continue
                     lastHeard[result.BSSID] = at
-                    send(ScanEvent.Seen(Sighting(kind, result.BSSID, result.SSID?.ifBlank { null }, result.level, at)))
+                    send(ScanEvent.Seen(Sighting(kind, result.BSSID, result.SSID?.ifBlank { null }, result.level, at, frequencyMhz = result.frequency)))
                 }
                 val done = accepted && updated
-                if (done) send(ScanEvent.SweepDone(startedAt))
+                val endedAt = SystemClock.elapsedRealtime()
+                send(if (done) ScanEvent.SweepDone(startedAt, endedAt) else ScanEvent.SweepFailed(startedAt, endedAt))
                 delay(if (done) NEXT_SWEEP_MS else AFTER_REFUSAL_MS)
             }
         }
