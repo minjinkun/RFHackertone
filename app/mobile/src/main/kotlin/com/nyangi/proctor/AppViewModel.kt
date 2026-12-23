@@ -87,6 +87,8 @@ class AppViewModel(
     private val meter: SignalMeter? = null,
     /** 앱에 처음부터 들어 있는 강의실. */
     private val known: List<SavedRoom> = emptyList(),
+    /** 앱에 넣어 둔 서버 주소. 있으면 주소를 묻지 않고 바로 연결한다. */
+    private val builtInServer: String? = null,
     private val clock: () -> Long = System::currentTimeMillis,
 ) : ViewModel(), AppActions {
 
@@ -115,7 +117,7 @@ class AppViewModel(
 
     init {
         // 시험 중에 앱이 꺼졌다 켜져도 같은 서버로 돌아간다.
-        saved.getString(SERVER, null)?.let(::useServer)
+        saved.getString(SERVER, null)?.let(::useServer) ?: builtInServer?.let(::connect)
     }
 
     override fun takePhoto() {
@@ -326,11 +328,15 @@ class AppViewModel(
     }
 
     override fun useServer(address: String) {
+        if (connect(address)) saved.edit { putString(SERVER, address) }
+    }
+
+    /** 주소를 저장하지 않고 연결만 한다. 넣어 둔 주소를 저장하면 앱을 새 주소로 바꿔 깔아도 옛 주소로 간다. */
+    private fun connect(address: String): Boolean {
         val url = serverUrl(address)
         shareWith(url)
-        if (url == null) return receive(NoSource("서버 주소를 확인해 주세요. 예: 192.168.0.10:8000", clock()))
-        saved.edit { putString(SERVER, address) }
-        receive(ServerSource(url, clock = clock))
+        receive(if (url == null) NoSource("서버 주소를 확인해 주세요. 예: 192.168.0.10:8000", clock()) else ServerSource(url, clock = clock))
+        return url != null
     }
 
     override fun review(eventId: String, action: ReviewAction) {
