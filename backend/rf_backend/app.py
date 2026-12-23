@@ -1,0 +1,233 @@
+"""REST와 SSE 경로. 계약에 없는 입력용 경로는 /internal/v1 아래에 둔다."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import secrets
+import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager, suppress
+from typing import Any
+
+import uvicorn
+from fastapi import Depends, FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from starlette.exceptions import HTTPException
+
+from . import demo
+from .config import Settings
+from .contract import SNAPSHOT, ApiError, bad_request, check, check_message, iso
+from .predictions import parse_prediction
+from .service import Service, dumps
+
+log = logging.getLogger("rf_backend")
+MAX_BATCH = 5000
+SENSOR_FIELDS = {"sensor_id", "display_name", "location"}
+
+
+def sse(kind: str, data: str, message_id: str | None = None) -> str:
+    prefix = f"id: {message_id}\n" if message_id else ""
+    return f"{prefix}event: {kind}\ndata: {data}\n\n"
+
+
+async def stream(service: Service, last_event_id: str | None) -> AsyncIterator[str]:
+    generation = service.generation
+    position, gap = service.resume_from(last_event_id)
+
+    def transient(kind: str, payload: dict[str, Any]) -> str:
+        # 기록하지 않는 메시지에는 SSE id를 붙이지 않아 Last-Event-ID가 유지된다.
+        message = service.envelope(kind, payload, f"live-{secrets.token_hex(8)}")
+        return sse(kind, dumps(check_message(message)))
+
+    def heartbeat() -> str:
+        return transient("heartbeat", {"server_time": iso(service.now())})
+
+    yield heartbeat()
+    if gap:
+        yield transient("error", {
+            "code": "RESYNC_REQUIRED",
+            "message": "놓친 메시지를 재전송할 수 없어 전체 상태를 다시 받아야 합니다.",
+            "recoverable": True,
+        })
+    while service.generation == generation:
+        # 조회 전에 신호를 확보해야 조회와 대기 사이의 변경을 놓치지 않는다.
+        changed = service.change_signal()
+        if position < service.log_start():
+            return  # 너무 느린 연결은 끊어서 snapshot부터 다시 받게 한다.
+        rows = service.messages_after(position)
+        for seq, kind, doc in rows:
+            position = seq
+            yield sse(kind, doc, json.loads(doc)["message_id"])
+        if rows:
+            continue
+        try:
+            await asyncio.wait_for(changed.wait(), service.settings.heartbeat_s)
+        except TimeoutError:
+            yield heartbeat()
+
+
+async def read_json(request: Request) -> Any:
+    def reject(value: str) -> None:
+        raise ValueError(value)
+
+    try:
+        return json.loads(await request.body(), parse_constant=reject)
+    except (ValueError, RecursionError):
+        raise bad_request("body must be valid JSON") from None
+
+
+def create_app(settings: Settings | None = None, service: Service | None = None) -> FastAPI:
+    settings = settings or Settings.from_env()
+    service = service or Service(settings)
+    tasks: dict[str, asyncio.Task[None]] = {}
+
+    async def watch_health() -> None:
+        while True:
+            await asyncio.sleep(1)
+            try:
+                service.tick()
+            except Exception:
+                log.exception("health check failed")
+
+    def start_demo() -> None:
+        if "demo" in tasks:
+            tasks["demo"].cancel()
+        tasks["demo"] = asyncio.create_task(demo.play(service))
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        if settings.demo:
+            start_demo()
+            await asyncio.sleep(0)  # 첫 요청 전에 예시 snapshot을 채운다.
+        else:
+            tasks["health"] = asyncio.create_task(watch_health())
+        yield
+        for task in tasks.values():
+            task.cancel()
+            with suppress(asyncio.CancelledError):
+                await task
+        service.close()
+
+    app = FastAPI(title="RF supervisor backend", version="0.1.0", lifespan=lifespan)
+    app.state.service = service
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=list(settings.cors_origins),
+            allow_methods=["GET", "POST"],
+            allow_headers=["Content-Type", "Idempotency-Key", "Last-Event-ID"],
+        )
+
+    def failure(
+        status: int, code: str, message: str, exc: Exception | None = None
+    ) -> JSONResponse:
+        request_id = f"req-{secrets.token_hex(4)}"
+        if status >= 500:
+            log.error("%s %s", request_id, message, exc_info=exc)
+            message = "The service is temporarily unavailable"
+        body = {"error": {"code": code, "message": message, "request_id": request_id}}
+        return JSONResponse(body, status)
+
+    @app.exception_handler(ApiError)
+    async def on_api_error(_: Request, exc: ApiError) -> JSONResponse:
+        return failure(exc.status, exc.code, exc.message)
+
+    @app.exception_handler(HTTPException)
+    async def on_http_error(_: Request, exc: HTTPException) -> JSONResponse:
+        code = "NOT_FOUND" if exc.status_code == 404 else "INVALID_REQUEST"
+        return failure(exc.status_code, code, str(exc.detail))
+
+    @app.exception_handler(sqlite3.Error)
+    async def on_db_error(_: Request, exc: sqlite3.Error) -> JSONResponse:
+        return failure(503, "SERVICE_UNAVAILABLE", str(exc), exc)
+
+    @app.exception_handler(Exception)
+    async def on_error(_: Request, exc: Exception) -> JSONResponse:
+        return failure(500, "SERVICE_UNAVAILABLE", str(exc), exc)
+
+    # --- 계약 API ---------------------------------------------------------
+
+    @app.get("/api/v1/dashboard/snapshot")
+    async def get_snapshot() -> JSONResponse:
+        etag = f'"snapshot-{service.epoch}-{service.log_end()}"'
+        return JSONResponse(service.snapshot(), headers={"ETag": etag, "Cache-Control": "no-cache"})
+
+    @app.get("/api/v1/dashboard/stream")
+    async def get_stream(request: Request) -> StreamingResponse:
+        return StreamingResponse(
+            stream(service, request.headers.get("last-event-id")),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    @app.post("/api/v1/events/{event_id}/review")
+    async def post_review(event_id: str, request: Request) -> JSONResponse:
+        body = await read_json(request)
+        return JSONResponse(service.review(event_id, body, request.headers.get("idempotency-key")))
+
+    # --- 입력용 내부 API --------------------------------------------------
+
+    async def authorize(request: Request) -> None:
+        if settings.ingest_token:
+            expected = f"Bearer {settings.ingest_token}".encode()
+            given = request.headers.get("authorization", "").encode()
+            if not secrets.compare_digest(given, expected):
+                raise ApiError(401, "UNAUTHORIZED", "a valid ingest token is required")
+        elif request.client is None or request.client.host not in ("127.0.0.1", "::1"):
+            raise ApiError(403, "FORBIDDEN", "set RF_INGEST_TOKEN to accept remote input")
+
+    internal = [Depends(authorize)]
+
+    @app.put("/internal/v1/session", dependencies=internal)
+    async def put_session(request: Request) -> dict[str, str]:
+        body = await read_json(request)
+        if not isinstance(body, dict) or not isinstance(body.get("session"), dict):
+            raise bad_request("session is required")
+        sensors = body.get("sensors", [])
+        if not isinstance(sensors, list) or not all(
+            isinstance(s, dict) and set(s) == SENSOR_FIELDS for s in sensors
+        ):
+            raise bad_request("each sensor needs sensor_id, display_name and location")
+        # snapshot 스키마로 검사하면 별도의 규칙을 중복해서 만들지 않아도 된다.
+        blank = {"status": "OFFLINE", "last_seen_at": None, "bands": []}
+        check(SNAPSHOT, {
+            **service.snapshot(), "session": body["session"],
+            "sensors": [{**s, **blank} for s in sensors],
+        }, "session")
+        service.set_session(body["session"], sensors)
+        return {"result": "applied"}
+
+    @app.post("/internal/v1/predictions", dependencies=internal)
+    async def post_predictions(request: Request) -> dict[str, int]:
+        body = await read_json(request)
+        records = body if isinstance(body, list) else [body]
+        if len(records) > MAX_BATCH:
+            raise bad_request(f"send at most {MAX_BATCH} predictions at once")
+        return service.ingest_predictions([parse_prediction(r) for r in records])
+
+    @app.post("/internal/v1/messages", dependencies=internal)
+    async def post_message(request: Request) -> dict[str, str]:
+        return {"result": service.ingest_message(await read_json(request))}
+
+    if settings.demo:
+        @app.post("/internal/v1/demo/restart", dependencies=internal)
+        async def restart_demo() -> dict[str, str]:
+            start_demo()
+            return {"result": "applied"}
+
+    return app
+
+
+class Server(uvicorn.Server):
+    """종료할 때 SSE 연결을 먼저 닫는 서버. 닫지 않으면 종료가 제한 시간까지 지연된다."""
+
+    def __init__(self, app: FastAPI, **options: Any) -> None:
+        super().__init__(uvicorn.Config(app, timeout_graceful_shutdown=2, **options))
+        self._service: Service = app.state.service
+
+    async def shutdown(self, sockets: list[Any] | None = None) -> None:
+        self._service.end_streams()
+        await super().shutdown(sockets)
