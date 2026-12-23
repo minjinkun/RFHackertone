@@ -1,0 +1,191 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/minjinkun/RFHackertone/contracts/dashboard.stream-message.schema.json",
+  "title": "Dashboard SSE message",
+  "oneOf": [
+    {"$ref": "#/$defs/systemStatusMessage"},
+    {"$ref": "#/$defs/sensorStatusMessage"},
+    {"$ref": "#/$defs/scoreUpdateMessage"},
+    {"$ref": "#/$defs/eventUpsertMessage"},
+    {"$ref": "#/$defs/eventClosedMessage"},
+    {"$ref": "#/$defs/heartbeatMessage"},
+    {"$ref": "#/$defs/errorMessage"}
+  ],
+  "$defs": {
+    "rfState": {"enum": ["NORMAL", "OBSERVE", "WATCH", "ALERT"]},
+    "messageBase": {
+      "type": "object",
+      "required": ["schema_version", "message_id", "type", "emitted_at", "payload"],
+      "properties": {
+        "schema_version": {"const": "1.0"},
+        "message_id": {"type": "string", "minLength": 1},
+        "type": {"type": "string"},
+        "emitted_at": {"type": "string", "format": "date-time"},
+        "payload": {"type": "object"}
+      }
+    },
+    "systemStatusMessage": {
+      "unevaluatedProperties": false,
+      "allOf": [
+        {"$ref": "#/$defs/messageBase"},
+        {
+          "type": "object",
+          "properties": {
+            "type": {"const": "system_status"},
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["status", "overall_state", "model_status", "last_update_at"],
+              "properties": {
+                "status": {"enum": ["RUNNING", "DEGRADED", "OFFLINE"]},
+                "overall_state": {"$ref": "#/$defs/rfState"},
+                "model_status": {"enum": ["READY", "WARMING", "ERROR", "OFFLINE"]},
+                "last_update_at": {"type": "string", "format": "date-time"}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "sensorStatusMessage": {
+      "unevaluatedProperties": false,
+      "allOf": [
+        {"$ref": "#/$defs/messageBase"},
+        {
+          "type": "object",
+          "properties": {
+            "type": {"const": "sensor_status"},
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sensor_id", "status", "last_seen_at", "error_message"],
+              "properties": {
+                "sensor_id": {"type": "string", "minLength": 1},
+                "status": {"enum": ["ONLINE", "STALE", "OFFLINE", "ERROR"]},
+                "last_seen_at": {"type": ["string", "null"], "format": "date-time"},
+                "error_message": {"type": ["string", "null"]}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "scoreUpdateMessage": {
+      "unevaluatedProperties": false,
+      "allOf": [
+        {"$ref": "#/$defs/messageBase"},
+        {
+          "type": "object",
+          "properties": {
+            "type": {"const": "score_update"},
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sensor_id", "band_name", "timestamp", "anomaly_score", "state"],
+              "properties": {
+                "sensor_id": {"type": "string", "minLength": 1},
+                "band_name": {"type": "string", "minLength": 1},
+                "timestamp": {"type": "string", "format": "date-time"},
+                "anomaly_score": {"type": ["number", "null"], "minimum": 0, "maximum": 1},
+                "state": {"$ref": "#/$defs/rfState"}
+              }
+            }
+          }
+        }
+      ]
+    },
+    "evidenceItem": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["label", "current", "baseline", "unit"],
+      "properties": {
+        "label": {"type": "string", "minLength": 1},
+        "current": {"type": ["number", "string", "boolean", "null"]},
+        "baseline": {"type": ["number", "string", "boolean", "null"]},
+        "unit": {"type": ["string", "null"]}
+      }
+    },
+    "event": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event_id", "status", "state", "review_status", "started_at", "updated_at", "ended_at", "duration_seconds", "anomaly_score", "band_name", "sensor_ids", "location_hint", "reason_codes", "explanation", "evidence"],
+      "properties": {
+        "event_id": {"type": "string", "minLength": 1},
+        "status": {"enum": ["ACTIVE", "RESOLVED"]},
+        "state": {"enum": ["OBSERVE", "WATCH", "ALERT"]},
+        "review_status": {"enum": ["UNREVIEWED", "ACKNOWLEDGED", "DISMISSED"]},
+        "started_at": {"type": "string", "format": "date-time"},
+        "updated_at": {"type": "string", "format": "date-time"},
+        "ended_at": {"type": ["string", "null"], "format": "date-time"},
+        "duration_seconds": {"type": "number", "minimum": 0},
+        "anomaly_score": {"type": "number", "minimum": 0, "maximum": 1},
+        "band_name": {"type": "string", "minLength": 1},
+        "sensor_ids": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "location_hint": {"type": ["string", "null"]},
+        "reason_codes": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+        "explanation": {"type": "string", "minLength": 1},
+        "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidenceItem"}}
+      }
+    },
+    "eventUpsertMessage": {
+      "unevaluatedProperties": false,
+      "allOf": [
+        {"$ref": "#/$defs/messageBase"},
+        {"type": "object", "properties": {"type": {"const": "event_upsert"}, "payload": {"$ref": "#/$defs/event"}}}
+      ]
+    },
+    "eventClosedMessage": {
+      "unevaluatedProperties": false,
+      "allOf": [
+        {"$ref": "#/$defs/messageBase"},
+        {
+          "type": "object",
+          "properties": {
+            "type": {"const": "event_closed"},
+            "payload": {"allOf": [{"$ref": "#/$defs/event"}, {"properties": {"status": {"const": "RESOLVED"}}}]}
+          }
+        }
+      ]
+    },
+    "heartbeatMessage": {
+      "unevaluatedProperties": false,
+      "allOf": [
+        {"$ref": "#/$defs/messageBase"},
+        {
+          "type": "object",
+          "properties": {
+            "type": {"const": "heartbeat"},
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["server_time"],
+              "properties": {"server_time": {"type": "string", "format": "date-time"}}
+            }
+          }
+        }
+      ]
+    },
+    "errorMessage": {
+      "unevaluatedProperties": false,
+      "allOf": [
+        {"$ref": "#/$defs/messageBase"},
+        {
+          "type": "object",
+          "properties": {
+            "type": {"const": "error"},
+            "payload": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["code", "message", "recoverable"],
+              "properties": {
+                "code": {"type": "string", "minLength": 1},
+                "message": {"type": "string", "minLength": 1},
+                "recoverable": {"type": "boolean"}
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

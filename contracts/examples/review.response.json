@@ -1,0 +1,8 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-20261223-0042",
+  "review_status": "ACKNOWLEDGED",
+  "reviewed_at": "2026-12-23T13:20:22.000Z",
+  "reviewed_by": "supervisor-01",
+  "note": "앞쪽 구역 확인 예정"
+}

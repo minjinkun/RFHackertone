@@ -1,0 +1,13 @@
+{
+  "schema_version": "1.0",
+  "message_id": "msg-000043",
+  "type": "score_update",
+  "emitted_at": "2026-12-23T13:20:16.050Z",
+  "payload": {
+    "sensor_id": "sensor-01",
+    "band_name": "wifi-2g",
+    "timestamp": "2026-12-23T13:20:16.000Z",
+    "anomaly_score": 0.994,
+    "state": "WATCH"
+  }
+}

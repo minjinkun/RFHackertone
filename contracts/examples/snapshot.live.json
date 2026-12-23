@@ -1,0 +1,57 @@
+{
+  "schema_version": "1.0",
+  "generated_at": "2026-12-23T13:20:15.120Z",
+  "system": {"status": "RUNNING", "overall_state": "WATCH", "last_update_at": "2026-12-23T13:20:15.000Z"},
+  "session": {
+    "session_id": "exam-20261223-a",
+    "display_name": "A 시험실",
+    "mode": "LIVE",
+    "status": "RUNNING",
+    "started_at": "2026-12-23T13:00:00.000Z"
+  },
+  "model": {"status": "READY", "version": "rf-iforest-0.1.0", "last_inference_at": "2026-12-23T13:20:15.000Z"},
+  "summary": {"online_sensor_count": 2, "total_sensor_count": 2, "active_event_count": 1},
+  "sensors": [
+    {
+      "sensor_id": "sensor-01",
+      "display_name": "앞쪽 센서",
+      "location": "교실 앞쪽",
+      "status": "ONLINE",
+      "last_seen_at": "2026-12-23T13:20:15.000Z",
+      "bands": [{"band_name": "wifi-2g", "anomaly_score": 0.987, "state": "WATCH", "updated_at": "2026-12-23T13:20:15.000Z"}]
+    },
+    {
+      "sensor_id": "sensor-02",
+      "display_name": "뒤쪽 센서",
+      "location": "교실 뒤쪽",
+      "status": "ONLINE",
+      "last_seen_at": "2026-12-23T13:20:14.900Z",
+      "bands": [{"band_name": "wifi-2g", "anomaly_score": 0.721, "state": "OBSERVE", "updated_at": "2026-12-23T13:20:14.900Z"}]
+    }
+  ],
+  "score_history": [
+    {"sensor_id": "sensor-01", "band_name": "wifi-2g", "timestamp": "2026-12-23T13:20:13.000Z", "anomaly_score": 0.812, "state": "OBSERVE"},
+    {"sensor_id": "sensor-01", "band_name": "wifi-2g", "timestamp": "2026-12-23T13:20:14.000Z", "anomaly_score": 0.941, "state": "WATCH"},
+    {"sensor_id": "sensor-01", "band_name": "wifi-2g", "timestamp": "2026-12-23T13:20:15.000Z", "anomaly_score": 0.987, "state": "WATCH"}
+  ],
+  "active_events": [
+    {
+      "event_id": "evt-20261223-0042",
+      "status": "ACTIVE",
+      "state": "WATCH",
+      "review_status": "UNREVIEWED",
+      "started_at": "2026-12-23T13:20:08.000Z",
+      "updated_at": "2026-12-23T13:20:15.000Z",
+      "ended_at": null,
+      "duration_seconds": 7,
+      "anomaly_score": 0.987,
+      "band_name": "wifi-2g",
+      "sensor_ids": ["sensor-01"],
+      "location_hint": "교실 앞쪽",
+      "reason_codes": ["OCCUPANCY_INCREASE", "PERSISTENT_SIGNAL"],
+      "explanation": "평소보다 대역 점유율이 높고 7초 동안 지속됨",
+      "evidence": [{"label": "대역 점유율", "current": 0.18, "baseline": 0.04, "unit": "ratio"}]
+    }
+  ],
+  "recent_events": []
+}

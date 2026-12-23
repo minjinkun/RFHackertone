@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0",
+  "message_id": "msg-000061",
+  "type": "event_closed",
+  "emitted_at": "2026-12-23T13:20:35.050Z",
+  "payload": {
+    "event_id": "evt-20261223-0042",
+    "status": "RESOLVED",
+    "state": "WATCH",
+    "review_status": "ACKNOWLEDGED",
+    "started_at": "2026-12-23T13:20:08.000Z",
+    "updated_at": "2026-12-23T13:20:35.000Z",
+    "ended_at": "2026-12-23T13:20:35.000Z",
+    "duration_seconds": 27,
+    "anomaly_score": 0.412,
+    "band_name": "wifi-2g",
+    "sensor_ids": ["sensor-01", "sensor-02"],
+    "location_hint": "교실 중앙 앞쪽",
+    "reason_codes": ["PERSISTENT_SIGNAL", "MULTI_SENSOR_CORROBORATION"],
+    "explanation": "관측 신호가 정상 범위로 돌아와 이벤트가 종료됨",
+    "evidence": []
+  }
+}
