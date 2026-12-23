@@ -4,6 +4,8 @@
 
 2026-12-23 기준 [A PR #1](https://github.com/minjinkun/RFHackertone/pull/1)의 [입력 계약](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/docs/MODEL_INPUT_CONTRACT.md), [스키마](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/contracts/model.feature-window.schema.json), [로더](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/src/rfhackertone/model/dataset.py)와 [B의 학습 API](https://github.com/minjinkun/RFHackertone/blob/f89e436/backend/TRAINING_API.md)를 확인했다. C 브랜치에서는 공동 계약과 A·B 코드를 변경하지 않았다.
 
+[A용 지속 송신 라벨과 실행 방법](preprocessing/ground_truth/README.md)을 별도로 제공한다. 오프라인 DB에서만 기존 phase를 평가 역할에 대응시킨다. 공개 자연 송신과 실제 시험장 통제 실험은 분리한다.
+
 ## 1. C가 맞출 수 있는 구조
 
 UTF-8 JSONL 한 줄은 센서 하나·대역 하나·시간 창 하나다. 아래 값은 개별적으로 준비할 수 있지만 `features`가 불완전하면 그 줄 전체를 A에 제출하지 않는다.
