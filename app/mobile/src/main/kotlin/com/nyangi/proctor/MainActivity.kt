@@ -6,17 +6,13 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
-import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.nyangi.proctor.core.CapturedPhoto
-import com.nyangi.proctor.core.ClassroomLayout
-import com.nyangi.proctor.core.DeskRecognizer
-import com.nyangi.proctor.core.PhotoCamera
+import com.nyangi.proctor.capture.CaptureSession
+import com.nyangi.proctor.detect.PhotoDeskRecognizer
 import com.nyangi.proctor.ui.NyangiApp
 
 class MainActivity : ComponentActivity() {
@@ -25,8 +21,8 @@ class MainActivity : ComponentActivity() {
             initializer {
                 AppViewModel(
                     saved = getSharedPreferences("proctor", MODE_PRIVATE),
-                    camera = NoCamera,
-                    recognizer = NoRecognizer,
+                    camera = CaptureSession(applicationContext),
+                    recognizer = PhotoDeskRecognizer(applicationContext),
                     readExample = { name -> applicationContext.assets.open(name).use { it.readBytes().decodeToString() } },
                 )
             }
@@ -51,17 +47,4 @@ class MainActivity : ComponentActivity() {
     private companion object {
         const val KEEP_ON = WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
     }
-}
-
-// 책상 구조 인식 세션의 구현이 합쳐지면 바꾼다.
-private object NoCamera : PhotoCamera {
-    @Composable
-    override fun Preview(modifier: Modifier) = Unit
-
-    override suspend fun take(): CapturedPhoto = throw UnsupportedOperationException()
-}
-
-private object NoRecognizer : DeskRecognizer {
-    override suspend fun recognize(photos: List<CapturedPhoto>, rows: Int?, cols: Int?): ClassroomLayout =
-        throw UnsupportedOperationException()
 }
