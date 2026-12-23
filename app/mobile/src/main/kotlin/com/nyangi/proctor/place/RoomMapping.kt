@@ -13,10 +13,19 @@ fun ClassroomLayout.toGrid(xm: Double, ym: Double): GridPoint? {
     return GridPoint(steps(xm, s.firstX, s.lastX, cols), steps(ym, s.firstY, s.lastY, rows))
 }
 
-private fun steps(value: Double, first: Float, last: Float, count: Int): Float {
-    val gap = if (count > 1 && last != first) (last - first) / (count - 1) else 1f
-    return ((value - first) / gap).toFloat()
+/** 구조도 좌표를 미터 좌표로 되돌린다. */
+fun ClassroomLayout.toMeters(p: GridPoint): Pair<Double, Double>? {
+    val s = scale ?: return null
+    return Pair(
+        (s.firstX + p.x * gap(s.firstX, s.lastX, cols)).toDouble(),
+        (s.firstY + p.y * gap(s.firstY, s.lastY, rows)).toDouble(),
+    )
 }
+
+private fun steps(value: Double, first: Float, last: Float, count: Int) = ((value - first) / gap(first, last, count)).toFloat()
+
+/** 이웃한 책상 사이의 거리(m). 책상이 하나뿐이면 1m로 본다. */
+private fun gap(first: Float, last: Float, count: Int) = if (count > 1 && last != first) (last - first) / (count - 1) else 1f
 
 /** 95% 타원의 테두리를 구조도 좌표로 바꾼다. */
 fun ClassroomLayout.outlineOf(area: MeterArea, points: Int = 48): List<GridPoint> {

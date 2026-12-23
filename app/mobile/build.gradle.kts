@@ -22,6 +22,9 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    // 발표용. 디버그판보다 화면이 부드럽다. 스토어에 올리지 않으므로 디버그 키로 서명한다.
+    buildTypes { release { signingConfig = signingConfigs.getByName("debug") } }
+
     buildFeatures { compose = true }
     androidResources { noCompress += "onnx" }
 
