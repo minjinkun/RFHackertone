@@ -7,21 +7,22 @@ import re
 import sqlite3
 from contextlib import closing
 from pathlib import Path
-from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 import numpy as np
 from nptdms import TdmsFile
 from scipy.io import loadmat
 
-from ..indoor.acquire import verify
+from ..indoor.acquire import open_source, verify
 from .radio import IQ_NAMES, SPEC_NAMES, SPS, spectrogram, spectrum
 
 
 def pluto(path):
     m = loadmat(path)
     x, y = m["X"], m["Y"]
-    if x.shape != (224, 224, 1, 1500) or not np.array_equal(y, np.repeat(np.eye(3), 500, axis=0)):
+    if x.shape != (224, 224, 1, 1500) or not np.array_equal(
+        y, np.repeat(np.eye(3), 500, axis=0)
+    ):
         raise ValueError("PLUTO source labels changed")
     for index in range(300):
         frame = index % 100
@@ -45,12 +46,17 @@ def nist(root):
             raise ValueError("paired resource allocations changed")
         # Both modulations for a given start and width stay together.
         split = (
-            "dev" if group in (1, 4, 6, 13) else ("test" if group in (0, 3, 16, 17) else "train")
+            "dev"
+            if group in (1, 4, 6, 13)
+            else ("test" if group in (0, 3, 16, 17) else "train")
         )
         label = "ANOMALY" if int(row["total_rb"]) >= 3 else "NORMAL"
         data = TdmsFile.read(root / f"lte/{k}.tdms")
         h = data["Header Data"]
-        if h["IQ_samples_per_second"][0] != SPS or h["carrier_frequency"][0] != 1770000000:
+        if (
+            h["IQ_samples_per_second"][0] != SPS
+            or h["carrier_frequency"][0] != 1770000000
+        ):
             raise ValueError("unexpected radio settings")
         channel = data["IQ Signal"]
         i, q = channel["I Data"][:], channel["Q Data"][:]
@@ -80,7 +86,9 @@ def exams(path):
             result[name] = {
                 "packets": len(rows),
                 "channels": len(np.unique(rows[:, 0])),
-                "rssi_dbm_p10_p50_p90": np.percentile(rows[:, 1], [10, 50, 90]).tolist(),
+                "rssi_dbm_p10_p50_p90": np.percentile(
+                    rows[:, 1], [10, 50, 90]
+                ).tolist(),
             }
     if len(result) != 6 or "empty" not in result:
         raise ValueError("unexpected classroom files")
@@ -100,9 +108,13 @@ def save(db, out, task, names, rows):
             if len(x) != len(names) or not np.isfinite(x).all():
                 raise ValueError("invalid features")
             record = [split, group, sample, label, *map(float, x)]
-            db.execute(f"INSERT INTO {task} VALUES ({','.join('?' * len(record))})", record)
+            db.execute(
+                f"INSERT INTO {task} VALUES ({','.join('?' * len(record))})", record
+            )
             writer.writerow(record)
-    if db.execute(f"SELECT grp FROM {task} GROUP BY grp HAVING count(DISTINCT split)>1").fetchone():
+    if db.execute(
+        f"SELECT grp FROM {task} GROUP BY grp HAVING count(DISTINCT split)>1"
+    ).fetchone():
         raise ValueError("split leakage")
 
 
@@ -111,7 +123,7 @@ def build(root, out, fetch=False):
     if fetch and not (root / "pluto.mat").exists():
         # Mendeley provides a temporary download URL. Only the stable file ID is pinned.
         item = manifest["pluto.mat"]
-        with urlopen(item["url"], timeout=60) as response:
+        with open_source(item["url"]) as response:
             item["url"] = json.load(response)["url"]
     verify(root, fetch, manifest=manifest)
     out.mkdir(exist_ok=False, parents=True)
@@ -126,7 +138,9 @@ def build(root, out, fetch=False):
             out / "lte.csv",
             Path(__file__).with_name("NOTICE.txt"),
         ):
-            archive.writestr(ZipInfo(path.name), path.read_bytes(), compress_type=ZIP_DEFLATED)
+            archive.writestr(
+                ZipInfo(path.name), path.read_bytes(), compress_type=ZIP_DEFLATED
+            )
 
 
 if __name__ == "__main__":
