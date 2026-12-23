@@ -53,6 +53,9 @@ interface DeskScan {
     @Composable
     fun View(modifier: Modifier)
 
+    /** true면 찾은 책상을 한 번만 빛내고 칸을 남기지 않는다. false면 칸을 계속 깔아 둔다. */
+    fun flash(on: Boolean) = Unit
+
     /** 찾은 것을 모두 지우고 처음부터 다시 한다. */
     fun restart()
 }

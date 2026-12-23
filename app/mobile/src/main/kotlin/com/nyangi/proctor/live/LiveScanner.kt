@@ -27,6 +27,7 @@ import com.google.ar.core.CameraConfigFilter
 import com.google.ar.core.Config
 import com.google.ar.core.Frame
 import com.google.ar.core.Plane
+import com.google.ar.core.Pose
 import com.google.ar.core.RecordingConfig
 import com.google.ar.core.Session
 import com.google.ar.core.TrackingFailureReason
@@ -96,6 +97,13 @@ class LiveScanner(context: Context) : DeskScan {
     internal companion object {
         /** 시험판에서 화면을 열 때마다 본 장면을 남기려고 쓴다. 평소에는 비어 있다. */
         var keeper: ((LiveScanner, Context) -> AutoCloseable)? = null
+    }
+
+    @Volatile
+    private var flashing = false
+
+    override fun flash(on: Boolean) {
+        flashing = on
     }
 
     override fun restart() {
@@ -356,6 +364,7 @@ class LiveScanner(context: Context) : DeskScan {
             val alive = now.associateBy(DeskTile::id)
             for (tile in now) shown.getOrPut(tile.id) { Shown(tile) }
             shown.entries.removeAll { (id, s) -> s.follow(alive[id], step) }
+            light(now, step, frame.camera.pose)
             if (shown.isEmpty()) return
             glEnable(GL_BLEND)
             glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
@@ -363,8 +372,34 @@ class LiveScanner(context: Context) : DeskScan {
             val pose = frame.camera.pose
             // 먼 것부터 그려야 앞 책상의 칸이 위에 온다.
             val far = shown.values.sortedByDescending { it.farFrom(pose.tx(), pose.tz()) }
+            if (flashing) {
+                for (s in far) s.spot?.light?.takeIf { it > 0f }?.let { painter.glow(s.tile, camera, thick, it) }
+                return
+            }
             for (s in far) painter.draw(s.tile, camera, thick, s.shown)
             for (s in far) name(s)
+        }
+
+        /** 빛낸 적이 있는 자리. 책상의 번호는 계산하다 바뀌기도 하므로 자리로 기억한다. */
+        private val spots = ArrayList<Spot>()
+
+        private fun light(now: List<DeskTile>, step: Float, at: Pose) {
+            if (now.isEmpty()) spots.clear()
+            for (spot in spots) if (spot.near) spot.age += step
+            for (s in shown.values) {
+                if (s.tile.kind != TileKind.FOUND) {
+                    s.spot = null
+                    continue
+                }
+                val (x, z) = s.middle()
+                val known = spots.minByOrNull { hypot(it.x - x, it.z - z) }?.takeIf { hypot(it.x - x, it.z - z) < 0.4f }
+                s.spot = (known ?: Spot(x, z).also(spots::add)).also {
+                    it.x = x
+                    it.z = z
+                    // 멀리서 작게 보일 때 빛나면 보이지 않는다. 가까이 와서 화면에 들어왔을 때 빛낸다.
+                    if (!it.near && hypot(x - at.tx(), z - at.tz()) < GLOW_WITHIN) it.near = spot(s.tile, 0.5f, 0.5f)?.let { (px, py) -> px > 0f && px < width && py > 0f && py < height } == true
+                }
+            }
         }
 
         private val corner = FloatArray(4)
@@ -399,7 +434,7 @@ class LiveScanner(context: Context) : DeskScan {
                 val right = spot(s.tile, (i + 1f) / seats, 0.5f) ?: continue
                 val size = min(hypot(near[0] - back[0], near[1] - back[1]) * 0.8f, hypot(right[0] - left[0], right[1] - left[1]) / (name.length * 0.62f))
                 if (size < 14 * density) continue
-                names.draw(name, center[0], center[1], min(size, 30 * density), width, height, s.shown * s.tile.kind.ink)
+                names.draw(name, center[0], center[1], min(size, 30 * density), width, height, s.shown)
             }
         }
 
@@ -506,15 +541,30 @@ class LiveScanner(context: Context) : DeskScan {
             }
             // 눈앞의 책상에는 바로 칸을 깔고, 이름은 구조도에 자리가 정해지면 쓴다.
             val loose = plan.loose.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.FOUND) }
+            // 못 찾은 자리에도 책상이 있다고 보고 똑같이 깐다. 그 자리에 확인하는 중인 책상이 있으면 거기에 맞춘다.
+            val taken = plan.loose.toMutableSet()
+            val filled = cells.filter { it.desk == null && it.row to it.col !in guidance.blank }.mapNotNull { c ->
+                val near = plan.desks.filter { !it.sure }.minByOrNull { hypot(it.u - c.u, it.v - c.v) }?.takeIf { hypot(it.u - c.u, it.v - c.v) < 0.5 }
+                if (near != null && !taken.add(near)) return@mapNotNull null
+                tile(-1 - c.row * 100 - c.col, near?.u ?: c.u, near?.v ?: c.v, c.width, TileKind.FOUND, names[c.row to c.col].orEmpty())
+            }
             // 확실한데도 구조도에 들지 못한 것은 창가 선반이나 교탁이라 그리지 않는다.
-            val checking = plan.desks.filter { !it.sure && it !in plan.loose }.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.CHECKING) }
-            // 못 찾은 자리에도 책상이 있다고 보고 흐리게 깐다. 확인하는 중인 책상이 그 자리에 있으면 겹치지 않게 그쪽만 그린다.
-            val guessed = cells.filter { it.desk == null && it.row to it.col !in guidance.blank }
-                .filter { c -> plan.desks.none { hypot(it.u - c.u, it.v - c.v) < 0.5 } }
-                .map { tile(-1 - it.row * 100 - it.col, it.u, it.v, it.width, TileKind.GUESSED, names[it.row to it.col].orEmpty()) }
-            return found + loose + checking + guessed
+            val checking = plan.desks.filter { !it.sure && it !in taken }.map { tile(it.id * 8, it.u + it.nudgeU, it.v + it.nudgeV, it.width, TileKind.CHECKING) }
+            return found + loose + filled + checking
         }
     }
+}
+
+/** 책상이 이만큼(m) 안에 들어오면 빛낸다. */
+private const val GLOW_WITHIN = 4f
+
+/** 책상을 찾은 자리와, 빛나기 시작한 뒤 지난 시간(초). */
+private class Spot(var x: Float, var z: Float) {
+    var near = false
+    var age = 0f
+
+    /** 바로 밝아져 1.2초쯤 켜져 있다가 천천히 스러진다. */
+    val light get() = if (age < 0.15f) age / 0.15f else ((2.6f - age) / 1.3f).coerceIn(0f, 1f)
 }
 
 /** 화면에 나타난 칸 하나. */
@@ -523,6 +573,14 @@ private class Shown(start: DeskTile) {
         private set
     var shown = 0f
         private set
+    var spot: Spot? = null
+
+    /** 상판 한가운데의 (x, z). */
+    fun middle(): Pair<Float, Float> {
+        val c = cos(tile.heading)
+        val s = sin(tile.heading)
+        return tile.x + tile.width / 2 * c + tile.depth / 2 * s to tile.z + tile.width / 2 * s - tile.depth / 2 * c
+    }
 
     /** [step]초 동안 목표 자리로 다가간다. 목표가 없으면 옅어지고, 다 옅어지면 true를 돌려준다. */
     fun follow(goal: DeskTile?, step: Float): Boolean {

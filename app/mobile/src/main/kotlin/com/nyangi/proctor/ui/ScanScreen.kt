@@ -38,13 +38,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -117,6 +116,8 @@ fun ScanScreen(
 ) {
     val scan by scanner.state.collectAsStateWithLifecycle()
     WholeScreen()
+    var flash by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(scanner, flash) { scanner.flash(flash) }
     Row(modifier.fillMaxSize().background(Color.Black)) {
         Box(Modifier.weight(1f).fillMaxHeight()) {
             scanner.View(Modifier.fillMaxSize())
@@ -133,6 +134,9 @@ fun ScanScreen(
                     }
                 }
                 Pointer(order.aim)
+                TextButton({ flash = !flash }, Modifier.align(Alignment.BottomStart).heightIn(min = 48.dp).background(Veil, ControlShape)) {
+                    Text(if (flash) "지금: 반짝임" else "지금: 레이아웃", color = Bright, style = MaterialTheme.typography.labelLarge)
+                }
             }
         }
         Panel(room, scan, onDone, scanner::restart, onPhotos)
@@ -213,7 +217,7 @@ private fun Panel(room: String?, scan: DeskScanState, onDone: (ClassroomLayout) 
         } else {
             ScanMap(layout, scan.inView, Modifier.weight(1f).fillMaxWidth())
             Text("${layout.seats().size}석", style = MaterialTheme.typography.headlineMedium)
-            Hint("${layout.rows}줄 ${layout.cols}칸" + layout.guesses().let { if (it > 0) ", 점선 ${it}석은 짐작" else "" })
+            Hint("${layout.rows}줄 ${layout.cols}칸")
         }
         val done = { draft?.let(onDone) ?: Unit }
         when {
@@ -245,19 +249,17 @@ private fun Disclosure() = Text(
     style = MaterialTheme.typography.bodyMedium,
 )
 
-/** 지금까지 찾은 구조도. 카메라에 보이는 책상은 희게, 지나온 책상은 회색으로, 있다고 보고 채운 책상은 점선으로 그린다. 빈 칸은 비워 둔다. */
+/** 지금까지 찾은 구조도. 카메라에 보이는 책상은 희게, 지나온 책상은 회색으로 그린다. 빈 칸은 비워 둔다. */
 @Composable
 private fun ScanMap(layout: ClassroomLayout, inView: Set<Pair<Int, Int>>, modifier: Modifier = Modifier) {
     val text = rememberTextMeasurer()
     Canvas(modifier.semantics { contentDescription = "지금까지 찾은 구조도, ${layout.summary()}" }) {
         val g = MapGeometry(layout, size, 18.dp.toPx(), 44.dp.toPx())
         val round = CornerRadius(2.dp.toPx())
-        val dots = Stroke(1.2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 3.dp.toPx())))
         for (desk in layout.desks) {
             val r = g.desk(desk.row, desk.col)
             when {
                 !desk.found -> Unit
-                desk.guessed -> drawRoundRect(Frame, r.topLeft, r.size, round, dots)
                 (desk.row to desk.col) in inView -> drawRoundRect(Bright, r.topLeft, r.size, round)
                 else -> drawRoundRect(Low, r.topLeft, r.size, round)
             }

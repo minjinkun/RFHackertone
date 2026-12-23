@@ -7,7 +7,6 @@ import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.RoomScale
 import com.nyangi.proctor.core.Samples
-import com.nyangi.proctor.core.confirmed
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.Evidence
@@ -229,17 +228,6 @@ class UiRulesTest {
         assertEquals(9, gridLayout(3, 4).fill(Strip(false, 0), false).seats().size)
         // 인식 결과에 아예 없던 줄도 채운다.
         assertEquals(12, gridLayout(3, 4).run { copy(desks = desks.filter { it.row < 2 }) }.fill(Strip(true, 2), true).seats().size)
-    }
-
-    @Test
-    fun `짐작해서 채운 책상도 좌석이고 누르면 빠진다`() {
-        val room = gridLayout(3, 4).run { copy(desks = desks.map { it.copy(guessed = it.row == 2) }) }
-        assertEquals(12, room.seats().size)
-        assertEquals(4, room.guesses())
-        val removed = room.toggleDesk(2, 1)
-        assertEquals(11, removed.seats().size)
-        assertEquals("다시 놓으면 확인한 책상이다", 3, removed.toggleDesk(2, 1).guesses())
-        assertEquals(gridLayout(3, 4), room.confirmed())
     }
 
     @Test

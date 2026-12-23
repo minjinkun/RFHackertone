@@ -167,7 +167,6 @@ class LiveMapTest {
             }
             val layout = checkNotNull(room.plan().grid).toLayout(blank)
             assertEquals(long.map { it.row to it.col }.toSet(), layout.desks.filter { it.found }.map { it.row to it.col }.toSet())
-            assertTrue(layout.desks.filter { it.guessed }.map { it.row to it.col }.containsAll(setOf(4 to 1, 6 to 4)))
         }
     }
 

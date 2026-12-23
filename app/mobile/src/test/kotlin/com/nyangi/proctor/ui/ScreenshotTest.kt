@@ -474,7 +474,6 @@ class ScreenshotTest {
 
     private val named = RoomName("예시대학교", "공학관", "202호")
     @Test fun room_start() = shoot("room-start", null, SetupState(room = named))
-    @Test fun room_guessed() = shoot("room-edit-guessed", null, Samples.large.run { copy(desks = desks.map { if ((it.row * 3 + it.col) % 7 == 5) it.copy(guessed = true) else if (it.row == 0 && it.col == 0) it.copy(found = false) else it }) }, "교실")
     @Test fun room_edit() = shoot("room-edit-gaps", null, Samples.withGaps, "교실")
     /** 줄이나 칸의 이름을 누른다. 구조도는 그림이라 같은 계산으로 자리를 구한다. */
     private fun tapStrip(layout: ClassroomLayout, strip: Strip) = compose.onNode(hasContentDescription("책상 구조도", substring = true)).performTouchInput {

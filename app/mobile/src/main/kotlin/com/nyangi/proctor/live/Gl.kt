@@ -301,16 +301,11 @@ private class Aim(camera: Camera) {
 
 /** 책상 위에 까는 칸의 종류. */
 enum class TileKind {
-    /** 찾은 책상. 어두운 칸에 흰 테두리, 좌석 이름을 쓴다. */
+    /** 찾은 책상과, 있다고 보고 채운 책상. 어두운 칸에 흰 테두리, 좌석 이름을 쓴다. */
     FOUND,
     /** 보였지만 아직 확인하는 중인 책상. */
     CHECKING,
-    /** 보지 못했지만 있다고 보고 채운 책상. 옅은 칸에 흐린 점선과 이름을 쓴다. */
-    GUESSED,
 }
-
-/** 선과 이름이 진한 정도. */
-internal val TileKind.ink get() = if (this == TileKind.GUESSED) 0.6f else 1f
 
 /** 화면에 그릴 칸 하나. 자리는 ARCore 좌표(m)다. */
 class DeskTile(
@@ -390,11 +385,30 @@ internal class TilePainter {
         glUniform1f(program["seats"], tile.names.size.coerceAtLeast(1).toFloat())
         // 점선은 직접 확인하지 못한 것에만 쓴다.
         glUniform1f(program["dash"], if (found) 0f else 1f)
-        glUniform4f(program["fill"], NIGHT[0], NIGHT[1], NIGHT[2], shown * when (tile.kind) { TileKind.FOUND -> 0.62f; TileKind.GUESSED -> 0.28f; TileKind.CHECKING -> 0f })
-        glUniform4f(program["line"], BRIGHT[0], BRIGHT[1], BRIGHT[2], shown * tile.kind.ink)
+        glUniform4f(program["fill"], NIGHT[0], NIGHT[1], NIGHT[2], if (found) 0.62f * shown else 0f)
+        glUniform4f(program["line"], BRIGHT[0], BRIGHT[1], BRIGHT[2], shown)
         square.draw()
     }
+
+    /** 막 찾은 책상을 희게 빛낸다. 책상보다 조금 넓게 한 번 더 그려 빛이 번진 것처럼 보이게 한다. */
+    fun glow(tile: DeskTile, camera: FloatArray, thick: Float, light: Float) {
+        for ((more, fill, line) in GLOW) {
+            val c = cos(tile.heading)
+            val s = sin(tile.heading)
+            val wide = DeskTile(
+                tile.id, tile.x - more * c - more * s, tile.y, tile.z - more * s + more * c, tile.heading,
+                tile.width + 2 * more, tile.depth + 2 * more, TileKind.FOUND,
+            )
+            draw(wide, camera, thick, 0f)
+            glUniform4f(program["fill"], BRIGHT[0], BRIGHT[1], BRIGHT[2], fill * light)
+            glUniform4f(program["line"], BRIGHT[0], BRIGHT[1], BRIGHT[2], line * light)
+            square.draw()
+        }
+    }
 }
+
+/** 책상보다 넓힌 정도(m), 채움과 테두리의 진하기. */
+private val GLOW = listOf(Triple(0.16f, 0.22f, 0.22f), Triple(0.07f, 0.3f, 0.3f), Triple(0f, 0.72f, 1f))
 
 // DESIGN.md의 밤과 밝은 글자.
 private val NIGHT = floatArrayOf(0x13 / 255f, 0x11 / 255f, 0x16 / 255f)
