@@ -122,7 +122,6 @@ fun SurveyScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     clock: () -> Long = System::currentTimeMillis,
-    onWalk: (() -> Unit)? = null,
 ) {
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
@@ -190,7 +189,6 @@ fun SurveyScreen(
                     else -> {
                         MainButton(if (stop in survey.measured) "여기서 다시 재기" else "여기서 재기", { picked = null; onMeasure(stop) }, wide)
                         if (picked != null) SideButton("취소", { picked = null }, side)
-                        else if (survey.measured.isEmpty() && onWalk != null) SideButton("걸으면서 재기", onWalk, side)
                         else if (pin != null) SideButton("자리 붙이기", pin, side)
                     }
                 }
@@ -247,7 +245,7 @@ private fun guide(survey: SurveyState, stop: Int?, elapsed: Long): String = when
 }
 
 /** 구조도에 그릴 위치. 확인할 이벤트가 아니므로 분홍과 빨강을 쓰지 않는다. */
-internal fun FoundDevice.spot() = Spot(key, RfState.NORMAL, place, current = true, reviewed = true, note = null, found = true)
+private fun FoundDevice.spot() = Spot(key, RfState.NORMAL, place, current = true, reviewed = true, note = null, found = true)
 
 /** 찾은 기기. 고른 것을 구조도에 그린다. */
 @Composable
@@ -291,7 +289,7 @@ internal fun DeviceRow(device: FoundDevice, on: Boolean, onClick: () -> Unit) =
 
 /** 풀어야 할 문제 하나. 보드를 꽂거나 핫스팟을 켜면 저절로 넘어간다. */
 @Composable
-internal fun Problem(problem: MeterProblem, onAskPermission: () -> Unit, modifier: Modifier) = Column(modifier) {
+private fun Problem(problem: MeterProblem, onAskPermission: () -> Unit, modifier: Modifier) = Column(modifier) {
     LineRow(Modifier) {
         Column(Modifier.weight(1f)) {
             Sentence(problem.title, style = MaterialTheme.typography.titleMedium)

@@ -133,11 +133,6 @@ interface AppActions {
     /** 권한을 받거나 설정을 바꾼 뒤 다시 확인한다. */
     fun recheckSurvey()
 
-    /** 정해진 길을 걸으며 재는 준비를 한다. 재던 것은 지운다. [backOpen]은 맨 뒷줄 뒤로 지나갈 수 있는지다. */
-    fun prepareWalk(backOpen: Boolean = true) = Unit
-    fun startWalk() = Unit
-    fun finishWalk() = Unit
-
     /** 측정을 끝내고 결과를 지운다. */
     fun endSurvey()
 

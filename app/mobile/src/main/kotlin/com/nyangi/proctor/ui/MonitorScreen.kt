@@ -177,7 +177,7 @@ fun MonitorScreen(
                     RecentBars(lead, monitor, Modifier.weight(1f).height(if (short) 28.dp else 40.dp))
                 }
                 if (canWalk) TextButton({ if (survey != null) onSurvey(null) else measuring = true }, Modifier.heightIn(min = 48.dp)) {
-                    Text(if (survey?.walk != null) "걸으면서 재기" else if (survey != null) "재기 ${survey.measured.size}/${survey.stops.size}" else "측정 경로", style = MaterialTheme.typography.labelLarge)
+                    Text(if (survey != null) "재기 ${survey.measured.size}/${survey.stops.size}" else "측정 경로", style = MaterialTheme.typography.labelLarge)
                 }
             }
 

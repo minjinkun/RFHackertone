@@ -1,7 +1,6 @@
 package com.nyangi.proctor
 
 import android.content.Context
-import android.os.SystemClock
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.nyangi.proctor.core.CapturedPhoto
@@ -14,18 +13,12 @@ import com.nyangi.proctor.core.PhotoCamera
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.CIRCLE_CHANCE
-import com.nyangi.proctor.core.WalkPhase
-import com.nyangi.proctor.data.Heard
-import com.nyangi.proctor.data.StepSource
 import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.example
 import com.nyangi.proctor.data.findDevices
 import com.nyangi.proctor.place.placeOf
 import com.nyangi.proctor.place.toMeters
-import com.nyangi.proctor.route.Step
-import com.nyangi.proctor.route.WalkPath
 import com.nyangi.proctor.route.metersOf
-import com.nyangi.proctor.route.walkStops
 import com.nyangi.proctor.route.planMeasurement
 import com.nyangi.proctor.scan.DeskSpot
 import com.nyangi.proctor.scan.DeviceReading
@@ -39,7 +32,6 @@ import kotlin.math.hypot
 import kotlin.math.log10
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -122,29 +114,7 @@ class SurveyTest {
         assertTrue("원으로 이름을 정했으면 달라졌을 자리가 있어야 이 시험이 뜻이 있다", kept > 0)
     }
 
-    /** 길을 따라 걷는 사람. 앱의 시계보다 미리 적어 둔 걸음을 한꺼번에 준다. */
-    private class FakeSteps(override val available: Boolean = true) : StepSource {
-        override val steps = MutableSharedFlow<Step>(replay = 500)
-    }
-
-    private val steps = FakeSteps()
-    private val main = UnconfinedTestDispatcher()
-
-    /** 화면 스레드의 시계는 가짜라서 기다리는 동안 직접 돌린다. */
-    private fun AppViewModel.walkUntil(condition: (SurveyState) -> Boolean): SurveyState {
-        val limit = System.nanoTime() + 20_000_000_000
-        while (System.nanoTime() < limit) {
-            main.scheduler.advanceTimeBy(100)
-            survey.value?.takeIf(condition)?.let { return it }
-            Thread.sleep(10)
-        }
-        error("기다려도 바뀌지 않음: ${survey.value}")
-    }
-    private val kept = mutableMapOf<String, String>()
-
     private class FakeMeter : SignalMeter {
-        override val heard = MutableSharedFlow<Heard>(replay = 2000)
-        override fun reading(rssiDbm: List<Int>) = DeviceReading("a", SignalKind.WIFI_AP, "핫스팟", rssiDbm.sorted()[rssiDbm.size / 2].toDouble(), rssiDbm.max(), rssiDbm.size, emptyList())
         override val problem = MutableStateFlow<MeterProblem?>(null)
         var answer: (Int) -> ZoneMeasurement = { error("답 없음") }
         override fun askPermission() { problem.value = null }
@@ -163,13 +133,13 @@ class SurveyTest {
         object : DeskRecognizer {
             override suspend fun recognize(photos: List<CapturedPhoto>, rows: Int?, cols: Int?): ClassroomLayout = error("모델 없음")
         },
-        ::example, meter = meter, stepping = steps, keepWalk = { name, json -> kept[name] = json },
+        ::example, meter = meter,
     ).also { it.editLayout(room) }
 
     private fun AppViewModel.until(condition: (SurveyState) -> Boolean) = runBlocking { withTimeout(20_000) { survey.first { it != null && condition(it) }!! } }
 
     @Before
-    fun setUp() = Dispatchers.setMain(main)
+    fun setUp() = Dispatchers.setMain(UnconfinedTestDispatcher())
 
     @After
     fun tearDown() = Dispatchers.resetMain()
@@ -215,47 +185,6 @@ class SurveyTest {
         val state = model.until { it.error != null }
         assertTrue(state.measured.isEmpty())
         assertNull(state.measuring)
-    }
-
-    @Test
-    fun `시작과 종료만 누르고 걸으면 위치가 나온다`() {
-        val model = model()
-        model.startSurvey(stops)
-        model.prepareWalk()
-        assertEquals(WalkPhase.READY, model.survey.value!!.walk!!.phase)
-        model.startWalk()
-        val path = WalkPath(room, room.walkStops()!!)
-        val (sx, sy) = room.metersOf(GridPoint(2f, 2f))
-        val from = SystemClock.elapsedRealtime()
-        for (i in 1..(path.meters / .6).toInt()) {
-            val m = i * .6
-            val (x, y) = room.metersOf(path.pointAt(m))
-            steps.steps.tryEmit(Step(from + i * 700, path.headingAt(m) + 100))
-            for (k in 0..6) meter.heard.tryEmit(Heard(from + i * 700 - 300 + k * 90, (-45 - 24 * log10(hypot(hypot(x - sx, y - sy), .5))).toInt()))
-        }
-        val walking = model.walkUntil { it.devices.isNotEmpty() }
-        assertEquals(WalkPhase.WALKING, walking.walk!!.phase)
-        assertNotNull(walking.walk!!.position)
-        model.finishWalk()
-        val done = model.walkUntil { it.walk?.phase == WalkPhase.DONE }
-        assertNull(done.error)
-        val center = done.devices.single().place.center!!
-        assertTrue("$center", abs(center.x - 2) < 1.6 && abs(center.y - 2) < 1.3)
-        assertNull(done.next)
-        assertTrue("기록을 남긴다", kept.values.single().contains("stepMs"))
-        model.prepareWalk(false)
-        assertEquals(WalkPhase.READY to false, model.survey.value!!.walk!!.run { phase to backOpen })
-        assertTrue(model.survey.value!!.devices.isEmpty())
-    }
-
-    @Test
-    fun `보드가 없으면 걷기 시작하지 않는다`() {
-        meter.problem.value = MeterProblem.UNPLUGGED
-        val model = model()
-        model.startSurvey(stops)
-        model.prepareWalk()
-        model.startWalk()
-        assertEquals(WalkPhase.READY, model.survey.value!!.walk!!.phase)
     }
 
     @Test
