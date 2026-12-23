@@ -61,7 +61,11 @@ fun RoomStartScreen(setup: SetupState, onRooms: () -> Unit, onCamera: () -> Unit
             if (setup.rooms.isNotEmpty()) TextButton(onRooms, Modifier.heightIn(min = 48.dp)) { Text("저장한 교실", style = MaterialTheme.typography.labelLarge) }
         }
         setup.error?.let { Band(it, null) }
-        Sentence("시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다.", Modifier.padding(horizontal = EdgePadding))
+        if (setup.room != null) Sentence("책상 배치 데이터가 없습니다", Modifier.padding(horizontal = EdgePadding), style = MaterialTheme.typography.titleMedium)
+        Sentence(
+            if (setup.room == null) "시험장의 책상 배치를 먼저 만듭니다. 확인할 자리를 이 구조도에 표시합니다." else "교실을 찍으면 책상을 찾습니다. 고친 뒤 이 강의실로 저장합니다.",
+            Modifier.padding(horizontal = EdgePadding),
+        )
         Counts(rows, cols, { r, c -> rows = r; cols = c }, Modifier.padding(top = 12.dp))
         SeatMap(gridLayout(rows, cols), emptyList(), Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp))
         Column(Modifier.padding(horizontal = EdgePadding, vertical = 14.dp), Arrangement.spacedBy(10.dp)) {
@@ -146,7 +150,7 @@ fun RoomEditScreen(
         ScaleRow(layout, onScale)
         Row(Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 12.dp, top = 4.dp), Arrangement.spacedBy(10.dp)) {
             SideButton("되돌리기", undo, enabled = before.isNotEmpty())
-            MainButton("감독 화면으로", onDone, Modifier.weight(1f))
+            MainButton(if (setup.room != null && setup.rooms.named(setup.room) == null) "저장하고 감독으로" else "감독 화면으로", onDone, Modifier.weight(1f))
         }
     }
 }
