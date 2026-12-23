@@ -7,18 +7,25 @@ import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.DeskRecognizer
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.MeterArea
 import com.nyangi.proctor.core.PhotoCamera
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SurveyState
+import com.nyangi.proctor.data.CIRCLE_CHANCE
 import com.nyangi.proctor.data.SignalMeter
 import com.nyangi.proctor.data.example
 import com.nyangi.proctor.data.findDevices
+import com.nyangi.proctor.place.placeOf
+import com.nyangi.proctor.place.toMeters
 import com.nyangi.proctor.route.metersOf
 import com.nyangi.proctor.route.planMeasurement
+import com.nyangi.proctor.scan.DeskSpot
 import com.nyangi.proctor.scan.DeviceReading
+import com.nyangi.proctor.scan.PositionM
 import com.nyangi.proctor.scan.ScanProblem
 import com.nyangi.proctor.scan.SignalKind
 import com.nyangi.proctor.scan.ZoneMeasurement
+import com.nyangi.proctor.scan.locateDevices
 import java.time.Instant
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -79,6 +86,32 @@ class SurveyTest {
         }
         val found = room.findDevices(stops, zones, 0)
         assertEquals(List(12) { "$it" }, found.map { it.key })
+    }
+
+    @Test
+    fun `80퍼센트 원을 그리고 이름은 95퍼센트 범위로 정한다`() {
+        val desks = room.desks.filter { it.found }.map { d -> room.metersOf(GridPoint(d.col.toFloat(), d.row.toFloat())).let { (x, y) -> DeskSpot("${d.row},${d.col}", x, y) } }
+        val positions = stops.mapIndexed { i, stop -> "$i" to room.metersOf(stop).let { (x, y) -> PositionM(x, y) } }.toMap()
+        var kept = 0
+        for (row in 0..5) for (col in listOf(0, 2, 4, 7)) {
+            val zones = stops.indices.associateWith { zone(listOf(room.heard("a", GridPoint(col.toFloat(), row.toFloat()), stops[it]))) }
+            val place = room.findDevices(stops, zones, 7).single().place
+            val raw = locateDevices(zones.map { (i, z) -> z.copy(zoneId = "$i") }, positions, desks).single()
+
+            // scan 모듈이 원의 확률을 바꾸면 앱에서 죽기 전에 여기서 걸린다.
+            val radius = raw.circles.first { it.chance == CIRCLE_CHANCE }.radius
+            assertEquals(48, place.outline.size)
+            for (p in place.outline) {
+                val (x, y) = room.toMeters(p)!!
+                assertEquals("원의 반지름", radius, hypot(x - raw.position.x, y - raw.position.y), .01)
+            }
+            val wide = raw.run { MeterArea(position.x, position.y, uncertainty.majorAxis, uncertainty.minorAxis, uncertainty.angleDeg) }
+            val circle = MeterArea(raw.position.x, raw.position.y, radius * 2, radius * 2, 0.0)
+            assertEquals("이름은 95% 범위", room.placeOf(wide)!!.label, place.label)
+            assertEquals("칠하는 좌석은 원", room.placeOf(circle)!!.seatIds, place.seatIds)
+            if (room.placeOf(circle)!!.label != place.label) kept++
+        }
+        assertTrue("원으로 이름을 정했으면 달라졌을 자리가 있어야 이 시험이 뜻이 있다", kept > 0)
     }
 
     private class FakeMeter : SignalMeter {

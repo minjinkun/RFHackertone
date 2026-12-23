@@ -343,7 +343,7 @@ fun DrawScope.drawCentered(text: TextMeasurer, value: String, area: Rect, style:
     drawText(t, topLeft = at)
 }
 
-/** 95% 범위의 테두리. */
+/** 범위의 테두리. 이벤트는 95% 범위, 직접 재서 찾은 기기는 80% 원이다. */
 private fun outlinePath(g: MapGeometry, spot: Spot): Path? {
     if (spot.place.outline.size < 3) return null
     return Path().apply {
@@ -415,7 +415,7 @@ private fun toSegment(p: Offset, a: Offset, b: Offset): Float {
     return (p - (a + d * t)).getDistance()
 }
 
-/** 95% 범위의 테두리와 지나온 길. 지난 위치면 점선이다. */
+/** 범위의 테두리와 지나온 길. 지난 위치면 점선이다. */
 private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
     val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())).takeUnless { spot.current }
     val color = if (spot.isNow || spot.found) Bright else Dim

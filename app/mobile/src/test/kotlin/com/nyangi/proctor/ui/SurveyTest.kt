@@ -24,7 +24,15 @@ import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SurveyState
+import com.nyangi.proctor.data.findDevices
+import com.nyangi.proctor.route.metersOf
+import com.nyangi.proctor.scan.DeviceReading
 import com.nyangi.proctor.scan.ScanProblem
+import com.nyangi.proctor.scan.SignalKind
+import com.nyangi.proctor.scan.ZoneMeasurement
+import java.time.Instant
+import kotlin.math.hypot
+import kotlin.math.log10
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -116,12 +124,50 @@ class SurveyTest {
         shoot("survey-device-2")
     }
 
+    /** 예시 대신 실제 계산으로 구한 원을 그린다. [count]곳에서 쟀다. */
+    private fun located(count: Int): SurveyState {
+        val room = Samples.large
+        val stops = Samples.survey.stops
+        fun heard(key: String, name: String?, kind: SignalKind, at: GridPoint, stop: GridPoint, power: Double): DeviceReading {
+            val (x, y) = room.metersOf(at)
+            val (sx, sy) = room.metersOf(stop)
+            val rssi = power - 24 * log10(hypot(hypot(x - sx, y - sy), .5))
+            return DeviceReading(key, kind, name, rssi, rssi.toInt(), 3, emptyList())
+        }
+        val zones = (0 until count).associateWith {
+            ZoneMeasurement("", Instant.EPOCH, 10_000, 2, emptySet(), listOf(
+                heard("a", "예시 핫스팟", SignalKind.WIFI_AP, GridPoint(2f, 1f), stops[it], -40.0),
+                heard("b", null, SignalKind.BLE, GridPoint(5f, 3f), stops[it], -52.0),
+            ))
+        }
+        return SurveyState(stops, zones.keys, devices = room.findDevices(stops, zones, 0))
+    }
+
+    @Test
+    fun `찾은 기기의 원이 몇 퍼센트인지 쓴다`() {
+        open(located(3))
+        compose.onNodeWithText("흰 원 안에 있을 가능성 약 80%.", substring = true).assertExists()
+        compose.onNodeWithText("95%", substring = true).assertDoesNotExist()
+        shoot("survey-circle-3")
+        survey = located(6)
+        shoot("survey-circle-6")
+    }
+
+    @Test
+    @Config(qualifiers = "w360dp-h640dp-320dpi")
+    fun circle_tiny() {
+        open(located(4), waiting = 1)
+        shoot("survey-circle-tiny")
+    }
+
     @Test
     fun `교실 밖일 수 있는 기기는 구조도에 찍지 않는다`() {
         open(Samples.survey)
         compose.onNodeWithText("이름이 아주 긴 무선 이어폰 Pro 3세대").performClick()
         compose.onNode(hasContentDescription("고른 기기는", substring = true)).assertDoesNotExist()
         compose.onNodeWithText("교실 밖일 수 있음").assertExists()
+        // 그린 원이 없으면 원 이야기도 하지 않는다.
+        compose.onNodeWithText("흰 원 안에", substring = true).assertDoesNotExist()
         compose.onNodeWithText("교실 뒤쪽 오른쪽", substring = true).assertDoesNotExist()
         shoot("survey-outside")
     }
