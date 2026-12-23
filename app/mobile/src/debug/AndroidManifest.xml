@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- 책상 인식만 따로 시험하는 화면. 디버그판에만 들어가고 앱 목록에 따로 보인다. -->
+        <activity
+            android:name=".debug.DeskTrialActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="true"
+            android:label="책상 인식 시험"
+            android:screenOrientation="sensorLandscape"
+            android:taskAffinity="com.nyangi.proctor.trial">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
