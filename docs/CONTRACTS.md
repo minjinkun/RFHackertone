@@ -124,6 +124,22 @@ Idempotency-Key: review-evt-0042-01
 
 리뷰 API는 RF 이벤트의 `state`, `status`, `anomaly_score`를 수정하지 않는다.
 
+## 4. 위치추정 및 추적
+
+E의 위치추정 입력과 출력은 dashboard 이벤트 계약과 분리한다.
+
+```http
+POST /api/v1/location/observations
+GET  /api/v1/events/{event_id}/location
+GET  /api/v1/location/stream
+```
+
+- observation 요청: `contracts/location.observation.schema.json`
+- 현재 위치 및 stream 데이터: `contracts/location.estimate.schema.json`
+- 위치 stream 전송 방식: SSE
+
+같은 `event_id`는 같은 `track_id`를 유지한다. `UNAVAILABLE` 또는 `LOST` 상태에서 이전 위치를 현재 위치처럼 갱신하지 않는다. D는 위치 점과 함께 불확실성 타원, 품질과 마지막 정상 시각을 표시한다.
+
 ## 이벤트 근거
 
 `reason_codes`는 필터와 로깅에 쓰는 안정적인 코드다. `explanation`은 화면에 바로 표시할 수 있는 짧은 설명이다. `evidence`는 상세 화면에 표시할 수 있는 비교값이다.
