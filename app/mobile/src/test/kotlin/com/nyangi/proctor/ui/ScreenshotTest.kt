@@ -35,6 +35,9 @@ import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.gridLayout
 import com.nyangi.proctor.data.Evidence
+import com.nyangi.proctor.data.ModelStatus
+import com.nyangi.proctor.data.SessionInfo
+import com.nyangi.proctor.data.SessionStatus
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfState
@@ -71,6 +74,26 @@ class ScreenshotTest {
             if (tap == "측정 경로") compose.waitUntil(20_000) { compose.onAllNodesWithText("번호 순서로", substring = true).fetchSemanticsNodes().isNotEmpty() }
         }
         compose.onRoot().captureRoboImage("build/screens/$name.png")
+    }
+
+    /** 감지하고 있지 않은데 "평소"라고 하면 이상이 없는 것으로 읽힌다. */
+    @Test
+    fun not_watching() {
+        val now = Samples.quiet.snapshot
+        val cases = mapOf(
+            "시작 전" to now.copy(session = SessionInfo.NONE),
+            "종료" to now.copy(session = now.session.copy(status = SessionStatus.FINISHED)),
+            "준비 중" to now.copy(model = now.model.copy(status = ModelStatus.WARMING)),
+            "멈춤" to now.copy(model = now.model.copy(status = ModelStatus.OFFLINE)),
+        )
+        var shown by mutableStateOf(Samples.quiet)
+        compose.setContent { NyangiApp(SetupState(layout = Samples.small), shown, Samples.NoActions) { Box(it) } }
+        for ((i, case) in cases.entries.withIndex()) {
+            shown = Samples.quiet.copy(snapshot = case.value)
+            compose.onNodeWithText(case.key).assertExists()
+            compose.onNodeWithText("평소").assertDoesNotExist()
+            compose.onRoot().captureRoboImage("build/screens/not-watching-$i.png")
+        }
     }
 
     private val empty = Samples.quiet.run {
