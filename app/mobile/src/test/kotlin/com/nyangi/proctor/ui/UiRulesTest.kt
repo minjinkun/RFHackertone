@@ -255,6 +255,39 @@ class UiRulesTest {
     }
 
     @Test
+    fun `바뀐 것만 말한다`() {
+        val room = gridLayout(6, 8)
+        assertEquals(emptyList<String>(), room.changesFrom(room))
+        assertEquals("뺐다가 다시 놓으면 바뀐 것이 없다", room, room.toggleDesk(2, 3).toggleDesk(2, 3))
+        assertEquals(listOf("6줄에서 7줄", "48석에서 56석"), room.insert(Strip(true, 0), after = false).changesFrom(room))
+        assertEquals(listOf("통로"), room.toggleAisle(1).changesFrom(room))
+        assertEquals("수가 같아도 자리가 다르면 말한다", listOf("책상 자리"), room.toggleDesk(0, 0).changesFrom(room.toggleDesk(1, 1)))
+        val measured = room.copy(scale = RoomScale(1f, 1f, 7f, 6f))
+        assertEquals(listOf("책상 위치"), measured.changesFrom(room))
+        assertEquals("줄을 넣어 저절로 맞춰진 위치는 말하지 않는다", listOf("6줄에서 7줄", "48석에서 56석"), measured.insert(Strip(true, 5), after = true).changesFrom(measured))
+    }
+
+    @Test
+    fun `띄어쓰기만 다른 이름은 하나로 모은다`() {
+        val names = listOf("공학관", "공 학관", "본관").distinctNames()
+        assertEquals(listOf("공학관", "본관"), names)
+        assertEquals("본관", names.pick("본 관"))
+        assertEquals("없는 이름이면 가장 최근 것", "공학관", names.pick("별관"))
+        assertNull(emptyList<String>().pick(null))
+    }
+
+    @Test
+    fun `저장한 날을 말한다`() {
+        val zone = java.time.ZoneId.systemDefault()
+        fun at(text: String) = java.time.LocalDateTime.parse(text).atZone(zone).toInstant().toEpochMilli()
+        val now = at("2026-12-23T00:30:00")
+        assertEquals("오늘 저장", savedWord(at("2026-12-23T00:10:00"), now))
+        assertEquals("어제 저장", savedWord(at("2026-12-22T23:50:00"), now))
+        assertEquals("9월 24일 저장", savedWord(at("2026-09-24T12:00:00"), now))
+        assertEquals("2025년 12월 23일 저장", savedWord(at("2025-12-23T12:00:00"), now))
+    }
+
+    @Test
     fun `책상 위치는 네 숫자가 맞아야 저장된다`() {
         assertNull(scaleOf("1", "", "7", "4.5"))
         assertEquals(RoomScale(1f, 1.5f, 7f, 4.5f), scaleOf("1", "1,5", " 7 ", "4.5"))

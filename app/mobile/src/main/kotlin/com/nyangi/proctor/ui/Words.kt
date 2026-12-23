@@ -3,6 +3,7 @@ package com.nyangi.proctor.ui
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
+import com.nyangi.proctor.core.RoomName
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.TrackingState
 import com.nyangi.proctor.data.Evidence
@@ -174,3 +175,30 @@ fun MonitorState.placeTime(place: Place): Long? {
 
 /** 지금 위치로 그려도 되는지. */
 fun MonitorState.isCurrent(place: Place) = connection != Connection.LOST && !place.stale
+
+/** 화면에서 교실을 부르는 이름. 학교는 고를 때만 보인다. */
+val RoomName.short get() = "$building $room"
+
+/** 띄어쓰기와 대소문자만 다른 이름은 같은 것으로 본다. 규칙은 [RoomName.sameAs]와 같다. */
+fun sameName(a: String, b: String?) = b != null && RoomName(a, "", "").sameAs(RoomName(b, "", ""))
+
+fun List<String>.distinctNames() = fold(emptyList<String>()) { known, name -> if (known.any { sameName(it, name) }) known else known + name }
+
+/** 고른 이름이 목록에 없으면 맨 앞, 곧 가장 최근 것을 고른 것으로 본다. */
+fun List<String>.pick(name: String?) = firstOrNull { sameName(it, name) } ?: firstOrNull()
+
+private val monthDay = DateTimeFormatter.ofPattern("M월 d일")
+private val yearMonthDay = DateTimeFormatter.ofPattern("yyyy년 M월 d일")
+
+fun savedWord(at: Long, now: Long): String {
+    val zone = ZoneId.systemDefault()
+    val day = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val word = when {
+        !day.isBefore(today) -> "오늘"
+        day == today.minusDays(1) -> "어제"
+        day.year == today.year -> monthDay.format(day)
+        else -> yearMonthDay.format(day)
+    }
+    return "$word 저장"
+}
