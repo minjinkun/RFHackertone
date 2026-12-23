@@ -1,6 +1,7 @@
 package com.nyangi.proctor.ui
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.Place
@@ -285,6 +286,18 @@ class UiRulesTest {
         assertEquals("어제 저장", savedWord(at("2026-12-22T23:50:00"), now))
         assertEquals("9월 24일 저장", savedWord(at("2026-09-24T12:00:00"), now))
         assertEquals("2025년 12월 23일 저장", savedWord(at("2025-12-23T12:00:00"), now))
+    }
+
+    @Test
+    fun `좌석 이름은 십자와 겹치면 비킨다`() {
+        val seat = Rect(0f, 0f, 40f, 40f)
+        val word = Size(16f, 12f)
+        assertEquals(seat, nameArea(seat, word, listOf(Offset(60f, 20f)), 8f))
+        val below = nameArea(seat, word, listOf(Offset(20f, 24f)), 8f).center.y
+        assertEquals("십자가 아래에 있으면 위로", 10f, below, 0.1f)
+        assertTrue(nameArea(seat, word, listOf(Offset(20f, 16f)), 8f).center.y > 20f)
+        val low = Rect(0f, 0f, 40f, 10f)
+        assertEquals("칸이 낮으면 그대로", low, nameArea(low, word, listOf(Offset(20f, 5f)), 8f))
     }
 
     @Test

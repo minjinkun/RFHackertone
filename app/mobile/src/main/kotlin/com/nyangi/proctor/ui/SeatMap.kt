@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -47,13 +48,14 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Desk
+import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
-import com.nyangi.proctor.route.MeasurePlan
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -68,6 +70,19 @@ data class Spot(
     val reviewed: Boolean,
     /** 지난 위치에 붙이는 말. 예: "23초 전 위치" */
     val note: String?,
+    /** 직접 재서 찾은 기기. 확인할 이벤트가 아니므로 흰색으로만 그린다. */
+    val found: Boolean = false,
+)
+
+/** 걸어 다니며 잴 지점과 그 사이의 길. */
+data class Walk(
+    val stops: List<GridPoint>,
+    val route: List<GridPoint>,
+    val measured: Set<Int> = emptySet(),
+    /** 지금 재거나 다음에 잴 지점. */
+    val current: Int? = null,
+    /** 재는 중이면 지점마다 잰 것, 지금, 남은 것을 다르게 그린다. */
+    val surveying: Boolean = false,
 )
 
 /** 급한 것이 나중에 그려져 위로 오게 뒤에서부터 늘어놓는다. */
@@ -97,22 +112,27 @@ fun SeatMap(
     /** 좌석의 지금 상태를 모르면 점선으로 비운다. */
     live: Boolean = true,
     zoomable: Boolean = false,
-    /** 센서를 들고 멈춰서 잴 곳과 그 사이의 길. */
-    measure: MeasurePlan? = null,
+    walk: Walk? = null,
+    onStop: ((Int) -> Unit)? = null,
     onSpot: ((String) -> Unit)? = null,
 ) {
-    val room = if (measure == null) 0.dp else walkRoom
+    val room = if (walk == null) 0.dp else walkRoom
+    val reach = with(LocalDensity.current) { 30.dp.toPx() }
     val text = rememberTextMeasurer()
     val label = MaterialTheme.typography.labelMedium
     val seatNames = remember(layout) { layout.seats().associate { (it.desk.row to it.desk.col) to it.indexInDesk to it.id } }
     val seatSpots = remember(spots) { spots.flatMap { s -> s.place.seatIds.map { it to s } }.toMap() }
 
     Zoomable(modifier, zoomable, layout, onTap = { g, p ->
+        if (walk != null && onStop != null) {
+            val near = walk.stops.indices.minByOrNull { (g.walk(walk.stops[it]) - p).getDistance() }
+            if (near != null && (g.walk(walk.stops[near]) - p).getDistance() < reach) return@Zoomable onStop(near)
+        }
         val (row, col) = g.cellAt(p) ?: return@Zoomable
         val desk = layout.desks.firstOrNull { it.found && it.row == row && it.col == col } ?: return@Zoomable
         val index = (0 until desk.seats).minBy { kotlin.math.abs(g.seat(desk, it).center.x - p.x) }
         seatSpots[seatNames[(row to col) to index]]?.let { onSpot?.invoke(it.eventId) }
-    }, description = describe(layout, spots, measure), head = room, side = room) { g, zoom, pan ->
+    }, description = describe(layout, spots, walk), head = room, side = room) { g, zoom, pan ->
         withTransform({ translate(pan.x, pan.y); scale(zoom, zoom, Offset.Zero) }) {
             drawPodium(g, text)
             val desks = layout.desks.filter { it.found }
@@ -123,12 +143,13 @@ fun SeatMap(
             val ranges = Path()
             for (spot in spots) if (spot.isNow) outlinePath(g, spot)?.let(ranges::addPath)
             drawPath(ranges, Hot.copy(alpha = 0.2f))
+            for (spot in spots) if (spot.found) outlinePath(g, spot)?.let { drawPath(it, Bright.copy(alpha = 0.14f)) }
             // 걸을 길과 지나온 길이 섞이지 않게, 측정 경로를 보는 동안에는 지나온 길을 뺀다.
-            measure?.let { drawPath(lines(it.route.map(g::walk)), Dim, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round)) }
-            for (spot in spots) drawArea(g, spot, way = measure == null)
-            measure?.let { plan ->
+            walk?.let { drawPath(lines(it.route.map(g::walk)), if (it.surveying) Frame else Dim, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round)) }
+            for (spot in spots) drawArea(g, spot, way = walk == null)
+            walk?.let { plan ->
                 val seats = desks.flatMap { d -> List(d.seats) { g.seat(d, it).center } }
-                drawStops(plan.stops.map(g::walk), spots.mapNotNull { it.place.center?.let(g::point) }, seats, text)
+                drawStops(plan, plan.stops.map(g::walk), spots.mapNotNull { it.place.center?.let(g::point) }, seats, text)
             }
             for (spot in spots) drawEstimate(g, spot)
             // 범위의 선과 십자가 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
@@ -138,10 +159,12 @@ fun SeatMap(
     }
 }
 
-private fun describe(layout: ClassroomLayout, spots: List<Spot>, measure: MeasurePlan?) = buildString {
+private fun describe(layout: ClassroomLayout, spots: List<Spot>, walk: Walk?) = buildString {
     append("책상 구조도 ${layout.rows}줄 ${layout.cols}칸, ${layout.seats().size}석.")
-    for (s in spots.asReversed()) append(" ${s.place.label} ${s.state.word}${s.note?.let { ", $it" } ?: ""}.")
-    if (measure != null) append(" 측정 지점 ${measure.stops.size}곳, ${measure.dwellSeconds}초씩.")
+    for (s in spots.asReversed()) append(if (s.found) " 고른 기기는 ${s.place.label}." else " ${s.place.label} ${s.state.word}${s.note?.let { ", $it" } ?: ""}.")
+    if (walk != null) append(" 측정 지점 ${walk.stops.size}곳.")
+    if (walk != null && walk.measured.isNotEmpty()) append(" 잰 곳 ${walk.measured.sorted().joinToString(", ") { "${it + 1}번" }}.")
+    if (walk?.current != null) append(" 지금 ${walk.current + 1}번.")
 }
 
 /** 확대와 이동을 맡는 틀. [draw]에는 확대 배율과 이동 거리를 넘긴다. */
@@ -255,7 +278,7 @@ fun DrawScope.drawDesk(
 /** 지금 가서 봐야 하는 곳. 분홍과 빨강은 여기에만 쓴다. */
 private val Spot.isNow get() = current && !reviewed
 
-/** 좌석 이름. [marks]의 십자와 겹치면 이름 뒤에 칸의 색을 깔아 읽히게 한다. */
+/** 좌석 이름. [marks]의 십자와 겹치면 이름을 칸의 위나 아래로 비켜서 둘 다 보이게 한다. */
 fun DrawScope.drawNames(
     g: MapGeometry,
     desk: Desk,
@@ -268,17 +291,28 @@ fun DrawScope.drawNames(
     for (i in 0 until desk.seats) {
         val s = spot(i)
         val seat = g.seat(desk, i)
-        val crossed = marks.any { (it - seat.center).getDistance() < 16.dp.toPx() }
-        val behind = when {
-            s != null && !s.current -> Night
-            !crossed -> null
-            s == null || !s.isNow -> Cell
-            s.state == RfState.ALERT -> Alarm
-            else -> Warm
-        }
-        drawCentered(text, name(i), seat, TextStyle(if (s == null) Dim else Bright, size, if (s == null) FontWeight.SemiBold else FontWeight.ExtraBold), behind)
+        val place = nameArea(seat, Size(size.toPx() * 0.6f * name(i).length, size.toPx() * 0.8f), marks, markArm(g) + 1.dp.toPx())
+        drawCentered(
+            text,
+            name(i),
+            place,
+            TextStyle(if (s == null) Dim else Bright, size, if (s == null) FontWeight.SemiBold else FontWeight.ExtraBold),
+            if (s != null && !s.current) Night else null,
+        )
     }
 }
+
+/** 크기가 [word]인 이름을 가운데에 쓸 네모. 십자가 [reach] 안에 있으면 반대쪽으로 비킨다. 칸이 낮으면 비킬 수 있는 만큼만 비킨다. */
+fun nameArea(seat: Rect, word: Size, marks: List<Offset>, reach: Float): Rect {
+    val c = seat.center
+    val mark = marks.firstOrNull { abs(it.x - c.x) < word.width / 2 + reach && abs(it.y - c.y) < word.height / 2 + reach } ?: return seat
+    val away = word.height / 2 + reach
+    val most = ((seat.height - word.height) / 2).coerceAtLeast(0f)
+    val y = (if (mark.y >= c.y) mark.y - away else mark.y + away).coerceIn(c.y - most, c.y + most)
+    return seat.translate(0f, y - c.y)
+}
+
+private fun DrawScope.markArm(g: MapGeometry) = (g.pitch * 0.15f).coerceIn(7.dp.toPx(), 14.dp.toPx())
 
 private fun DrawScope.seatFont(g: MapGeometry, desk: Desk, longest: String) = minOf(
     g.desk(desk.row, desk.col).height * 0.42f,
@@ -321,11 +355,11 @@ private fun outlinePath(g: MapGeometry, spot: Spot): Path? {
 private fun lines(points: List<Offset>) = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
 
 /**
- * 멈춰서 잴 곳. 순서를 적은 흰 동그라미다.
+ * 멈춰서 잴 곳. 순서를 적은 흰 동그라미다. 재는 동안에는 지금 지점만 희게 채우고, 남은 곳은 테두리, 잰 곳은 회색에 체크로 그린다.
  *
  * 잴 곳은 의심 자리 바로 옆 통로일 때가 많다. 추정 위치([centers])를 가리면 번호를 옆으로 비키고 선으로 잇는다.
  */
-private fun DrawScope.drawStops(stops: List<Offset>, centers: List<Offset>, seats: List<Offset>, text: TextMeasurer) {
+private fun DrawScope.drawStops(walk: Walk, stops: List<Offset>, centers: List<Offset>, seats: List<Offset>, text: TextMeasurer) {
     val r = 11.dp.toPx()
     val rim = 2.dp.toPx()
     val labels = placeLabels(stops, centers, seats, r + rim, 9.dp.toPx(), size)
@@ -337,9 +371,19 @@ private fun DrawScope.drawStops(stops: List<Offset>, centers: List<Offset>, seat
         drawCircle(Bright, 3.5.dp.toPx(), stop)
     }
     labels.forEachIndexed { i, at ->
-        drawCircle(Night, r + rim, at)
-        drawCircle(Bright, r, at)
-        drawCentered(text, "${i + 1}", Rect(at, r), TextStyle(Night, 14.dp.toSp(), FontWeight.ExtraBold))
+        val now = i == walk.current
+        val done = !now && i in walk.measured
+        val left = !now && !done && walk.surveying
+        drawCircle(Night, r + rim * if (now) 3 else 1, at)
+        drawCircle(if (done) Frame else if (left) Night else Bright, r, at)
+        if (left) drawCircle(Bright, r - rim / 2, at, style = Stroke(rim))
+        if (now) drawCircle(Bright, r + rim * 2, at, style = Stroke(rim))
+        if (done) {
+            val tick = listOf(Offset(-0.46f, 0.02f), Offset(-0.12f, 0.36f), Offset(0.48f, -0.34f)).map { at + it * r }
+            drawPath(lines(tick), Bright, style = Stroke(rim * 1.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+        } else {
+            drawCentered(text, "${i + 1}", Rect(at, r), TextStyle(if (left) Bright else Night, 14.dp.toSp(), FontWeight.ExtraBold))
+        }
     }
 }
 
@@ -374,7 +418,7 @@ private fun toSegment(p: Offset, a: Offset, b: Offset): Float {
 /** 95% 범위의 테두리와 지나온 길. 지난 위치면 점선이다. */
 private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
     val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())).takeUnless { spot.current }
-    val color = if (spot.isNow) Bright else Dim
+    val color = if (spot.isNow || spot.found) Bright else Dim
     outlinePath(g, spot)?.let { drawPath(it, if (spot.isNow) Now else color, style = Stroke(2.dp.toPx(), pathEffect = dash)) }
 
     val center = spot.place.center?.let(g::point) ?: return
@@ -386,8 +430,8 @@ private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
 /** 추정 위치의 십자. 지난 위치면 빈 동그라미다. */
 private fun DrawScope.drawEstimate(g: MapGeometry, spot: Spot) {
     val center = spot.place.center?.let(g::point) ?: return
-    val color = if (spot.isNow) Bright else Dim
-    val arm = (g.pitch * 0.15f).coerceIn(7.dp.toPx(), 14.dp.toPx())
+    val color = if (spot.isNow || spot.found) Bright else Dim
+    val arm = markArm(g)
     if (spot.current) {
         for (o in listOf(Offset(arm, 0f), Offset(0f, arm))) drawLine(color, center - o, center + o, (arm * 0.22f).coerceAtLeast(2.dp.toPx()))
     } else {
