@@ -116,7 +116,8 @@ fun MonitorScreen(
                 layout == null -> NoLayout(onRoom, Modifier.weight(1f))
                 !placeless || lead.sensorIds.size == 1 || measuring -> {
                     // 위의 시험실 이름은 서버가 보낸 것이고, 이것은 이 휴대폰에 저장한 구조도의 이름이다.
-                    Hint("${room?.short ?: "이름 없는"} 구조도, ${layout.seats().size}석", Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
+                    // 짧은 화면에서 확인할 곳이 있으면 구조도가 먼저다.
+                    if (!short || lead == null) Hint("${room?.short ?: "이름 없는"} 구조도, ${layout.seats().size}석", Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
                     SeatMap(
                         layout,
                         monitor.spots(),

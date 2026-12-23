@@ -43,6 +43,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.named
@@ -94,6 +95,7 @@ fun RoomListScreen(
         )
 
         LazyColumn(Modifier.weight(1f)) {
+            setup.sharing.listed?.let { item { Hint(it, Modifier.padding(horizontal = EdgePadding)) } }
             if (rooms.isEmpty()) item {
                 Hint("저장한 교실이 없습니다. 구조도를 만들고 저장하면 다음 시험에서 여기서 고릅니다.", Modifier.padding(EdgePadding))
             }
@@ -119,8 +121,9 @@ fun RoomListScreen(
     }
 
     asked?.let { saved ->
+        val lost = if (setup.sharing == RoomSharing.OFF) "되돌릴 수 없습니다." else "서버에 있는 것은 남지만, 누군가 새로 저장하기 전에는 이 휴대폰에 다시 나오지 않습니다."
         val kept = if (setup.layout != null && saved.name.sameAs(setup.room)) " 지금 화면에 있는 구조도는 남습니다." else ""
-        Ask("${saved.name.short} 구조도를 지울까요?", "이 휴대폰에 저장한 구조도(${saved.layout.summary()})가 사라지고 되돌릴 수 없습니다.$kept", { asked = null }) {
+        Ask("${saved.name.short} 구조도를 지울까요?", "이 휴대폰에 저장한 구조도(${saved.layout.summary()})가 사라집니다. $lost$kept", { asked = null }) {
             MainButton("구조도 지우기", { onDelete(saved.name); asked = null }, Modifier.fillMaxWidth())
         }
     }
@@ -181,7 +184,7 @@ fun RoomNameScreen(setup: SetupState, saving: Boolean, now: Long, onDone: (RoomN
     Column(modifier.fillMaxSize().imePadding()) {
         TopBar(if (saving) "교실 이름 정하기" else "새 교실", onBack)
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = EdgePadding), Arrangement.spacedBy(10.dp)) {
-            Hint(if (saving) "다음 시험에서 이 이름으로 불러옵니다. 이 휴대폰에만 저장합니다." else "이름을 정하면 책상 배치를 만듭니다.")
+            Hint(if (saving) "다음 시험에서 이 이름으로 불러옵니다. ${setup.sharing.whereSaved}" else "이름을 정하면 책상 배치를 만듭니다.")
             NameField("학교", school, { school = it }, if (last == null) Modifier.focusRequester(focus) else Modifier)
             Others(schools, school) {
                 school = it
