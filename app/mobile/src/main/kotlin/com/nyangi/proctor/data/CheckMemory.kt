@@ -11,8 +11,11 @@ import java.util.Base64
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
-/** 이보다 약한 핫스팟이나 공유기(dBm)는 들렸다 안 들렸다 한다. 점검 때 없었다고 새로 왔다고 할 수 없다. */
-private const val WEAK_DBM = -80
+/**
+ * 이보다 약한 핫스팟이나 공유기(dBm)는 들렸다 안 들렸다 한다. 점검 때 없었다고 새로 왔다고 할 수 없다.
+ * 팀이 교실에서 ESP32-S3로 일곱 번 잰 자료(model/hotspot/measured-v1)로 정했다. 휴대폰으로 잰 값은 아니다.
+ */
+private const val WEAK_DBM = -75
 
 /** 시험 전에 들리던 신호. 기기 이름과 주소는 담지 않는다. */
 @Serializable

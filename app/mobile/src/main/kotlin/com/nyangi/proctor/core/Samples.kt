@@ -235,14 +235,14 @@ object Samples {
         HeardDevice("b2", bluetooth = true, null, -84),
     )
 
-    /** 앞에서 한 번 재고 뒤에서 재는 중. */
+    /** 앞에서 한 번 재고 가운데에서 재는 중. */
     val checkMeasuring = RoomCheck(1, now - 40_000, heard.size, heard, measuring = true, startedAt = now - 4_000)
 
-    /** 두 곳에서 점검을 마쳤다. */
-    val checkDone = RoomCheck(2, now - 60_000, heard.size, heard)
+    /** 세 곳에서 점검을 마쳤다. */
+    val checkDone = RoomCheck(3, now - 60_000, heard.size, heard)
 
     /** 점검한 뒤 앱을 다시 켰다. 수만 남고 이름은 없다. Wi-Fi는 재지 못했다. */
-    val checkRemembered = RoomCheck(2, now - 50 * 60_000L, 23, unmeasured = setOf(SignalKind.WIFI_AP))
+    val checkRemembered = RoomCheck(3, now - 50 * 60_000L, 134, unmeasured = setOf(SignalKind.WIFI_AP))
 
     val checkBlocked = RoomCheck(problems = setOf(ScanProblem.PERMISSION))
 

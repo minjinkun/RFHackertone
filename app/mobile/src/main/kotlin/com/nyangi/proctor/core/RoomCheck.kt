@@ -48,8 +48,8 @@ data class RoomCheck(
     val done get() = spots > 0
 
     companion object {
-        /** 앞과 뒤에서 한 번씩 재면 멀리 있는 약한 신호도 덜 놓친다. */
-        const val GOOD_SPOTS = 2
+        /** 앞, 가운데, 뒤에서 한 번씩. 교실에서 잰 자료로 계산하면 두 번보다 세 번이 원래 있던 공유기를 훨씬 덜 놓친다. */
+        const val GOOD_SPOTS = 3
 
         /** 이 시간(ms)이 지난 뒤 다시 재면 앞의 것에 더하지 않고 새로 점검한다. */
         const val ADD_WITHIN_MS = 10 * 60_000L
