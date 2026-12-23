@@ -109,6 +109,31 @@ class UiRulesTest {
     }
 
     @Test
+    fun `직접 재어 붙인 자리는 지금 위치가 아니고 묶어서 확인하지 않는다`() {
+        val state = Samples.pinned
+        val mine = state.snapshot.activeEvents.last()
+        val place = state.places.getValue(mine.eventId)
+        assertFalse(state.isCurrent(place))
+        assertEquals("1분 50초 전에 잰 자리", state.spots().first { it.eventId == mine.eventId }.note)
+        val twin = mine.copy(eventId = "twin", reviewStatus = ReviewStatus.UNREVIEWED)
+        val both = state.copy(
+            snapshot = state.snapshot.copy(activeEvents = listOf(mine.copy(reviewStatus = ReviewStatus.UNREVIEWED), twin)),
+            places = mapOf(mine.eventId to place, "twin" to place.copy(pinned = false)),
+        )
+        assertEquals(1, both.together(both.snapshot.activeEvents.first()).size)
+        assertEquals(listOf(twin), both.together(twin))
+    }
+
+    @Test
+    fun `확인할 것과 놓친 것을 겹쳐 세지 않는다`() {
+        val state = Samples.busy
+        assertTrue(state.toCheck.all { it.endedAt == null })
+        assertTrue(state.missed.all { it.endedAt != null })
+        assertEquals(2, state.toCheck.size)
+        assertEquals(1, state.missed.size)
+    }
+
+    @Test
     fun `확인 전 이벤트가 먼저 온다`() {
         val sorted = Samples.busy.snapshot.activeEvents.byUrgency()
         assertEquals(listOf(RfState.ALERT, RfState.OBSERVE, RfState.WATCH), sorted.map { it.state })

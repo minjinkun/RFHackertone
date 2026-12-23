@@ -20,16 +20,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.data.CIRCLE_CHANCE
 import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.Evidence
 import com.nyangi.proctor.data.ReviewAction
@@ -42,11 +48,15 @@ fun EventScreen(
     monitor: MonitorState,
     event: RfEvent,
     onReview: (ReviewAction) -> Unit,
+    onUnpin: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val place = monitor.places[event.eventId]
     val active = event.status == EventStatus.ACTIVE
+    var removing by rememberSaveable { mutableStateOf(false) }
+    // 짧은 화면에서는 줄 사이를 좁혀 칠한 좌석이 아래로 덜 밀리게 한다.
+    val mapHeight = if ((layout?.rows ?: 0) <= 4) 260.dp else if (LocalConfiguration.current.screenHeightDp < 700) 290.dp else 390.dp
     Column(modifier.fillMaxSize()) {
         TopBar(if (active) "진행 중인 이벤트" else "끝난 이벤트", onBack) { monitor.sourceTag()?.let { Tag(it) } }
         ConnectionBand(monitor)
@@ -59,19 +69,25 @@ fun EventScreen(
             }
             HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
             Sentence(event.story(), Modifier.padding(horizontal = EdgePadding, vertical = 12.dp))
+            // 구조도를 보기 전에 읽게 하고, 잘못 붙였으면 바로 뗄 수 있게 한다.
+            if (place?.pinned == true) PinnedNote(positionLine(event, place, monitor)) { removing = true }
 
             if (layout != null && place != null && (place.seatIds.isNotEmpty() || place.center != null)) {
                 SeatMap(
                     layout,
                     monitor.spots(listOf(event)),
-                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(if (layout.rows > 4) 390.dp else 260.dp),
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp).fillMaxWidth().height(mapHeight),
                     live = monitor.connection != Connection.LOST,
                 )
             }
-            Hint(positionLine(event, place, monitor), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
+            if (place?.pinned != true) Hint(positionLine(event, place, monitor), Modifier.padding(start = EdgePadding, end = EdgePadding, top = 8.dp))
             if (layout != null && place?.center != null) {
                 Hint(
-                    if (monitor.isCurrent(place)) "십자는 추정 위치, 동그란 선은 95% 범위, 흰 선은 지나온 길입니다" else "빈 동그라미는 마지막 추정 위치, 점선은 그때의 95% 범위입니다",
+                    when {
+                        place.pinned -> "빈 동그라미는 재서 찾은 기기의 자리이고, 점선 원 안에 있을 가능성은 약 ${(CIRCLE_CHANCE * 100).toInt()}%입니다"
+                        monitor.isCurrent(place) -> "십자는 추정 위치, 동그란 선은 95% 범위, 흰 선은 지나온 길입니다"
+                        else -> "빈 동그라미는 마지막 추정 위치, 점선은 그때의 95% 범위입니다"
+                    },
                     Modifier.padding(horizontal = EdgePadding),
                 )
             }
@@ -86,7 +102,8 @@ fun EventScreen(
             SectionTitle("신호")
             val facts = listOf("대역" to bandWord(event.bandName), "이상 점수 (0~1)" to scoreWord(event.anomalyScore)) +
                 single.map { e -> e.split(event.sensorIds).let { (id, label) -> listOfNotNull(id?.let(monitor::sensorName), label).joinToString(" ") } to e.word(e.current) } +
-                if (place != null && !event.isPlaceUnknown(place)) {
+                // 추적과 품질은 서버가 찾은 위치에만 있다.
+                if (place != null && !event.isPlaceUnknown(place) && !place.pinned) {
                     listOf("위치 추적" to (place.tracking?.word ?: NO_VALUE), "위치 품질 (0~1)" to scoreWord(place.quality?.toDouble()))
                 } else {
                     emptyList()
@@ -96,6 +113,23 @@ fun EventScreen(
         }
         ReviewBar(event.reviewStatus, onReview)
     }
+    if (removing) Ask("붙인 자리를 뗄까요?", "그 뒤로는 서버가 알려 주는 위치를 보여 줍니다. 다시 붙이려면 재는 화면에서 기기를 골라야 합니다.", { removing = false }) {
+        MainButton("자리 떼기", { removing = false; onUnpin() }, Modifier.fillMaxWidth())
+    }
+}
+
+/** 감독관이 재서 고른 자리라는 것, 그래서 모르는 것이 무엇인지. */
+@Composable
+private fun PinnedNote(title: String, onRemove: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(start = EdgePadding, end = 8.dp, bottom = 4.dp),
+    Arrangement.spacedBy(8.dp),
+    Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Sentence(title, style = MaterialTheme.typography.titleMedium)
+        Hint("이 신호를 낸 기기로 확인된 것은 아닙니다. 이 휴대폰에서만 보입니다")
+    }
+    TextButton(onRemove, Modifier.heightIn(min = 48.dp)) { Text("자리 떼기", style = MaterialTheme.typography.labelLarge) }
 }
 
 /** 이벤트를 잡은 센서 하나. 진행 중이면 최근 1분과 얼마나 오래 잡고 있는지를 함께 보여 준다. */

@@ -7,11 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTouchInput
@@ -21,6 +24,7 @@ import com.github.takahirom.roborazzi.captureScreenRoboImage
 import com.nyangi.proctor.core.AppActions
 import com.nyangi.proctor.core.GridPoint
 import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SurveyState
@@ -52,6 +56,7 @@ class SurveyTest {
     val compose = createComposeRule()
 
     private var survey by mutableStateOf<SurveyState?>(null)
+    private var monitor by mutableStateOf<MonitorState?>(null)
     private val calls = mutableListOf<String>()
 
     private val actions = object : AppActions by Samples.NoActions {
@@ -59,6 +64,15 @@ class SurveyTest {
         override fun measureStop(stop: Int) { calls += "measure $stop"; survey = survey?.copy(measuring = stop, startedAt = Samples.now) }
         override fun recheckSurvey() { calls += "recheck" }
         override fun endSurvey() { calls += "end"; survey = null }
+        override fun pinDevice(eventId: String, key: String) {
+            calls += "pin $eventId $key"
+            val place = survey!!.devices.first { it.key == key }.place.copy(measuredAt = Samples.now - 20_000, pinned = true)
+            monitor = monitor!!.run { copy(places = places + (eventId to place)) }
+        }
+        override fun unpin(eventId: String) {
+            calls += "unpin $eventId"
+            monitor = monitor!!.run { copy(places = places - eventId) }
+        }
     }
 
     @OptIn(ExperimentalRoborazziApi::class)
@@ -68,13 +82,14 @@ class SurveyTest {
     }
 
     /** 재는 화면만 띄운다. [seconds]는 재기 시작한 예시에서 지난 시간이다. */
-    private fun open(state: SurveyState, waiting: Int = 0, seconds: Long = 4) {
+    private fun open(state: SurveyState, events: MonitorState? = null, seconds: Long = 4) {
         survey = state
+        monitor = events
         val at = (state.startedAt ?: Samples.now) + seconds * 1000
         compose.setContent {
             NyangiTheme {
                 Surface {
-                    survey?.let { SurveyScreen(Samples.large, it, waiting, actions::measureStop, actions::recheckSurvey, actions::endSurvey, { calls += "back" }, clock = { at }) }
+                    survey?.let { SurveyScreen(Samples.large, it, monitor, actions::measureStop, { id, device -> actions.pinDevice(id, device.key) }, actions::recheckSurvey, actions::endSurvey, { calls += "back" }, clock = { at }) }
                 }
             }
         }
@@ -83,8 +98,19 @@ class SurveyTest {
         Thread.sleep(300)
     }
 
-    private fun openApp(monitor: MonitorState) =
+    private fun openApp(events: MonitorState) {
+        monitor = events
         compose.setContent { NyangiApp(SetupState(layout = Samples.large), monitor, actions, survey) { Box(it) } }
+    }
+
+    /** 자리를 모르는 이벤트 하나뿐이고 최근에 끝난 것이 없다. */
+    private val one = Samples.alert.run {
+        copy(
+            snapshot = snapshot.copy(activeEvents = snapshot.activeEvents.map { it.copy(locationHint = null) }, recentEvents = emptyList()),
+            places = emptyMap(),
+        )
+    }
+    private val oneId = one.snapshot.activeEvents.single().eventId
 
     private fun tapStop(stop: Int) {
         compose.onNode(hasContentDescription("책상 구조도", substring = true)).performTouchInput {
@@ -108,7 +134,7 @@ class SurveyTest {
         assertEquals(listOf("start", "measure 0"), calls)
         compose.onNodeWithText("재는 중").assertIsNotEnabled()
         // 뒤로 가도 재던 것은 남고, 감독 화면에서 이어서 연다.
-        compose.onNodeWithText("확인 전 이벤트 1건").performClick()
+        compose.onNodeWithText("확인할 이벤트 1건").performClick()
         compose.onNodeWithText("확인함").assertExists()
         compose.onNodeWithText("재기 0/4").performClick()
         compose.onNodeWithText("주변 기기 재기").assertExists()
@@ -156,7 +182,7 @@ class SurveyTest {
     @Test
     @Config(qualifiers = "w360dp-h640dp-320dpi")
     fun circle_tiny() {
-        open(located(4), waiting = 1)
+        open(located(4), one)
         shoot("survey-circle-tiny")
     }
 
@@ -183,7 +209,7 @@ class SurveyTest {
 
     @Test
     fun `재는 동안에는 멈춰 있으라고 하고 지난 시간을 보여 준다`() {
-        open(Samples.surveyMeasuring, waiting = 1)
+        open(Samples.surveyMeasuring, one)
         compose.onNodeWithText("4번 재는 중 멈춰 있기").assertExists()
         compose.onNodeWithText("4초").assertExists()
         tapStop(1)
@@ -248,14 +274,74 @@ class SurveyTest {
     @Test
     @Config(qualifiers = "w360dp-h640dp-320dpi")
     fun tiny() {
-        open(Samples.surveyMeasuring, waiting = 1)
+        open(Samples.surveyMeasuring, one)
         shoot("tiny-survey")
     }
 
     @Test
     fun big() {
         RuntimeEnvironment.setFontScale(1.5f)
-        open(Samples.survey, waiting = 1)
+        open(Samples.survey, one)
         shoot("big-survey")
+    }
+
+    @Test
+    fun `이벤트가 하나면 바로 붙이고 결과를 보여 준 뒤 되돌릴 수 있다`() {
+        survey = Samples.survey
+        openApp(one)
+        compose.onNodeWithText("재기 3/6").performClick()
+        shoot("survey-pin")
+        compose.onNodeWithText("자리 붙이기").performClick()
+        assertEquals(listOf("pin $oneId a"), calls)
+        // 붙인 이벤트가 바로 열린다.
+        compose.onNodeWithText("진행 중인 이벤트").assertExists()
+        compose.onNodeWithText("20초 전에 직접 잰 자리").assertExists()
+        shoot("event-pinned-now")
+        // 굴리지 않아도 뗄 수 있다.
+        compose.onNodeWithText("자리 떼기").assertIsDisplayed().performClick()
+        shoot("event-unpin-ask")
+        assertEquals(1, calls.size)
+        compose.onAllNodesWithText("자리 떼기").onLast().performClick()
+        assertEquals("unpin $oneId", calls.last())
+        compose.onNodeWithText("자리 떼기").assertDoesNotExist()
+        compose.onNodeWithText("자리는 아직 모릅니다").assertExists()
+        // 뒤로 가면 재던 화면이다.
+        compose.onNodeWithContentDescription("뒤로").performClick()
+        compose.onNodeWithText("주변 기기 재기").assertExists()
+    }
+
+    @Test
+    fun `이벤트가 여럿이면 고르게 한다`() {
+        open(Samples.survey.copy(measured = Samples.survey.stops.indices.toSet()), Samples.busy)
+        shoot("survey-done-pin")
+        compose.onNodeWithText("이벤트에 자리 붙이기").performClick()
+        shoot("survey-pick-event")
+        assertTrue(calls.isEmpty())
+        // 최근에 끝난 것도 고를 수 있다.
+        compose.onNodeWithText("에 끝남", substring = true).assertExists()
+        compose.onNodeWithText("A4 부근").performClick()
+        val target = Samples.busy.snapshot.activeEvents.first { Samples.busy.places[it.eventId]?.label == "A4 부근" }
+        assertEquals(listOf("pin ${target.eventId} a"), calls)
+        compose.onNodeWithText("어느 이벤트의 자리인가요?").assertDoesNotExist()
+        // 이미 붙인 이벤트는 바꾸는 것이라고 알린다.
+        compose.onNodeWithText("이벤트에 자리 붙이기").performClick()
+        compose.onNodeWithText("붙인 자리를 바꿉니다", substring = true).assertExists()
+    }
+
+    @Test
+    fun `붙일 수 없으면 버튼이 없다`() {
+        val button = "자리 붙이기"
+        open(Samples.survey, one.run { copy(snapshot = snapshot.copy(activeEvents = emptyList())) })
+        compose.onNodeWithText(button).assertDoesNotExist()
+        monitor = one
+        compose.onNodeWithText(button).assertExists()
+        // 교실 밖일 수 있는 기기.
+        compose.onNodeWithText("이름이 아주 긴 무선 이어폰 Pro 3세대").performClick()
+        compose.onNodeWithText(button).assertDoesNotExist()
+        // 자리를 구하지 못한 기기.
+        survey = Samples.survey.run { copy(devices = devices.take(1).map { it.copy(place = Place("위치 모름")) }) }
+        compose.onNodeWithText(button).assertDoesNotExist()
+        survey = Samples.surveyMeasuring
+        compose.onNodeWithText(button).assertDoesNotExist()
     }
 }

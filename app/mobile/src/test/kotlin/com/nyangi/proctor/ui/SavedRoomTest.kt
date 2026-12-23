@@ -109,6 +109,35 @@ class SavedRoomTest {
     }
 
     @Test
+    fun `강의실 목록이 덮어도 확인할 이벤트를 알리고 저장하지 않은 구조도를 지킨다`() {
+        open(changed, Samples.busy, skip = false)
+        compose.onNodeWithText("강의실 고르기").assertExists()
+        // 예시로 보는 이벤트를 진짜로 읽지 않게 한다.
+        compose.onNodeWithText("예시").assertExists()
+        shoot("rooms-first-alert")
+        tap("확인할 이벤트 2건")
+        compose.onNodeWithText("강의실 고르기").assertDoesNotExist()
+        compose.onNodeWithText("B3 부근 확인 필요").assertExists()
+        assertEquals(changed.layout, setup.layout)
+        assertEquals(changed.room, setup.room)
+    }
+
+    @Test
+    fun `확인할 것이 없으면 놓친 이벤트를 알린다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)), Samples.missed, skip = false)
+        shoot("rooms-first-missed")
+        tap("놓친 이벤트 3건")
+        compose.onNodeWithText("평소").assertExists()
+    }
+
+    @Test
+    fun `모두 확인했으면 목록에 아무것도 붙이지 않는다`() {
+        open(SetupState(layout = first.layout, room = first.name, rooms = rooms.take(2)), Samples.allChecked, skip = false)
+        compose.onNodeWithText("강의실 고르기").assertExists()
+        compose.onNodeWithText("이벤트", substring = true).assertDoesNotExist()
+    }
+
+    @Test
     fun `데이터가 없으면 책상 인식으로 보내고 고른 이름으로 저장한다`() {
         open(SetupState(rooms = rooms.take(2)), Samples.quiet)
         tap("목록에 없는 강의실")

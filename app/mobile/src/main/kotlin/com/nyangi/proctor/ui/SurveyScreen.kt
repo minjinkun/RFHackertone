@@ -49,11 +49,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.nyangi.proctor.core.ClassroomLayout
+import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.FoundDevice
 import com.nyangi.proctor.core.GridPoint
+import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.SurveyState
 import com.nyangi.proctor.data.CIRCLE_CHANCE
+import com.nyangi.proctor.data.EventStatus
+import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.place.UNKNOWN_PLACE
 import com.nyangi.proctor.route.RouteRequest
 import com.nyangi.proctor.route.planRoute
 import com.nyangi.proctor.route.podiumPoint
@@ -86,14 +91,15 @@ val FoundDevice.whereWord get() = if (isOutside) "교실 밖일 수 있음" else
 /**
  * 휴대폰을 들고 지점을 돌며 주변 기기의 위치를 찾는다. 걷는 동안 힐끗 보므로 지금 할 일 하나만 크게 쓴다.
  *
- * [waiting]은 확인 전 이벤트의 수다. 이 화면을 보는 동안에도 놓치지 않게 알린다.
+ * [monitor]의 지금 확인할 이벤트는 이 화면을 보는 동안에도 놓치지 않게 알린다. [onPin]에는 이벤트 ID와 고른 기기를 넘긴다.
  */
 @Composable
 fun SurveyScreen(
     layout: ClassroomLayout,
     survey: SurveyState,
-    waiting: Int,
+    monitor: MonitorState?,
     onMeasure: (Int) -> Unit,
+    onPin: (String, FoundDevice) -> Unit,
     onRecheck: () -> Unit,
     onEnd: () -> Unit,
     onBack: () -> Unit,
@@ -103,9 +109,16 @@ fun SurveyScreen(
     var picked by rememberSaveable { mutableStateOf<Int?>(null) }
     var chosen by rememberSaveable { mutableStateOf<String?>(null) }
     var ending by rememberSaveable { mutableStateOf(false) }
+    var pinning by rememberSaveable { mutableStateOf(false) }
+    val waiting = monitor?.toCheck.orEmpty().size
     val stop = survey.measuring ?: picked ?: survey.next
     val device = survey.devices.firstOrNull { it.key == chosen } ?: survey.devices.firstOrNull()
     val blocked = survey.blocking.isNotEmpty()
+    val pinnable = monitor?.pinnable.orEmpty()
+    // 붙일 이벤트가 있고 고른 기기의 자리를 알 때만 버튼이 나온다. 이벤트가 하나면 묻지 않고 붙인다.
+    val pin = if (device == null || device.isOutside || device.place.center == null || pinnable.isEmpty()) null else {
+        { pinnable.singleOrNull()?.let { onPin(it.eventId, device) } ?: run { pinning = true } }
+    }
     val elapsed = elapsedSeconds(survey, clock)
     val route by produceState(emptyList<GridPoint>(), layout, survey.stops) {
         value = withContext(Dispatchers.Default) { planRoute(RouteRequest(layout, 0, layout.podiumPoint, survey.stops)).points }
@@ -119,13 +132,7 @@ fun SurveyScreen(
                     Text("끝내기", style = MaterialTheme.typography.labelLarge)
                 }
             }
-            if (waiting > 0) Row(
-                Modifier.fillMaxWidth().clickable(onClickLabel = "감독 화면으로", onClick = onBack).background(Cell).heightIn(min = 48.dp).padding(start = EdgePadding, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("확인 전 이벤트 ${waiting}건", Modifier.weight(1f), color = Now, style = MaterialTheme.typography.titleMedium)
-                Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
-            }
+            if (waiting > 0) Notice(checkWord(waiting), now = monitor?.connection != Connection.LOST, onBack, tag = monitor?.sourceTag())
             Column(Modifier.padding(top = 6.dp, bottom = 12.dp)) {
                 val readout = survey.readout(stop)
                 ReadoutRow(readout, listOf(readout.big, readout.side, readout.request).filter(String::isNotEmpty).joinToString(" "), elapsed.takeIf { survey.measuring != null }, now = false)
@@ -151,20 +158,58 @@ fun SurveyScreen(
             Found(survey, device, short) { chosen = it.key }
             Row(Modifier.padding(horizontal = EdgePadding, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
                 val wide = Modifier.weight(2f).heightIn(min = 58.dp)
+                val side = Modifier.weight(1.4f).heightIn(min = 58.dp)
                 when {
                     survey.measuring != null -> MainButton("재는 중", {}, wide, enabled = false)
+                    // 다 쟀으면 자리를 붙이는 것이 다음 할 일이다.
+                    stop == null && pin != null -> {
+                        MainButton("이벤트에 자리 붙이기", pin, wide)
+                        SideButton("감독 화면으로", onBack, side)
+                    }
                     stop == null -> MainButton("감독 화면으로", onBack, wide)
                     else -> {
                         MainButton(if (stop in survey.measured) "여기서 다시 재기" else "여기서 재기", { picked = null; onMeasure(stop) }, wide)
-                        if (picked != null) SideButton("취소", { picked = null }, Modifier.weight(1f).heightIn(min = 58.dp))
+                        if (picked != null) SideButton("취소", { picked = null }, side) else if (pin != null) SideButton("자리 붙이기", pin, side)
                     }
                 }
             }
         }
     }
 
+    if (pinning && monitor != null && device != null && pinnable.isNotEmpty()) {
+        PickEvent(device, monitor, pinnable, { pinning = false }) { pinning = false; onPin(it.eventId, device) }
+    }
     if (ending) Ask("측정을 끝낼까요?", "${survey.measured.size}곳에서 잰 값과 찾은 기기 위치가 사라집니다. 뒤로 가면 남겨 두고 나중에 이어서 잴 수 있습니다.", { ending = false }) {
         MainButton("끝내고 지우기", { ending = false; onEnd() }, Modifier.fillMaxWidth())
+    }
+}
+
+/** 잰 자리를 붙일 이벤트를 고른다. 진행 중인 것이 먼저다. */
+@Composable
+private fun PickEvent(device: FoundDevice, monitor: MonitorState, events: List<RfEvent>, onCancel: () -> Unit, onPick: (RfEvent) -> Unit) = Ask(
+    "어느 이벤트의 자리인가요?",
+    "고른 기기는 ${device.place.label}에 있는 것으로 보입니다. 붙여도 그 신호를 낸 기기로 확인된 것은 아닙니다.",
+    onCancel,
+) {
+    val (active, ended) = events.partition { it.status == EventStatus.ACTIVE }
+    Column(Modifier.heightIn(max = 300.dp).verticalScroll(rememberScrollState())) {
+        for (event in active.byUrgency() + ended.sortedByDescending { it.endedAt ?: it.updatedAt }) {
+            val place = monitor.places[event.eventId]
+            Row(
+                Modifier.fillMaxWidth().clickable(onClickLabel = "이 이벤트에 붙이기", role = Role.Button) { onPick(event) }.heightIn(min = 60.dp).padding(vertical = 8.dp),
+                Arrangement.spacedBy(14.dp),
+                Alignment.CenterVertically,
+            ) {
+                Level(event.state)
+                Column(Modifier.weight(1f)) {
+                    Text(event.title(place), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    val time = if (event.status == EventStatus.ACTIVE) "${lengthOf(event.durationSeconds.toLong())}째" else "${ago(monitor.now, (event.endedAt ?: event.updatedAt).toEpochMilli())}에 끝남"
+                    val last = if (event.isPlaceUnknown(place)) UNKNOWN_PLACE else bandWord(event.bandName)
+                    Hint("${event.state.word}, $time, $last" + if (place?.pinned == true) ". 붙인 자리를 바꿉니다" else "")
+                }
+                Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
+            }
+        }
     }
 }
 
