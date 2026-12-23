@@ -17,7 +17,7 @@
 
 ### A
 
-`난 A 역할이야`라고 하면 `docs/roles/A_MODEL.md`, `docs/MODEL_INPUT_CONTRACT.md`, 모델 스키마를 읽는다. A는 모델과 탐지 정책만 담당한다.
+`난 A 역할이야`라고 하면 `docs/roles/A_MODEL.md`, `docs/MODEL_DESIGN.md`, `docs/MODEL_INPUT_CONTRACT.md`, 모델 스키마를 읽는다. A는 모델과 탐지 정책만 담당한다.
 
 ### B
 
