@@ -17,7 +17,7 @@ def csv_rows(archive, member):
 
 def jaen(root, out):
     # Map the order of FIRST occurrences in the locked p1.csv to the publisher's IDs.
-    # Digitised from plane.pdf. Entrances, passageways and ambiguous points stay unknown.
+    # Digitised from plane.pdf. Entrances, passageways and ambiguous points are excluded.
     with (root / "p1.csv").open() as src:
         ids = dict.fromkeys(r["mac"] for r in csv.DictReader(src))
     lookup = dict(zip(ids, (1, 6, 3, 2, 8, 5, 4, 7), strict=True))
@@ -44,14 +44,12 @@ def jaen(root, out):
                     key = lookup[row["mac"]]
                     buckets[key][int(row["time"]) // 1000].append(float(row["dato"]))
                     sample_counts[key] += 1
+            if same is None:
+                continue
             seconds = [t for b in buckets.values() for t in b]
             start = min(seconds)
             for beacon, stream in sorted(buckets.items()):
-                label = (
-                    "UNKNOWN"
-                    if same is None
-                    else ("SAME_ROOM" if beacon == same else "OTHER_ROOM")
-                )
+                label = "ANOMALY" if beacon == same else "NORMAL"
                 for t in range(start + 1, max(seconds) + 1):
                     x = features(stream, t)
                     if x[0] is not None:
@@ -146,7 +144,7 @@ def albacete(root, out):
             for code, room, rows in (("A", "first_floor", a), ("B", "ground_floor", b)):
                 for i, row in enumerate(rows, 1):
                     for j, source_floor in enumerate(floors):
-                        label = "SAME_FLOOR" if room == source_floor else "OTHER_FLOOR"
+                        label = "ANOMALY" if room == source_floor else "NORMAL"
                         writer.writerow(
                             [power, str(row[-1]) + code, i, j + 1, row[j], label]
                         )
@@ -165,10 +163,11 @@ def campus(root, out):
             raise ValueError("AP count mismatch")
         x, y = data[:, 4:6].T
         # HighObs has a concrete divider at x=8.4. Points ON the divider are not used.
-        side = np.full((len(x), len(ap)), -1, dtype="i1")
-        if site == "highObs":
-            mask = (x != 8.4) & (y < 6.3)
-            side[mask] = (x[mask, None] < 8.4) != (ap[None, :, 0] < 8.4)
+        if site != "highObs":
+            continue
+        mask = (x != 8.4) & (y < 6.3)
+        side = (x[mask, None] < 8.4) != (ap[None, :, 0] < 8.4)
+        data = data[mask]
         np.savez_compressed(
             out / f"campus-{site}.npz",
             rx=data[:, 4:6],
@@ -177,7 +176,7 @@ def campus(root, out):
             across_divider=side,
         )
         summary[site] = {
-            "scans": len(x),
+            "scans": len(data),
             "ap": len(ap),
             "other_side": int((side == 1).sum()),
             "same_side": int((side == 0).sum()),
@@ -259,8 +258,8 @@ def known_infrastructure(root, out):
             )
     with ZipFile(root / "uci435.zip") as z:
         for path in z.namelist():
-            if path.endswith(".csv"):
-                site = "library-unlocated" if "Unlabeled" in path else "library-located"
+            if path.endswith(".csv") and "Unlabeled" not in path:
+                site = "library-located"
                 export(
                     site,
                     (

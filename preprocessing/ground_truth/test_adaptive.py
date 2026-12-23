@@ -49,7 +49,7 @@ class AdaptiveTest(unittest.TestCase):
                     if name in ("dev", "test"):
                         roles[s] = after["session_id"]
                     else:
-                        self.assertEqual(after["ground_truth"], "UNKNOWN")
+                        self.assertIn(after["ground_truth"], ("NORMAL", "ANOMALY"))
                     features = row["features"]
                     self.assertEqual(features, observed.setdefault(s, features))
                     self.assertLessEqual(features["occupancy_ratio"], features["active_bin_ratio"])

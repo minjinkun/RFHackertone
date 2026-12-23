@@ -35,31 +35,31 @@ PYTHONPATH="$work/a/src" OMP_NUM_THREADS=2 python -m rfhackertone.model.indoor \
 | [Yuen 등, University of Victoria](https://doi.org/10.5281/zenodo.10862916) | BLE 4개 층, 원본 604,614행 | `uvic-*.npz`. 여러 AP의 RSSI로 송신 위치를 예측하고 사전 제외를 검증. [비영리 조건](https://creativecommons.org/licenses/by-nc/4.0/) 적용. 중복되는 Wi-Fi 결합본은 제외 |
 | [ESIIAB 대학 건물](https://github.com/manwestc/ble-rssi-indoor-localization-dataset) | Xiaomi 폰 1대, 6비컨, 2개 층, 송신 전력 3종 | `albacete.csv`. 메타데이터로 층을 대조해 같은 층과 다른 층 각 25,200건. A·B층 파일과 합본의 일치를 검사하고 한 번만 집계 |
 | [Kennedy 등, BBIL](https://github.com/co60ca/BBIL) | 사무실과 실험실 231회, 50,063시점 | `bbil-*.npz`. 원저자의 보간 송신 좌표와 학습·검증·시험 분할을 보존. 수신기 열 누락은 NaN으로 보존 |
-| [Yoon 등, CampusRSSI](https://github.com/jinyi-yoon/CampusRSSI) | Wi-Fi 4개 환경, 608,223스캔 | `campus-*.npz`. 실측 AP·수신 좌표. HighObs의 x=8.4m 벽 양쪽을 도면상 y<6.3m에서만 표시. 반대편 475,933쌍. 같은 쪽도 다른 방일 수 있다 |
+| [Yoon 등, CampusRSSI](https://github.com/jinyi-yoon/CampusRSSI) | HighObs 155,453스캔 | `campus-*.npz`. 실측 AP·수신 좌표. HighObs의 x=8.4m 벽 양쪽을 도면상 y<6.3m에서만 표시. 반대편 475,933쌍. 같은 쪽도 다른 방일 수 있다 |
 | [Sansano-Sansano, BLE room location](https://doi.org/10.5281/zenodo.4753189) | 주택 4곳 2,485,951건 | `fixed-house*.npz`. 상시 설치된 비컨을 허용하는 정책의 정상 후보 |
-| [UCI 435 대학 도서관](https://archive.ics.uci.edu/dataset/435/ble+rssi+dataset+for+indoor+localization+and+navigation) | 유효 수신 14,509건 | `fixed-library-*.npz`. 위치 미기록분은 분리. 비정상 범위와 미수신 값 제외 |
+| [UCI 435 대학 도서관](https://archive.ics.uci.edu/dataset/435/ble+rssi+dataset+for+indoor+localization+and+navigation) | 위치 확인 수신 2,028건 | `fixed-library-*.npz`. 위치 미기록분은 제외. 비정상 범위와 미수신 값 제외 |
 | [UCI 586 출입구](https://doi.org/10.24432/C5B62T) | 중복 제거 후 10,742건 | `fixed-entrance.npz`. 동일한 두 RSSI 열을 한 번만 센다. 출입구 표시는 수신자 위치이므로 송신원의 안팎 정답에서 제외 |
 
-고정 인프라 파일은 원자료 내 행 번호, 해당 파일에만 유효한 익명 번호, RSSI와 역할을 보관한다. 방별로 등록된 경우에만 정상으로 간주한다. UEx 원자료의 `code`는 배치, 폰, 지점, 비컨, 송신 설정 순이다. -200으로 기록한 미수신 204,040행은 버렸다. CampusRSSI의 벽 쪽 코드 -1은 미판정, 0은 같은 쪽, 1은 반대쪽이다. 수신 위치를 송신 좌표로 뒤집지 않았다.
+고정 인프라 파일은 원자료 내 행 번호, 해당 파일에만 유효한 익명 번호, RSSI와 역할을 보관한다. 방별로 등록된 경우에만 정상으로 간주한다. UEx 원자료의 `code`는 배치, 폰, 지점, 비컨, 송신 설정 순이다. -200으로 기록한 미수신 204,040행은 버렸다. CampusRSSI는 벽 양쪽이 확인되는 지점에서만 같은 쪽 0과 반대쪽 1을 기록한다. 수신 위치를 송신 좌표로 뒤집지 않았다.
 
 ## A가 사용할 실험 정답
 
-SHiB는 실제 송신자가 머문 방을 기록했다. 이 실험에서는 해당 이동 송신기를 미허용으로 가정한다. 수신기가 있는 방과 같으면 `SAME_ROOM → ANOMALY`, 다르면 `OTHER_ROOM → NORMAL`이다. 두 초에 걸친 원본 정답이 일치하지 않으면 `UNKNOWN`이다. `10-3.csv`에 같은 수신기·시각·순번으로 두 방에 기록된 818건은 전파를 한 번만 세고 충돌하는 정답은 유지했다. 92,689개 고유 수신 기록을 사용했다.
+SHiB는 이동 송신기가 실제로 머문 방을 기록했다. 이 실험에서는 이 송신기를 미허용으로 가정한다. 수신기와 같은 방은 `ANOMALY`, 다른 방은 `NORMAL`이다. 방 주석이 충돌하는 초는 과거 통계에서도 빼고, 2초 구간 내 방이 바뀌거나 관측값이 없는 창은 저장하지 않는다. Albacete의 독립 실험에서는 같은 층이 양성이다.
 
-| 분할 | 원본 기준 | 같은 방 | 다른 방 | 불명 | 실제 수신이 있고 정답도 있는 창 |
-|---|---|---:|---:|---:|---:|
-| train | 교정 참여자 1–7 | 4,292 | 12,876 | 0 | 11,047 |
-| dev | 교정 참여자 8–10 | 2,695 | 8,085 | 364 | 7,297 |
-| test | 별도 일상생활 기록 1개 | 5,457 | 16,371 | 0 | 12,364 |
+| 분할 | 원본 기준 | 이상 | 정상 | 합계 |
+|---|---|---:|---:|---:|
+| train | 교정 참여자 1–7 | 4,286 | 6,761 | 11,047 |
+| dev | 교정 참여자 8–10 | 2,665 | 4,632 | 7,297 |
+| test | 별도 일상생활 기록 1개 | 5,457 | 6,907 | 12,364 |
 
-`windows` 테이블에는 수신기가 놓친 구간도 포함한 50,140행이 있다. 같은 시각의 네 방이 네 행이다. 수신기 공백은 SQL NULL이며 정답은 그대로 둔다. `observed` 뷰는 유효한 실측과 정답을 모두 요구한다. 참가자 번호, 세션, 방 이름, 좌표, 시간, 라벨은 모델 입력에서 제외한다. 일상생활 기록과 교정 참여자의 신원이 다른지는 확인되지 않았다.
+`windows` 테이블과 `observed` 뷰 모두 수신된 30,708행만 포함한다. `proxy_label`에 두 이외의 값이나 NULL을 삽입하면 실패한다. 참가자 번호, 세션, 방 이름, 좌표, 시간, 라벨은 모델 입력에서 제외한다. 일상생활 기록과 교정 참여자의 신원이 다른지는 확인되지 않았다.
 
 ```sql
 SELECT split, proxy_label, COUNT(*) AS windows, COUNT(median2) AS received
 FROM windows GROUP BY split, proxy_label ORDER BY split, proxy_label;
 ```
 
-Jaén 자료는 [도면](https://zenodo.org/records/19076975/files/plane.pdf?download=1)에서 수동 지정했다. 비컨 1–8에 대응하는 방별 측정점은 차례로 {16,17}, {23,24}, {26,27,28}, {5,6,7,8,9}, {21,22}, {18,19}, {3,4}, {13,14}다. 경계·통로 등 남은 8지점은 불명이다. 원문 공개 비컨별 표본 합계로 번호 매핑을 검사한다. 같은 방 2,038창, 다른 방 13,276창, 불명 6,204창이다. 고정 비컨의 방 구분 난이도를 보는 별도 시험으로만 쓴다.
+Jaén 자료는 [도면](https://zenodo.org/records/19076975/files/plane.pdf?download=1)에서 수동 지정했다. 비컨 1–8에 대응하는 방별 측정점은 차례로 {16,17}, {23,24}, {26,27,28}, {5,6,7,8,9}, {21,22}, {18,19}, {3,4}, {13,14}다. 경계·통로 등 남은 8지점은 제외한다. 원문 공개 비컨별 표본 합계로 번호 매핑을 검사한다. 같은 방 2,038창, 다른 방 13,276창이다. 고정 비컨의 방 구분 난이도를 보는 별도 시험으로만 쓴다.
 
 ## 전처리와 B 호환 범위
 

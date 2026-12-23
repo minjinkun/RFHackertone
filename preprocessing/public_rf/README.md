@@ -1,20 +1,16 @@
 # C · 공개 실측 RF 재생
 
-기존 A 입력 1.0을 사용하는 오프라인 경로다. 공개된 전력 행렬에서 2초 창을 1초씩 옮기며 특징을 계산한다. B의 학습 API에 저장한 뒤 A 로더로 내보낸 값을 다시 확인한다. 합성 파형, 통신 내용, 기기 주소, 보간한 빈 구간은 사용하지 않는다.
-
-**발표에는 WSS24 연구실 기록을 권장한다.** 실제 신호의 시간별 변화를 볼 수 있다. 공항과 연구실을 정상·이상으로 나누지 않는다. 로그인, 웹 검색, 생성형 AI 이용, 시험 부정행위를 표시한 정답은 세 자료 모두에 없다.
-
-A의 학습과 검증에 쓸 [LOG-a-TEC 지속 송신 라벨 1,127개](../ground_truth/README.md)는 별도 파일과 별도 B 학습 DB로 제공한다. 아래 재생 데이터의 정답은 계속 UNKNOWN이다.
+공개 전력 행렬에서 2초 창을 1초씩 옮기며 특징을 계산한다. `measurements.jsonl`은 정답 필드가 없는 C 내부 측정 캐시다. 학습·평가·모델 재생에 직접 사용하지 않는다. B에는 [검토를 거친 지속 송신 정답 1,127개](../ground_truth/README.md)만 내보낸다.
 
 ## 입력과 결과
 
-| B 데이터셋 | 실제 수집 내용 | 입력 행 | 2초 창 | 목적 |
+| 측정 원본 | 실제 수집 내용 | 입력 행 | 2초 창 | 목적 |
 |---|---|---:|---:|---|
 | `public-wss24-replay` | 선전대학교 연구실과 선전 공항 T3의 B·D·E·G·라운지. 2.4 GHz, Ellisys BV1, 100 μs 간격 | 6 × 150,000 | 84 | 실내 RF 활동 비교와 단일 세션 재생 |
 | `public-nist-lte-replay` | NASA Langley에서 단말 상향 전송을 실측한 100 kb/s와 20,000 kb/s 파일. 1,745 MHz 중심 | 2 × 30,000 | 2 | LTE 전력이 다른 두 조건의 특징 확인 |
 | `public-logatec-replay` | 유럽 도시 옥상의 868 MHz 대역에서 24시간 측정한 192 kHz 폭, 1,024개 열, 초당 약 5개 관측 | 426,328 | 80,231 | 장시간 처리·공백·DB 일괄 저장 검사 |
 
-9개 세션의 유효 창 80,317개를 출처별로 나눠 3개 데이터셋의 첫 버전으로 저장했다. 동일 데이터를 다시 전송했을 때 80,317개 모두 중복으로 판정됐다. B의 거부 건수는 0이며 A가 읽은 값과 C 원래 행이 일치했다. LOG-a-TEC에서 후보 86,399개 중 긴 공백 5,074개, 지나치게 짧은 표본 간격 1,083개, 비어 있는 전반 또는 후반 11개를 제외했다. B의 `gaps`는 저장된 행 사이의 간격을 세므로 창 제외 건수와 다르다.
+9개 세션의 유효 측정 창은 총 80,317개다. LOG-a-TEC 후보 86,399개 중 긴 공백 5,074개, 지나치게 짧은 간격 1,083개, 비어 있는 전반 또는 후반 11개를 제외했다.
 
 ### 자료별 해석과 출처
 
@@ -25,39 +21,22 @@ A의 학습과 검증에 쓸 [LOG-a-TEC 지속 송신 라벨 1,127개](../ground
 
 ## 실행
 
-Python 3.11 이상을 사용한다. [A fa1feb4](https://github.com/minjinkun/RFHackertone/tree/fa1feb4)와 [B f89e436](https://github.com/minjinkun/RFHackertone/tree/f89e436)의 사본을 별도 디렉터리에 풀면 C와 병합할 필요가 없다. B가 이미 실행 중이면 같은 컴퓨터에서 해당 포트와 `RF_INGEST_TOKEN`을 사용한다. 아래는 새 로컬 DB로 재현하는 예다. 원본 캐시와 산출물은 Git 바깥에 둔다.
+C 루트에서 실행한다. 원본은 Git 외부에 둔다. SHA-256을 검사하며 캐시가 있으면 `--fetch`를 생략한다.
 
 ```bash
-# C 브랜치 저장소 루트
-D="$HOME/rf-public"
-mkdir -p "$D/a" "$D/b"
-git fetch origin a/model-baseline b/backend
-git archive fa1feb4 | tar -xf - -C "$D/a"
-git archive f89e436 | tar -xf - -C "$D/b"
+D="$(mktemp -d)"
+mkdir -p "$D/a"
+git fetch origin c/rf-model
+git archive FETCH_HEAD | tar -xf - -C "$D/a"
 python3 -m venv "$D/venv"
 source "$D/venv/bin/activate"
-python -m pip install -r preprocessing/public_rf/requirements.txt "$D/b/backend" "$D/a"
-export RF_TRAINING_DB_PATH="$D/rf_training.sqlite3" RF_DB_PATH="$D/runtime.sqlite3"
-python -m rf_backend --port 8000
-```
-
-다른 터미널에서 우선 WSS24만 받는다. 이때 약 407 MB를 내려받는다. 세 자료를 모두 받을 때는 두 명령의 `wss24`를 `all`로 바꾼다. 다른 선택지는 `nist-lte`, `logatec`이다. 전체 다운로드는 약 3.01 GB다. 이미 받은 원본은 해시를 확인하고 재사용한다.
-
-```bash
-D="$HOME/rf-public"
-source "$D/venv/bin/activate"
-python -m preprocessing.public_rf build wss24 --fetch --raw "$D/raw" --out "$D/out" \
+python -m pip install -r preprocessing/public_rf/requirements.txt
+python -m preprocessing.public_rf build all --fetch --raw "$D/raw" --out "$D/out" \
     --schema "$D/a/contracts/model.feature-window.schema.json"
-python -m preprocessing.public_rf publish wss24 --out "$D/out" --port 8000
-python -m preprocessing.public_rf.verify "$D/out"
-# 전체 자료 처리 후 실측 기반 회귀 검사
 PUBLIC_RF_RAW="$D/raw" PUBLIC_RF_OUT="$D/out" python -m unittest preprocessing.public_rf.test_public_rf
 ```
 
-- `build`는 외부 캐시 파일의 SHA-256을 먼저 확인한다. `--fetch`가 없으면 네트워크를 사용하지 않는다. 세션 폴더에 `manifest.json`, `windows.jsonl`, `excluded.jsonl`을 만든다. 원본 시각은 상대값, 날짜 또는 시간대가 없는 시각이다. 공개 세션별로 2000-01-01 UTC부터 서로 다른 재생 날짜를 배정한다. 원본의 상대 간격은 유지한다. 재생 UTC를 실제 촬영 날짜나 사이트 간 동시 관측으로 해석하지 않는다.
-- `publish`는 [B의 학습 API](https://github.com/minjinkun/RFHackertone/blob/f89e436/backend/TRAINING_API.md)에만 연결한다. `127.0.0.1`에서 `/internal/v1/training` 아래 `PUT /sessions`, `PUT /sensors`, `POST /windows` 순으로 처리한다. 최대 5,000개 또는 8 MiB씩 보내고 부분 거부가 있으면 `rejected.json`을 남기고 중단한다. 재실행은 같은 ID로 보낸다. DB에 원본 파일은 전송하지 않는다. 시간축, 대역, 계산식이 바뀌면 세션 버전을 올린다.
-- 출처는 `REAL`이다. 공개 재생에 대응하는 별도 phase가 없어 `LIVE/UNKNOWN`과 `scenario=public replay / …`를 쓴다. B의 기본 학습 선택에서 제외된다. `POST /datasets`에 세션 목록과 `UNKNOWN`을 명시해 출처별로 버전을 만들고 `GET /datasets/{name}/{version}/export`로 파일을 받는다. 내보낸 파일 크기는 수십 MB가 될 수 있다. B의 해시와 행 수를 확인한다.
-- `verify`는 A 로더로 내보낸 행과 C의 원본 특징을 대조한다. 출처별 전체 내보내기는 여러 세션을 포함할 수 있다. 단일 세션 재생에는 `$D/out/public-wss24-laboratory-v1/windows.jsonl` 같은 파일을 쓴다. A의 점수화에는 동일 센서·대역으로 학습한 모델이 필요하다. 이 공개 자료는 시험실 정상 기준과 통제 실험을 대체할 수 없다.
+`publish`는 별도로 검토한 이진 라벨이 있는 입력만 허용하며 캐시 파일 자체를 업로드하지 않는다. LOG-a-TEC은 [B 학습 DB 빌드](../ground_truth/ADAPTIVE.md)를 사용한다.
 
 ## 9개 특징 계산
 
