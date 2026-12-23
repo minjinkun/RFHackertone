@@ -27,6 +27,7 @@ import com.nyangi.proctor.core.mergedWith
 import com.nyangi.proctor.core.named
 import com.nyangi.proctor.core.resized
 import com.nyangi.proctor.data.BoardWatch
+import com.nyangi.proctor.data.suggestedBoardCue
 import com.nyangi.proctor.data.CheckMemory
 import com.nyangi.proctor.data.ExampleSource
 import com.nyangi.proctor.data.Feed
@@ -294,6 +295,9 @@ class AppViewModel(
 
     /** 지점 번호마다 잰 값. */
     private val zones = HashMap<Int, ZoneMeasurement>()
+
+    /** 다 잰 뒤에 대역이 바뀌었다. 결과는 남겨 두고, 다시 재면 처음부터 잰다. */
+    private var otherBand = false
     private var surveying: Job? = null
     private var scanning: Job? = null
     private var measuring: Job? = null
@@ -307,6 +311,8 @@ class AppViewModel(
             launch { meter.problem.collect { p -> _survey.update { it?.copy(problem = p) } } }
             // 대역이 다르면 들리는 기기도 다르다. 앞에서 잰 지점과 섞지 않는다.
             meter.band.drop(1).collect {
+                otherBand = _survey.value.let { it != null && it.measuring == null && it.next == null }
+                if (otherBand) return@collect
                 measuring?.cancel()
                 val lost = zones.isNotEmpty()
                 zones.clear()
@@ -340,6 +346,12 @@ class AppViewModel(
         val meter = meter ?: return
         if (stop !in now.stops.indices || now.measuring != null || now.problem != null) return
         val layout = _setup.value.layout ?: return
+        if (otherBand) {
+            otherBand = false
+            zones.clear()
+            _survey.update { it?.copy(measured = emptySet(), devices = emptyList()) }
+        }
+        meter.hold(true)
         _survey.update { it?.copy(measuring = stop, startedAt = clock(), error = null) }
         measuring = viewModelScope.launch {
             val zone = meter.measure("$stop")
@@ -353,14 +365,17 @@ class AppViewModel(
             val before = if (canCheck) checks.baseline() else null
             val devices = withContext(Dispatchers.Default) { layout.findDevices(now.stops, soFar, clock(), before) }
             _survey.update { it?.copy(measured = soFar.keys, measuring = null, startedAt = null, devices = devices) }
+            if (soFar.size == now.stops.size) meter.hold(false)
         }
     }
 
     override fun endSurvey() {
+        otherBand = false
         measuring?.cancel()
         scanning?.cancel()
         zones.clear()
         _survey.value = null
+        meter?.hold(false)
         surveying?.cancel()
     }
 
@@ -466,6 +481,14 @@ class AppViewModel(
             launch(Dispatchers.Main.immediate) {
                 next.feed.map { it.connection == Connection.LIVE }.distinctUntilChanged().collect { live ->
                     if (live) refreshRooms() else if (_setup.value.sharing == RoomSharing.ON) _setup.update { it.copy(sharing = RoomSharing.FAILED) }
+                }
+            }
+            // 서버(HackRF)에서 활성 이벤트의 대역/채널 힌트가 오면 USB ESP32 대역을 자동으로 맞춘다.
+            board?.let { panel ->
+                launch(Dispatchers.Main.immediate) {
+                    next.feed.map { feed ->
+                        if (feed.mode == SourceMode.SERVER) feed.snapshot?.activeEvents.orEmpty().suggestedBoardCue() else null
+                    }.distinctUntilChanged().collect(panel::followCue)
                 }
             }
             phoneLocation?.let { phone -> launch { phone.results.collect(next::locate) } }

@@ -10,6 +10,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.nyangi.proctor.core.MeterProblem
 import com.nyangi.proctor.core.SurveyState
+import com.nyangi.proctor.place.channel
+import com.nyangi.proctor.place.isHopping
 import com.nyangi.proctor.scan.BoardBand
 import com.nyangi.proctor.scan.BoardState
 import com.nyangi.proctor.scan.BoardTarget
@@ -48,6 +50,14 @@ data class Strength(val median: Int, val low: Int, val high: Int)
 /** 채널을 한 바퀴 도는 데 0.6초쯤 걸려 센 기기도 1초 넘게 안 들릴 때가 있다. 2초 넘게 못 들었으면 지금 값이 아니다. */
 val BoardState.now get() = (this as? BoardState.Hearing)?.takeIf { it.heardMsAgo < 2000 }
 
+/** 서버(HackRF) 활성 이벤트에서 추출한 ESP32 추천 대역과 채널. */
+data class BoardCue(
+    val eventId: String,
+    val band: BoardBand,
+    val channel: Int? = null,
+    val label: String,
+)
+
 /** USB로 꽂은 ESP32의 신호 감시. 화면이 보는 것이고, 시험에서는 가짜로 바꾼다. */
 interface BoardPanel {
     val state: BoardState
@@ -62,8 +72,11 @@ interface BoardPanel {
     val strengths: Map<Int, Strength>
     val measuring: Int?
     val message: String?
+    /** 서버(HackRF)가 현재 제안한 대역/채널. 없으면 null. */
+    val cue: BoardCue? get() = null
     fun aim(target: BoardTarget)
     fun listenTo(band: BoardBand)
+    fun followCue(cue: BoardCue?) = Unit
 
     /** 지금 들리는 기기를 빼거나, 뺀 것을 되돌린다. */
     fun skipNearby(skip: Boolean)
@@ -93,6 +106,10 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
         private set
     override var message by mutableStateOf<String?>(null)
         private set
+    override var cue by mutableStateOf<BoardCue?>(null)
+        private set
+    private var appliedCueKey: Pair<String, BoardBand>? = null
+    private var held = false
 
     /** 앱이 보이는 동안 돌린다. 어느 화면에 있어도 경보가 울린다. */
     suspend fun run() = alone.withLock { watch() }
@@ -170,6 +187,23 @@ class BoardWatch(private val context: Context) : BoardPanel, SignalMeter {
         if (measuring == null) aim(aimAt(band))
     }
 
+    override fun followCue(cue: BoardCue?) {
+        this.cue = cue
+        if (cue == null) {
+            appliedCueKey = null
+            return
+        }
+        val key = cue.eventId to cue.band
+        if (key == appliedCueKey || measuring != null || held) return
+        appliedCueKey = key
+        if (target.band != cue.band) listenTo(cue.band)
+    }
+
+    override fun hold(on: Boolean) {
+        held = on
+        if (!on) followCue(cue)
+    }
+
     override fun skipNearby(skip: Boolean) = board.skipNearby(skip)
 
     /** 대역마다 세기가 달라 경보 기준을 따로 기억한다. */
@@ -221,3 +255,30 @@ internal class DistanceStore(private val saved: SharedPreferences) {
         meters to Strength(median, low, high)
     }.toMap()
 }
+
+/** 활성 이벤트 한 건에서 ESP32가 감시할 추천 대역과 채널을 뽑는다. */
+fun RfEvent.suggestedBoardCue(): BoardCue? {
+    if (status != EventStatus.ACTIVE || reviewStatus == ReviewStatus.DISMISSED) return null
+    val bandLower = bandName.lowercase()
+    val isBleHint = isHopping ||
+        reasonCodes.any { it.equals("WIDEBAND_FHSS", ignoreCase = true) } ||
+        "ble" in bandLower ||
+        "bluetooth" in bandLower
+    if (isBleHint) {
+        return BoardCue(eventId, BoardBand.BLE, label = "HackRF 제안: 블루투스(BLE) 대역")
+    }
+    val ch = channel
+    if (ch != null) {
+        return BoardCue(eventId, BoardBand.HOTSPOT, ch, "HackRF 제안: 2.4GHz ${ch}번 채널")
+    }
+    if ("wifi" in bandLower || "hotspot" in bandLower || "2.4" in bandLower) {
+        return BoardCue(eventId, BoardBand.HOTSPOT, label = "HackRF 제안: 2.4GHz 핫스팟")
+    }
+    return null
+}
+
+/** 진행 중인 이벤트 가운데 가장 시급하고 최신인 HackRF 추천 대역을 고른다. */
+fun List<RfEvent>.suggestedBoardCue(): BoardCue? =
+    filter { it.status == EventStatus.ACTIVE && it.reviewStatus != ReviewStatus.DISMISSED }
+        .sortedWith(compareByDescending<RfEvent> { it.state }.thenByDescending { it.updatedAt })
+        .firstNotNullOfOrNull(RfEvent::suggestedBoardCue)

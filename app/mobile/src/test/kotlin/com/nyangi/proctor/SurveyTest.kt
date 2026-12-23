@@ -119,6 +119,8 @@ class SurveyTest {
         override val band = MutableStateFlow(SignalKind.WIFI_AP)
         var answer: (Int) -> ZoneMeasurement = { error("답 없음") }
         override fun askPermission() { problem.value = null }
+        var held = false
+        override fun hold(on: Boolean) { held = on }
         override suspend fun measure(zoneId: String) = answer(zoneId.toInt())
     }
 
@@ -220,6 +222,27 @@ class SurveyTest {
         assertTrue(state.devices.isEmpty() && state.error != null)
         model.measureStop(4)
         assertEquals(setOf(4), model.until { it.measured.isNotEmpty() }.measured)
+    }
+
+    @Test
+    fun `재는 동안에는 대역을 붙들고, 다 잰 뒤에 바뀌면 결과를 남긴다`() {
+        meter.answer = { zone(listOf(room.heard("a", GridPoint(2f, 2f), stops[it]))) }
+        val model = model()
+        model.startSurvey(stops)
+        assertTrue(!meter.held)
+        for (i in stops.indices) {
+            model.measureStop(i)
+            model.until { i in it.measured }
+            if (i < stops.lastIndex) assertTrue(meter.held)
+        }
+        runBlocking { withTimeout(5_000) { while (meter.held) kotlinx.coroutines.delay(10) } }
+        meter.band.value = SignalKind.BLE
+        assertEquals("a", model.survey.value!!.devices.single().key)
+        assertEquals(stops.size, model.survey.value!!.measured.size)
+        model.measureStop(2)
+        assertEquals("다른 대역의 값과 섞지 않는다", setOf(2), model.until { it.measuring == null && it.measured.size == 1 }.measured)
+        model.endSurvey()
+        assertTrue(!meter.held)
     }
 
     @Test

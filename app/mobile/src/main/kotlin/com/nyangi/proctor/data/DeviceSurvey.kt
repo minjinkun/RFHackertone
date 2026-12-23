@@ -27,6 +27,9 @@ interface SignalMeter {
     /** 지금 듣는 대역. 바뀌면 재던 것을 이어 쓸 수 없다. */
     val band: Flow<SignalKind>
 
+    /** 여러 지점을 재는 동안 대역이 저절로 바뀌지 않게 한다. 풀면 그동안 미룬 전환을 한다. */
+    fun hold(on: Boolean) = Unit
+
     /** USB 사용을 거절했을 때 다시 묻는다. */
     fun askPermission()
 
