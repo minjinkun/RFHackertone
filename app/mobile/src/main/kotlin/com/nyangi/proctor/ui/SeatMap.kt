@@ -29,6 +29,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
@@ -52,6 +53,7 @@ import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.route.MeasurePlan
 import kotlin.math.roundToInt
 
 /** 구조도에 그릴 이벤트 하나. */
@@ -77,6 +79,9 @@ fun MonitorState.spots(events: List<RfEvent> = snapshot.activeEvents) = events.b
 private val podiumHeight = 32.dp
 private val maxPitch = 104.dp
 
+/** 측정 경로를 그릴 때 책상 바깥에 비워 두는 폭. */
+private val walkRoom = 24.dp
+
 /**
  * 책상 구조도와 그 위의 위치 표시.
  *
@@ -90,8 +95,11 @@ fun SeatMap(
     /** 좌석의 지금 상태를 모르면 점선으로 비운다. */
     live: Boolean = true,
     zoomable: Boolean = false,
+    /** 센서를 들고 멈춰서 잴 곳과 그 사이의 길. */
+    measure: MeasurePlan? = null,
     onSpot: ((String) -> Unit)? = null,
 ) {
+    val room = if (measure == null) 0.dp else walkRoom
     val text = rememberTextMeasurer()
     val label = MaterialTheme.typography.labelMedium
     val seatNames = remember(layout) { layout.seats().associate { (it.desk.row to it.desk.col) to it.indexInDesk to it.id } }
@@ -102,7 +110,7 @@ fun SeatMap(
         val desk = layout.desks.firstOrNull { it.found && it.row == row && it.col == col } ?: return@Zoomable
         val index = (0 until desk.seats).minBy { kotlin.math.abs(g.seat(desk, it).center.x - p.x) }
         seatSpots[seatNames[(row to col) to index]]?.let { onSpot?.invoke(it.eventId) }
-    }, description = describe(layout, spots)) { g, zoom, pan ->
+    }, description = describe(layout, spots, measure), head = room, side = room) { g, zoom, pan ->
         withTransform({ translate(pan.x, pan.y); scale(zoom, zoom, Offset.Zero) }) {
             drawPodium(g, text)
             val desks = layout.desks.filter { it.found }
@@ -113,7 +121,9 @@ fun SeatMap(
             val ranges = Path()
             for (spot in spots) if (spot.isNow) outlinePath(g, spot)?.let(ranges::addPath)
             drawPath(ranges, Hot.copy(alpha = 0.2f))
-            for (spot in spots) drawArea(g, spot)
+            // 걸을 길과 지나온 길이 섞이지 않게, 측정 경로를 보는 동안에는 지나온 길을 뺀다.
+            for (spot in spots) drawArea(g, spot, way = measure == null)
+            measure?.let { drawMeasure(g, it, text) }
             // 범위의 선과 십자가 좌석 이름을 가리지 않게 이름을 나중에 쓴다.
             for (desk in desks) drawNames(g, desk, text, name(desk), spots.mapNotNull { it.place.center?.let(g::point) }, spot(desk))
         }
@@ -121,9 +131,10 @@ fun SeatMap(
     }
 }
 
-private fun describe(layout: ClassroomLayout, spots: List<Spot>) = buildString {
+private fun describe(layout: ClassroomLayout, spots: List<Spot>, measure: MeasurePlan?) = buildString {
     append("책상 구조도 ${layout.rows}줄 ${layout.cols}칸, ${layout.seats().size}석.")
     for (s in spots.asReversed()) append(" ${s.place.label} ${s.state.word}${s.note?.let { ", $it" } ?: ""}.")
+    if (measure != null) append(" 측정 지점 ${measure.stops.size}곳, ${measure.dwellSeconds}초씩.")
 }
 
 /** 확대와 이동을 맡는 틀. [draw]에는 확대 배율과 이동 거리를 넘긴다. */
@@ -136,13 +147,14 @@ fun Zoomable(
     onTap: (MapGeometry, Offset) -> Unit,
     doubleTap: Boolean = true,
     head: Dp = 0.dp,
+    side: Dp = 0.dp,
     draw: DrawScope.(MapGeometry, Float, Offset) -> Unit,
 ) {
     BoxWithConstraints(modifier) {
         val density = LocalDensity.current
         val area = Size(constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
-        val g = remember(layout, area, density, head) {
-            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx()) }
+        val g = remember(layout, area, density, head, side) {
+            with(density) { MapGeometry(layout, area, minOf(podiumHeight.toPx(), area.height * 0.11f), maxPitch.toPx(), head.toPx(), side.toPx()) }
         }
         var zoom by remember { mutableFloatStateOf(1f) }
         var pan by remember { mutableStateOf(Offset.Zero) }
@@ -298,17 +310,31 @@ private fun outlinePath(g: MapGeometry, spot: Spot): Path? {
     }
 }
 
+private fun lines(points: List<Offset>) = Path().apply { points.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
+
+/** 걷는 길은 흐린 선으로, 멈춰서 잴 곳은 순서를 적은 흰 동그라미로 그린다. */
+private fun DrawScope.drawMeasure(g: MapGeometry, plan: MeasurePlan, text: TextMeasurer) {
+    val points = plan.route.map(g::walk)
+    drawPath(lines(points), Dim, style = Stroke(2.dp.toPx(), join = StrokeJoin.Round))
+    points.firstOrNull()?.let { drawCircle(Dim, 4.dp.toPx(), it) }
+    val r = 11.dp.toPx()
+    plan.stops.forEachIndexed { i, stop ->
+        val at = g.walk(stop)
+        drawCircle(Night, r + 2.dp.toPx(), at)
+        drawCircle(Bright, r, at)
+        drawCentered(text, "${i + 1}", Rect(at, r), TextStyle(Night, 14.dp.toSp(), FontWeight.ExtraBold))
+    }
+}
+
 /** 95% 범위의 테두리, 지나온 길, 추정 위치의 십자. 지난 위치면 점선과 빈 동그라미다. */
-private fun DrawScope.drawArea(g: MapGeometry, spot: Spot) {
+private fun DrawScope.drawArea(g: MapGeometry, spot: Spot, way: Boolean) {
     val dash = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx())).takeUnless { spot.current }
     val color = if (spot.isNow) Bright else Dim
     outlinePath(g, spot)?.let { drawPath(it, if (spot.isNow) Now else color, style = Stroke(2.dp.toPx(), pathEffect = dash)) }
 
     val center = spot.place.center?.let(g::point) ?: return
-    val way = spot.place.trail.map(g::point) + center
-    if (way.size > 1) {
-        val path = Path().apply { way.forEachIndexed { i, p -> if (i == 0) moveTo(p.x, p.y) else lineTo(p.x, p.y) } }
-        drawPath(path, color, style = Stroke(2.dp.toPx(), pathEffect = dash))
+    if (way && spot.place.trail.isNotEmpty()) {
+        drawPath(lines(spot.place.trail.map(g::point) + center), color, style = Stroke(2.dp.toPx(), pathEffect = dash))
     }
     val arm = (g.pitch * 0.15f).coerceIn(7.dp.toPx(), 14.dp.toPx())
     if (spot.current) {

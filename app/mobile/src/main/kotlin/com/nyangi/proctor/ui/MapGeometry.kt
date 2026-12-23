@@ -6,6 +6,7 @@ import androidx.compose.ui.geometry.Size
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Desk
 import com.nyangi.proctor.core.GridPoint
+import kotlin.math.abs
 import kotlin.math.floor
 
 private const val AISLE = 0.55f
@@ -16,9 +17,16 @@ private const val MAX_ROW = 1.6f
  * 구조도를 화면의 어디에 그릴지 계산한다. 교탁이 아래라서 row가 커질수록 위로 간다.
  *
  * 통로와 긴 책상 때문에 칸 간격이 서로 다르므로, 칸 사이의 좌표는 두 칸의 가운데를 이어서 구한다.
- * [head]는 맨 뒷줄 위에 비워 두는 높이다.
+ * [head]는 맨 뒷줄 위에, [side]는 양옆에 비워 두는 자리다.
  */
-class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: Float, maxPitch: Float, head: Float = 0f) {
+class MapGeometry(
+    private val layout: ClassroomLayout,
+    val area: Size,
+    podium: Float,
+    maxPitch: Float,
+    private val head: Float = 0f,
+    private val side: Float = 0f,
+) {
     private val widths = List(layout.cols) { c ->
         0.35f + 0.65f * (layout.desks.filter { it.col == c }.maxOfOrNull(Desk::seats) ?: 1)
     }
@@ -28,7 +36,7 @@ class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: F
     private val rowsHeight = (area.height - podium * 1.35f - head).coerceAtLeast(1f)
 
     /** 1인 책상 한 칸의 폭. */
-    val pitch = minOf(area.width / units, rowsHeight / (layout.rows * MIN_ROW), maxPitch)
+    val pitch = minOf((area.width - side * 2).coerceAtLeast(1f) / units, rowsHeight / (layout.rows * MIN_ROW), maxPitch)
     private val rowPitch = (rowsHeight / layout.rows).coerceIn(pitch * MIN_ROW, pitch * MAX_ROW)
     private val left = (area.width - units * pitch) / 2
     private val top = head + (rowsHeight - rowPitch * layout.rows) / 2
@@ -58,6 +66,21 @@ class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: F
             else -> Offset(centers[c] + (p.x - c) * gap, rowY(p.y))
         }
     }
+
+    /** 걷는 길 위의 점. 비워 둔 [head]와 [side], 통로의 가운데에 놓아 책상과 겹치지 않게 한다. */
+    fun walk(p: GridPoint) = Offset(
+        when {
+            p.x < 0 -> left - side / 2
+            p.x > layout.cols - 1 -> boundary(layout.cols - 1) + side / 2
+            abs(p.x % 1f - 0.5f) < 1e-3f && p.x.toInt() in layout.aisles -> boundary(p.x.toInt())
+            else -> point(p).x
+        },
+        when {
+            p.y < 0 -> (desk(0, 0).bottom + podium.top) / 2
+            p.y > layout.rows - 1 -> top - head / 2
+            else -> desk(0, 0).center.y - p.y * rowPitch
+        },
+    )
 
     private fun rowY(y: Float) = firstRow - y * rowPitch
 

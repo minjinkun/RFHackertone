@@ -31,6 +31,7 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,8 @@ import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.SessionMode
 import com.nyangi.proctor.place.UNKNOWN_PLACE
+import com.nyangi.proctor.route.MeasurePlan
+import com.nyangi.proctor.route.planMeasurement
 import kotlinx.coroutines.delay
 
 @Composable
@@ -77,6 +80,12 @@ fun MonitorScreen(
     val events = monitor.snapshot.activeEvents.byUrgency()
     val lead = events.firstOrNull()?.takeIf { it.reviewStatus == ReviewStatus.UNREVIEWED }
     val live = monitor.connection != Connection.LOST
+    var measuring by rememberSaveable { mutableStateOf(false) }
+    val target = events.firstOrNull()?.let { e -> monitor.places[e.eventId]?.takeIf { it.seatIds.isNotEmpty() } }
+    // 걷는 동안 추정 위치가 조금씩 바뀌어도 잴 곳은 그대로 둔다. 다른 이벤트로 바뀔 때만 다시 고른다.
+    val measure = remember(layout, measuring, events.firstOrNull()?.eventId, target == null) {
+        if (measuring) layout?.planMeasurement(target?.seatIds.orEmpty()) else null
+    }
     BoxWithConstraints(modifier.fillMaxSize()) {
         val short = maxHeight < 700.dp
         val unknown = lead != null && lead.isPlaceUnknown(monitor.places[lead.eventId])
@@ -90,22 +99,39 @@ fun MonitorScreen(
                 if (lead != null) LeadReadout(lead, monitor, group.size) { onEvent(lead.eventId) } else RestReadout(events, monitor)
             }
             HorizontalDivider(Modifier.padding(horizontal = EdgePadding), color = Rule)
-            if (unknown) {
+            // 자리를 모를 때가 직접 재러 갈 때다. 경로를 보는 동안에는 막대 대신 구조도를 보여 준다.
+            if (unknown && measure == null) {
                 val lanes = if (placeless && lead.sensorIds.size > 1) Modifier.weight(1f) else Modifier.height((lead.sensorIds.size * 76).coerceIn(110, 228).dp)
                 SensorLanes(lead, monitor, lanes.padding(top = 14.dp))
             }
             when {
                 layout == null -> NoLayout(onRoom, Modifier.weight(1f))
-                !placeless || lead.sensorIds.size == 1 -> SeatMap(
+                !placeless || lead.sensorIds.size == 1 || measure != null -> SeatMap(
                     layout,
                     monitor.spots(),
                     Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
                     live = live && monitor.lastReceivedAt != null && !placeless,
                     zoomable = true,
+                    measure = measure,
                     onSpot = onEvent,
                 )
             }
-            if (!unknown) RecentBars(lead, monitor, if (short) 28.dp else 40.dp)
+            Row(
+                Modifier.padding(start = EdgePadding, end = 8.dp, bottom = if (lead == null) 8.dp else 0.dp),
+                Arrangement.spacedBy(8.dp),
+                Alignment.CenterVertically,
+            ) {
+                if (measure != null) {
+                    MeasureText(measure, events.isEmpty(), target?.label, Modifier.weight(1f))
+                } else if (unknown) {
+                    Hint("센서를 들고 잴 곳", Modifier.weight(1f))
+                } else {
+                    RecentBars(lead, monitor, Modifier.weight(1f).height(if (short) 28.dp else 40.dp))
+                }
+                if (layout != null && layout.desks.any { it.found }) TextButton({ measuring = !measuring }, Modifier.heightIn(min = 48.dp)) {
+                    Text(if (measure == null) "측정 경로" else "숨기기", style = MaterialTheme.typography.labelLarge)
+                }
+            }
 
             // 걸으면서 잘못 누를 수 있으므로 방금 한 표시는 이 화면에서 바로 되돌린다.
             var marked by remember { mutableStateOf(emptyList<String>()) }
@@ -196,15 +222,20 @@ private fun RestReadout(events: List<RfEvent>, monitor: MonitorState) {
     }
 }
 
+/** 센서를 들고 어디서 몇 초씩 잴지. 자세한 자리는 구조도의 번호로 보여 준다. */
+@Composable
+private fun MeasureText(plan: MeasurePlan, quiet: Boolean, around: String?, modifier: Modifier) = Column(modifier) {
+    Text("번호 순서로 ${plan.stops.size}곳, ${plan.dwellSeconds}초씩 멈추기", style = MaterialTheme.typography.titleMedium)
+    Hint("약 ${lengthOf(plan.totalSeconds.toLong())}, " + if (quiet) "신호가 잡히는 동안 재야 합니다" else around?.let { "$it 기준" } ?: "교실 전체 기준")
+}
+
 /** 최근 1분의 막대 한 줄. 이벤트가 있으면 그것을 잡은 센서들의, 없으면 모든 센서의 가장 높은 값이다. */
 @Composable
-private fun RecentBars(lead: RfEvent?, monitor: MonitorState, height: Dp) {
+private fun RecentBars(lead: RfEvent?, monitor: MonitorState, modifier: Modifier) {
     val points = if (lead == null) monitor.snapshot.scoreHistory else lead.sensorIds.flatMap { monitor.points(it, lead.bandName) }
-    if (!hasRecent(points, monitor.barsEnd)) return
+    if (!hasRecent(points, monitor.barsEnd)) return Hint("최근 1분 기록이 없습니다", modifier)
     val color = if (lead != null && monitor.connection != Connection.LOST) Hot else Dim
-    // 아래에 버튼이 없으면 이동 막대에 붙지 않게 띄운다.
-    val edge = Modifier.padding(start = EdgePadding, end = EdgePadding, top = 4.dp, bottom = if (lead == null) 14.dp else 0.dp)
-    ScoreBars(points.merged(), monitor.barsEnd, edge.fillMaxWidth().height(height), color, lead?.heldFrom ?: RfState.OBSERVE)
+    ScoreBars(points.merged(), monitor.barsEnd, modifier, color, lead?.heldFrom ?: RfState.OBSERVE)
 }
 
 @Composable

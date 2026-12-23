@@ -5,17 +5,21 @@ from __future__ import annotations
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import joblib
 import numpy as np
 
+from .candidates import CandidateDetector, build_candidate
 from .dataset import FEATURE_NAMES, FeatureRecord, baseline_records
-from .detector import CalibratedAnomalyDetector, ScoreExplanation
+from .detector import ScoreExplanation
+from .pipeline import ScoredWindow
+from .thresholds import policy_from_alert_threshold
 
-ARTIFACT_VERSION = "1.0"
+ARTIFACT_VERSION = "2.0"
+BASELINES = {"pooled": None, "empty": "BASELINE_EMPTY", "pre_exam": "BASELINE_PRE_EXAM"}
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,10 +33,23 @@ class ChannelTrainingSummary:
 class ChannelModelRegistry:
     """Keep independent baselines for each physical sensor and RF band."""
 
-    def __init__(self, *, model_version: str = "rf-iforest-0.1.0") -> None:
+    def __init__(
+        self,
+        *,
+        model_version: str = "rf-0.2.0",
+        candidate: str = "ensemble",
+        baseline: str = "pooled",
+    ) -> None:
         self.model_version = model_version
+        self.candidate = candidate
+        self.baseline = baseline
+        self.policy = policy_from_alert_threshold(0.995)
+        self.channel_specs = {}
+        self.medians = {}
+        self.baseline_end = {}
+        self.selection_end = None
         self.trained_at: datetime | None = None
-        self.detectors: dict[tuple[str, str], CalibratedAnomalyDetector] = {}
+        self.detectors: dict[tuple[str, str], CandidateDetector] = {}
         self.training_summary: dict[tuple[str, str], ChannelTrainingSummary] = {}
 
     @property
@@ -51,16 +68,34 @@ class ChannelModelRegistry:
 
         grouped: dict[tuple[str, str], list[FeatureRecord]] = defaultdict(list)
         for record in baseline_records(records):
-            grouped[record.channel_key].append(record)
+            if BASELINES[self.baseline] in (None, record.phase):
+                grouped[record.channel_key].append(record)
         if not grouped:
             raise ValueError("no normal baseline records were provided")
 
-        detectors: dict[tuple[str, str], CalibratedAnomalyDetector] = {}
+        detectors: dict[tuple[str, str], CandidateDetector] = {}
         summaries: dict[tuple[str, str], ChannelTrainingSummary] = {}
+        specs = {}
+        medians = {}
+        ends = {}
         for channel_key, channel_records in sorted(grouped.items()):
             channel_records.sort(key=lambda record: record.timestamp)
             split_at = int(len(channel_records) * (1 - calibration_fraction))
-            training_records = channel_records[:split_at]
+            specs[channel_key] = (channel_records[0].band_limits, channel_records[0].window_seconds)
+            if any(
+                (r.band_limits, r.window_seconds) != specs[channel_key] for r in channel_records
+            ):
+                raise ValueError(f"inconsistent band or window for {channel_key}")
+            ends[channel_key] = channel_records[-1].timestamp + timedelta(
+                seconds=channel_records[-1].window_seconds
+            )
+            # Purge overlapping RF windows at the train/calibration boundary.
+            boundary = channel_records[split_at].timestamp
+            training_records = [
+                r
+                for r in channel_records[:split_at]
+                if r.timestamp + timedelta(seconds=r.window_seconds) <= boundary
+            ]
             calibration_records = channel_records[split_at:]
             if len(training_records) < 20 or len(calibration_records) < 10:
                 raise ValueError(
@@ -68,8 +103,9 @@ class ChannelModelRegistry:
                 )
 
             training = np.asarray([record.features for record in training_records])
+            medians[channel_key] = np.median(training, axis=0)
             calibration = np.asarray([record.features for record in calibration_records])
-            detector = CalibratedAnomalyDetector(random_state=random_state)
+            detector = build_candidate(self.candidate, random_state=random_state)
             detector.fit(training, calibration)
             detectors[channel_key] = detector
             summaries[channel_key] = ChannelTrainingSummary(
@@ -79,23 +115,59 @@ class ChannelModelRegistry:
                 calibration_windows=len(calibration_records),
             )
 
+        self.channel_specs = specs
+        self.medians = medians
+        self.selection_end = None
+        self.policy = policy_from_alert_threshold(0.995)
+        self.baseline_end = ends
         self.detectors = detectors
         self.training_summary = summaries
         self.trained_at = datetime.now(UTC)
         return self
 
+    def score_batch(
+        self, records: Iterable[FeatureRecord]
+    ) -> list[tuple[ScoredWindow, ScoreExplanation]]:
+        grouped = defaultdict(list)
+        for record in records:
+            key = record.channel_key
+            if key not in self.detectors:
+                raise ValueError(f"channel without baseline: {key}")
+            if (record.band_limits, record.window_seconds) != self.channel_specs[key]:
+                raise ValueError(f"band or window differs from baseline for {key}")
+            grouped[key].append(record)
+        result = []
+        for key, rows in grouped.items():
+            explanations = self.detectors[key].explain([r.features for r in rows])
+            for r, explanation in zip(rows, explanations, strict=True):
+                name = explanation.strongest_features[0]
+                index = FEATURE_NAMES.index(name)
+                window = ScoredWindow(
+                    r.timestamp,
+                    r.session_id,
+                    *key,
+                    explanation.anomaly_score,
+                    r.sample_id,
+                    (name, float(r.features[index]), float(self.medians[key][index])),
+                )
+                result.append((window, explanation))
+        return result
+
     def score(self, record: FeatureRecord) -> ScoreExplanation:
-        try:
-            detector = self.detectors[record.channel_key]
-        except KeyError as exc:
-            raise KeyError(f"no model for channel {record.channel_key}") from exc
-        return detector.explain([record.features])[0]
+        return self.score_batch([record])[0][1]
 
     def save(self, path: str | Path) -> None:
         if not self.detectors or self.trained_at is None:
             raise RuntimeError("registry is not fitted")
         artifact: dict[str, Any] = {
             "artifact_version": ARTIFACT_VERSION,
+            "candidate": self.candidate,
+            "baseline": self.baseline,
+            "policy": self.policy,
+            "channel_specs": self.channel_specs,
+            "medians": self.medians,
+            "baseline_end": self.baseline_end,
+            "selection_end": self.selection_end,
             "model_version": self.model_version,
             "trained_at": self.trained_at.isoformat(),
             "feature_names": FEATURE_NAMES,
@@ -114,7 +186,16 @@ class ChannelModelRegistry:
         if tuple(artifact.get("feature_names", ())) != FEATURE_NAMES:
             raise ValueError("model artifact uses a different feature order")
 
-        registry = cls(model_version=artifact["model_version"])
+        registry = cls(
+            model_version=artifact["model_version"],
+            candidate=artifact["candidate"],
+            baseline=artifact["baseline"],
+        )
+        registry.policy = artifact["policy"]
+        registry.channel_specs = artifact["channel_specs"]
+        registry.medians = artifact["medians"]
+        registry.baseline_end = artifact["baseline_end"]
+        registry.selection_end = artifact["selection_end"]
         registry.trained_at = datetime.fromisoformat(artifact["trained_at"])
         registry.detectors = artifact["detectors"]
         registry.training_summary = artifact["training_summary"]

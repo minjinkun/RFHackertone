@@ -2,6 +2,8 @@
 
 교실 사진으로 책상 구조도를 만들고, 시험 중 확인할 곳을 구조도에 표시한다. 서버가 없어도 `contracts/examples/`를 재생해 볼 수 있다.
 
+[B와 D의 역할 분담](../docs/ROOM_ROUTING.md)을 먼저 확인한다. B는 촬영부터 구조도와 감독관 동선 계산까지 맡는다. D는 카메라 화면, 구조도 수정과 경로 표시를 포함한 UI 전체를 맡는다. 인수 시점에는 `MainActivity.kt`가 `NoCamera`와 `NoRecognizer`를 사용한다. 실제 구현 연결과 동선 기능은 [작업 목록](../TASKS.md)에서 진행 상황을 확인한다.
+
 ## 빌드
 
 JDK 17, Android SDK 36, Gradle 8.13이 필요하다. 저장소 루트에서 실행한다.

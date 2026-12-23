@@ -1,48 +1,20 @@
-# B 역할: 백엔드 및 통합 API
+# B 역할 · 촬영, 시험실 구조도, 감독관 동선과 백엔드
 
-사용자가 `난 B 역할이야`라고 말하면 이 문서를 기준으로 작업한다.
+**이번 작업은 B9부터 시작한다.** 사진을 찍어 책상 배치를 복원하고, 감독관이 확인한 구조도 위에서 이동할 경로를 계산한다. 기존 안드로이드 구현을 이어받는다.
 
-## 목표
+## 작업 순서
 
-A가 만든 점수와 이벤트, E가 만든 위치추정 결과를 상태 저장소에 반영하고 D가 사용할 snapshot·SSE·리뷰·위치 API를 제공한다. 실제 모델과 위치 엔진이 준비되지 않아도 계약 예시로 서버를 실행할 수 있어야 한다.
+1. [공동 작업 안내](../ROOM_ROUTING.md)와 [앱 실행 방법](../../app/README.md)을 읽는다. `CaptureSession`이 찍은 사진을 `PhotoDeskRecognizer`에 전달해 `ClassroomLayout`이 나오는지 확인한다. D에게 실제 구현 연결 방법과 인식 실패 조건을 전달한다.
+2. 촬영 방향이 다르거나 여러 사진에 책상이 겹치는 경우를 확인한다. 인식하지 못한 칸은 미확인으로 둔다. 촬영이 어렵거나 모델이 없을 때도 D가 수동으로 만든 구조도를 받을 수 있게 한다.
+3. 확인된 구조도에서 이동 가능한 통로와 막힌 구간을 구분한다. 시작점과 방문 지점을 받아 감독관이 걸을 경유점을 순서대로 반환한다. 경로가 없으면 이유를 전달한다.
+4. D와 같은 예시로 정상 경로, 통로 차단, 구조도 수정 후 재계산을 검증한다. 단계별 완료 조건은 [TASKS.md](../../TASKS.md)에 기록한다.
 
-## 담당
+## 담당 경계
 
-- 모델 출력 수신 어댑터
-- 위치추정 출력 수신 어댑터
-- 센서, 세션, 모델 상태 관리
-- 이벤트 생성·갱신·종료 저장
-- dashboard snapshot API
-- SSE 실시간 메시지
-- 감독관 리뷰 API
-- 중복 메시지와 재연결 처리
-- API 계약 및 통합 테스트
+- B가 촬영 장치, 사진 방향, 책상 검출, 구조도 계산, 좌표 변환과 경로 탐색을 구현한다. 각 모듈의 테스트도 맡는다.
+- D가 앱의 촬영 버튼, 미리보기 배치, 수정 화면, 경로 표시, 화면 전환과 실제 구현 연결을 맡는다.
+- E가 신호원 위치와 불확실성 범위를 계산한다. B는 감독관이 확인한 목적지와 통로를 사용한다. RF 점수나 좌석을 다시 판정하지 않는다.
 
-## 담당하지 않는 것
+## 계속 유지할 기능
 
-- 이상 점수와 경고 임계값 결정
-- RF 원본 수집과 특징 계산
-- 애플리케이션 CSS와 화면 배치
-- 설명 애니메이션 제작
-
-## 반드시 지킬 계약
-
-- `docs/CONTRACTS.md`
-- `contracts/dashboard.snapshot.schema.json`
-- `contracts/dashboard.stream-message.schema.json`
-- `contracts/dashboard.review-request.schema.json`
-- `contracts/dashboard.review-response.schema.json`
-- `contracts/location.observation.schema.json`
-- `contracts/location.estimate.schema.json`
-
-동일한 `event_id`는 기존 이벤트를 갱신한다. 감독관 리뷰는 RF 이벤트 상태를 바꾸지 않는다. 서버 재시작과 스트림 재연결 뒤에도 snapshot으로 현재 상태를 복구할 수 있어야 한다.
-
-## 첫 작업 순서
-
-1. 예시 JSON을 반환하는 snapshot API
-2. 예시 메시지를 순서대로 보내는 SSE
-3. 이벤트 upsert와 close 저장소
-4. 리뷰 API
-5. A 모델 출력 어댑터
-6. E 위치추정 출력 어댑터
-7. 장애와 재연결 통합 테스트
+기존 `backend/`의 운영 DB와 학습 DB, A 모델 수신, dashboard snapshot·SSE·리뷰, E 위치 API를 유지한다. 서버를 수정할 때는 [대시보드 계약](../CONTRACTS.md), [학습 API](../../backend/TRAINING_API.md)와 관련 스키마를 확인한다. 사진과 동선은 우선 앱 안에서 처리한다. 기존 대시보드 JSON 형식은 유지한다.

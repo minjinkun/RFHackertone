@@ -2,45 +2,17 @@
 
 from __future__ import annotations
 
+import math
 from collections import defaultdict
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
+from itertools import pairwise
 
 import numpy as np
 
-from .state_machine import AlertState, AlertStateMachine
-
-
-@dataclass(frozen=True, slots=True)
-class ScoredWindow:
-    timestamp: datetime
-    session_id: str
-    sensor_id: str
-    band_name: str
-    score: float
-
-    @property
-    def channel_key(self) -> tuple[str, str, str]:
-        return self.session_id, self.sensor_id, self.band_name
-
-
-@dataclass(frozen=True, slots=True)
-class ThresholdPolicy:
-    observe: float
-    watch: float
-    alert: float
-    release: float
-    release_windows: int = 8
-
-    def build_state_machine(self) -> AlertStateMachine:
-        return AlertStateMachine(
-            observe_threshold=self.observe,
-            watch_threshold=self.watch,
-            alert_threshold=self.alert,
-            release_threshold=self.release,
-            release_windows=self.release_windows,
-        )
+from .pipeline import ScoredWindow, ThresholdPolicy, frames
+from .state_machine import AlertState
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,6 +20,7 @@ class FalseAlertMetrics:
     alert_entries: int
     monitored_hours: float
     false_alerts_per_hour: float
+    alert_time_fraction: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,8 +32,8 @@ class ThresholdSearchResult:
 
 
 def policy_from_alert_threshold(alert: float) -> ThresholdPolicy:
-    if not 0 < alert <= 1:
-        raise ValueError("alert threshold must be between 0 and 1")
+    if not 0.045 < alert <= 1:
+        raise ValueError("alert threshold must be above 0.045 and at most 1")
     watch = max(0.01, alert - 0.015)
     observe = max(0.0, alert - 0.045)
     release = max(0.0, observe - 0.05)
@@ -71,41 +44,43 @@ def false_alert_metrics(
     windows: Iterable[ScoredWindow],
     policy: ThresholdPolicy,
     *,
-    stride_seconds: float = 1.0,
+    stride_seconds: float | None = None,
 ) -> FalseAlertMetrics:
+    if stride_seconds is None:
+        stride_seconds = policy.stride_seconds
     if stride_seconds <= 0:
         raise ValueError("stride_seconds must be positive")
     records = list(windows)
     if not records:
         raise ValueError("normal validation windows are required")
 
-    by_channel: dict[tuple[str, str, str], list[ScoredWindow]] = defaultdict(list)
-    by_session: dict[str, list[datetime]] = defaultdict(list)
-    for record in records:
-        if not 0 <= record.score <= 1:
-            raise ValueError("scores must be between 0 and 1")
-        by_channel[record.channel_key].append(record)
-        by_session[record.session_id].append(record.timestamp)
-
+    policy = replace(policy, stride_seconds=stride_seconds)
+    # Union of stride intervals: parallel sensors count once, outages do not count.
+    observed: dict[str, set[datetime]] = defaultdict(set)
+    alarming: dict[str, set[datetime]] = defaultdict(set)
     alert_entries = 0
-    for channel_records in by_channel.values():
-        machine = policy.build_state_machine()
-        for record in sorted(channel_records, key=lambda item: item.timestamp):
-            transition = machine.update(record.score)
-            if transition.changed and transition.current is AlertState.ALERT:
-                alert_entries += 1
+    for frame in frames(records, policy):
+        observed[frame.session_id].add(frame.timestamp)
+        alert_entries += frame.first_alert
+        if frame.fused.state == AlertState.ALERT:
+            alarming[frame.session_id].add(frame.timestamp)
 
-    monitored_seconds = 0.0
-    for timestamps in by_session.values():
-        monitored_seconds += max(
-            stride_seconds,
-            (max(timestamps) - min(timestamps)).total_seconds() + stride_seconds,
-        )
+    def seconds(by_session):
+        total = 0.0
+        for timestamps in by_session.values():
+            total += stride_seconds + sum(
+                min(stride_seconds, (b - a).total_seconds())
+                for a, b in pairwise(sorted(timestamps))
+            )
+        return total
+
+    monitored_seconds = seconds(observed)
     monitored_hours = monitored_seconds / 3600
     return FalseAlertMetrics(
         alert_entries=alert_entries,
         monitored_hours=monitored_hours,
         false_alerts_per_hour=alert_entries / monitored_hours,
+        alert_time_fraction=seconds(alarming) / monitored_seconds,
     )
 
 
@@ -114,16 +89,21 @@ def tune_thresholds(
     *,
     target_false_alerts_per_hour: float = 1.0,
     stride_seconds: float = 1.0,
+    require_multiple: bool = False,
 ) -> ThresholdSearchResult:
-    if target_false_alerts_per_hour < 0:
+    if not math.isfinite(target_false_alerts_per_hour) or target_false_alerts_per_hour < 0:
         raise ValueError("target_false_alerts_per_hour must be non-negative")
     windows = list(normal_windows)
     if not windows:
         raise ValueError("normal validation windows are required")
 
     best: ThresholdSearchResult | None = None
-    for alert in np.linspace(0.90, 0.999, 100):
-        policy = policy_from_alert_threshold(float(alert))
+    for alert in np.linspace(0.90, 1.0, 101):
+        policy = replace(
+            policy_from_alert_threshold(float(alert)),
+            require_multiple=require_multiple,
+            stride_seconds=stride_seconds,
+        )
         metrics = false_alert_metrics(windows, policy, stride_seconds=stride_seconds)
         result = ThresholdSearchResult(
             policy=policy,
@@ -131,7 +111,8 @@ def tune_thresholds(
             target_false_alerts_per_hour=target_false_alerts_per_hour,
             target_met=metrics.false_alerts_per_hour <= target_false_alerts_per_hour,
         )
-        best = result
+        if best is None or metrics.alert_entries <= best.metrics.alert_entries:
+            best = result
         if result.target_met:
             return result
     if best is None:  # pragma: no cover - the fixed grid is never empty
