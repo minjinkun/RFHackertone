@@ -50,9 +50,13 @@ python3 -m venv .venv
 source .venv/bin/activate
 python -m pip install -e ".[dev]"
 
-rf-model train collected-features.jsonl artifacts/model.joblib
-rf-model score artifacts/model.joblib validation-features.jsonl
-rf-model evaluate collected-features.jsonl --output artifacts/evaluation.json
+pytest -q
+rf-model evaluate data/dev.jsonl --output artifacts/comparison.json --save-best artifacts/best.joblib
+rf-model assess artifacts/best.joblib data/test.jsonl --output artifacts/test.json
+rf-model score artifacts/best.joblib data/replay.jsonl
+rf-model events artifacts/best.joblib data/replay.jsonl --output artifacts/events.jsonl --end-session
 ```
 
-센서·대역별 학습 20개와 보정 10개 윈도우는 코드 실행을 위한 최솟값일 뿐이다. 실제 성능은 C가 수집한 정상·통제된 이상 데이터로 따로 평가한다.
+데이터 경로는 예시다. C가 수집한 개발용 데이터로 후보를 고른 뒤 이후에 수집한 별도 세션에서 오탐과 탐지율을 확인한다. 추천 후보가 없으면 `--save-best`는 종료 코드 2를 반환하고 기존 파일을 그대로 둔다. 이 경우 다음 명령을 실행하지 않는다.
+
+[모델 설계와 실행 방법](docs/MODEL_DESIGN.md)에 입력 구간, 평가 지표, B 연동 방법을 정리했다. 기존 1.0 모델 파일은 재학습해야 한다.

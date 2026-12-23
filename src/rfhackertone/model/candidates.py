@@ -10,7 +10,7 @@ from sklearn.neighbors import LocalOutlierFactor
 from sklearn.svm import OneClassSVM
 
 from .dataset import FEATURE_NAMES
-from .detector import CalibratedAnomalyDetector
+from .detector import CalibratedAnomalyDetector, ScoreExplanation, percentiles, robust_scale
 
 FloatArray = NDArray[np.float64]
 CANDIDATE_NAMES = (
@@ -26,6 +26,8 @@ class CandidateDetector(Protocol):
     def fit(self, training: ArrayLike, calibration: ArrayLike) -> CandidateDetector: ...
 
     def score_samples(self, values: ArrayLike) -> FloatArray: ...
+
+    def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]: ...
 
 
 class CalibratedNoveltyDetector:
@@ -49,11 +51,6 @@ class CalibratedNoveltyDetector:
             raise ValueError("feature matrix contains NaN or Infinity")
         return matrix
 
-    @staticmethod
-    def _percentiles(values: FloatArray, reference: FloatArray) -> FloatArray:
-        ranks = np.searchsorted(reference, values, side="right")
-        return np.clip((ranks + 1) / (reference.size + 1), 0.0, 1.0)
-
     def fit(self, training: ArrayLike, calibration: ArrayLike) -> CalibratedNoveltyDetector:
         train = self._matrix(training)
         calibrate = self._matrix(calibration)
@@ -61,8 +58,7 @@ class CalibratedNoveltyDetector:
             raise ValueError("at least 20 training and 10 calibration windows are required")
 
         self._median = np.median(train, axis=0)
-        mad = np.median(np.abs(train - self._median), axis=0)
-        self._scale = np.maximum(1.4826 * mad, 1e-6)
+        self._scale = robust_scale(train, self._median)
         scaled_train = (train - self._median) / self._scale
 
         if self.kind == "one_class_svm":
@@ -84,7 +80,20 @@ class CalibratedNoveltyDetector:
     def score_samples(self, values: ArrayLike) -> FloatArray:
         if self._calibration is None:
             raise RuntimeError("detector is not fitted")
-        return self._percentiles(self._raw_scores(values), self._calibration)
+        return percentiles(self._raw_scores(values), self._calibration)
+
+    def explain(self, values: ArrayLike, *, top_k: int = 3) -> list[ScoreExplanation]:
+        scores = self.score_samples(values)
+        deviations = np.abs((self._matrix(values) - self._median) / self._scale)
+        return [
+            ScoreExplanation(
+                float(score),
+                tuple(FEATURE_NAMES[i] for i in np.argsort(row)[::-1][: max(1, top_k)]),
+                None,
+                None,
+            )
+            for row, score in zip(deviations, scores, strict=True)
+        ]
 
 
 def build_candidate(name: str, *, random_state: int = 42) -> CandidateDetector:

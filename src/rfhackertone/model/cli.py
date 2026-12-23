@@ -4,19 +4,27 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections import defaultdict
+import sys
 from collections.abc import Sequence
+from contextlib import nullcontext
+from dataclasses import asdict
 from pathlib import Path
 
+from .candidates import CANDIDATE_NAMES
 from .dataset import load_jsonl
-from .evaluation import compare_candidates
-from .registry import ChannelModelRegistry
-from .state_machine import AlertStateMachine
+from .evaluation import assess, compare_candidates
+from .events import DashboardEvents
+from .pipeline import frames
+from .registry import BASELINES, ChannelModelRegistry
 
 
 def _train(args: argparse.Namespace) -> int:
     records = load_jsonl(args.input)
-    registry = ChannelModelRegistry(model_version=args.model_version).fit(
+    registry = ChannelModelRegistry(
+        model_version=args.model_version or f"rf-{args.candidate}-{args.baseline}-0.2.0",
+        candidate=args.candidate,
+        baseline=args.baseline,
+    ).fit(
         records,
         calibration_fraction=args.calibration_fraction,
         random_state=args.random_state,
@@ -32,35 +40,69 @@ def _train(args: argparse.Namespace) -> int:
     return 0
 
 
+def _output(path):
+    if not path:
+        return nullcontext(sys.stdout)
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    return target.open("w", encoding="utf-8")
+
+
 def _score(args: argparse.Namespace) -> int:
     registry = ChannelModelRegistry.load(args.artifact)
-    records = sorted(load_jsonl(args.input), key=lambda record: record.timestamp)
-    state_machines: dict[tuple[str, str], AlertStateMachine] = defaultdict(AlertStateMachine)
-    output = Path(args.output) if args.output else None
-    destination = output.open("w", encoding="utf-8") if output else None
-    try:
-        for record in records:
-            explanation = registry.score(record)
-            transition = state_machines[record.channel_key].update(explanation.anomaly_score)
-            result = {
-                "sample_id": record.sample_id,
-                "timestamp": record.timestamp.isoformat(),
-                "sensor_id": record.sensor_id,
-                "band_name": record.band_name,
-                "anomaly_score": explanation.anomaly_score,
-                "state": transition.current.name,
-                "state_changed": transition.changed,
-                "strongest_features": explanation.strongest_features,
-                "model_version": registry.model_version,
-            }
-            line = json.dumps(result, ensure_ascii=False)
-            if destination:
-                destination.write(f"{line}\n")
-            else:
-                print(line)
-    finally:
-        if destination:
-            destination.close()
+    scored = registry.score_batch(load_jsonl(args.input))
+    explanations = {w.sample_id: exp for w, exp in scored}
+    adapter = DashboardEvents(registry.model_version)
+    with _output(args.output) as destination:
+
+        def emit(item):
+            print(json.dumps(item, ensure_ascii=False, allow_nan=False), file=destination)
+
+        for frame in frames((w for w, _ in scored), registry.policy):
+            if args.command == "events":
+                for message in adapter.apply(frame):
+                    emit(message)
+                continue
+            for w, transition in frame.updates:
+                emit(
+                    {
+                        "sample_id": w.sample_id,
+                        "timestamp": w.timestamp.isoformat(),
+                        "session_id": w.session_id,
+                        "sensor_id": w.sensor_id,
+                        "band_name": w.band_name,
+                        "anomaly_score": w.score,
+                        "state": transition.current.name,
+                        "state_changed": transition.changed,
+                        "fused_state": frame.fused.state.name,
+                        "strongest_features": explanations[w.sample_id].strongest_features,
+                        "model_version": registry.model_version,
+                    }
+                )
+        if args.command == "events" and args.end_session:
+            for session in sorted({w.session_id for w, _ in scored}):
+                for message in adapter.finish(session):
+                    emit(message)
+    return 0
+
+
+def _assess(args: argparse.Namespace) -> int:
+    registry = ChannelModelRegistry.load(args.artifact)
+    metrics = assess(registry, load_jsonl(args.input))
+    with _output(args.output) as destination:
+        print(
+            json.dumps(
+                {
+                    "model_version": registry.model_version,
+                    "policy": asdict(registry.policy),
+                    **asdict(metrics),
+                },
+                ensure_ascii=False,
+                indent=2,
+                allow_nan=False,
+            ),
+            file=destination,
+        )
     return 0
 
 
@@ -68,16 +110,19 @@ def _evaluate(args: argparse.Namespace) -> int:
     report = compare_candidates(
         load_jsonl(args.input),
         candidate_names=args.candidates,
+        baselines=args.baselines,
+        save_best=args.save_best,
         calibration_fraction=args.calibration_fraction,
         random_state=args.random_state,
         target_false_alerts_per_hour=args.target_false_alerts_per_hour,
         stride_seconds=args.stride_seconds,
     )
     rendered = json.dumps(report.to_dict(), ensure_ascii=False, indent=2)
-    if args.output:
-        Path(args.output).write_text(f"{rendered}\n", encoding="utf-8")
-    else:
-        print(rendered)
+    with _output(args.output) as destination:
+        print(rendered, file=destination)
+    if args.save_best and not report.recommended_candidate:
+        print("No eligible model. No artifact written.", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -88,16 +133,27 @@ def build_parser() -> argparse.ArgumentParser:
     train = subparsers.add_parser("train", help="train per-sensor and per-band detectors")
     train.add_argument("input", help="canonical feature JSONL")
     train.add_argument("output", help="model artifact path")
-    train.add_argument("--model-version", default="rf-iforest-0.1.0")
+    train.add_argument("--model-version")
+    train.add_argument("--candidate", choices=CANDIDATE_NAMES, default="ensemble")
+    train.add_argument("--baseline", choices=BASELINES, default="pooled")
     train.add_argument("--calibration-fraction", type=float, default=0.25)
     train.add_argument("--random-state", type=int, default=42)
     train.set_defaults(handler=_train)
 
-    score = subparsers.add_parser("score", help="score JSONL with a fitted artifact")
-    score.add_argument("artifact", help="model artifact path")
-    score.add_argument("input", help="canonical feature JSONL")
-    score.add_argument("--output", help="prediction JSONL; stdout when omitted")
-    score.set_defaults(handler=_score)
+    for name, help_text in (
+        ("score", "score each window"),
+        ("events", "emit dashboard stream JSONL"),
+        ("assess", "evaluate frozen policy on later test sessions"),
+    ):
+        command = subparsers.add_parser(name, help=help_text)
+        command.add_argument("artifact", help="trusted model artifact")
+        command.add_argument("input", help="feature JSONL")
+        command.add_argument("--output", help="default: stdout")
+        if name == "events":
+            command.add_argument(
+                "--end-session", action="store_true", help="resolve active events at end of replay"
+            )
+        command.set_defaults(handler=_assess if name == "assess" else _score)
 
     evaluate = subparsers.add_parser(
         "evaluate", help="compare normal-only model candidates and tune thresholds"
@@ -107,8 +163,11 @@ def build_parser() -> argparse.ArgumentParser:
     evaluate.add_argument(
         "--candidates",
         nargs="+",
-        default=["robust", "isolation_forest", "ensemble", "one_class_svm", "lof"],
+        choices=CANDIDATE_NAMES,
+        default=CANDIDATE_NAMES,
     )
+    evaluate.add_argument("--baselines", nargs="+", choices=BASELINES, default=["pooled"])
+    evaluate.add_argument("--save-best", help="save the fitted winner and policy together")
     evaluate.add_argument("--calibration-fraction", type=float, default=0.25)
     evaluate.add_argument("--random-state", type=int, default=42)
     evaluate.add_argument("--target-false-alerts-per-hour", type=float, default=1.0)
@@ -120,7 +179,22 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    return args.handler(args)
+    paths = [
+        Path(p).resolve()
+        for p in (
+            args.input,
+            args.output,
+            getattr(args, "artifact", None),
+            getattr(args, "save_best", None),
+        )
+        if p
+    ]
+    if len(paths) != len(set(paths)):
+        parser.error("input, artifact and report paths must be distinct")
+    try:
+        return args.handler(args)
+    except (ValueError, OSError) as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":
