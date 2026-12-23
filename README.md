@@ -37,14 +37,14 @@ adb reverse tcp:8000 tcp:8000
 - 앱의 사진 인식에는 저장소에 없는 모델 파일이 필요하다. [앱 README](app/README.md)대로 넣는다. 없어도 구조도를 직접 만들어 나머지 기능을 모두 쓸 수 있다.
 - 같은 기록은 서버에 한 번만 보낼 수 있다. 다시 재생하려면 `RF_DB_PATH`로 새 DB를 쓴다.
 - 서버가 없으면 앱에서 예시를 재생한다. 웹 대시보드는 [dashboard/README.md](dashboard/README.md)를 본다.
-- **위치 계산(E)은 아직 없다.** 실제 신호로는 앱에 "자리는 아직 모릅니다"가 나온다. 예시 재생의 위치는 정해 둔 값이다.
+- 위치 계산은 `app/scan`에 있고 아직 앱 화면에 연결하지 않았다([사용법](app/scan/README.md)). 그래서 서버에서 온 실제 신호에는 "자리는 아직 모릅니다"가 나온다. 예시 재생의 위치는 정해 둔 값이다.
 
 시험은 부분별로 돌린다.
 
 ```bash
 .venv/bin/python -m pytest -q tests preprocessing
 (cd backend && ../.venv/bin/python -m pytest -q)
-gradle -p app :mobile:testDebugUnitTest
+gradle -p app :mobile:testDebugUnitTest :scan:testDebugUnitTest
 (cd dashboard && npm ci && npm run build && npm test)
 ```
 
