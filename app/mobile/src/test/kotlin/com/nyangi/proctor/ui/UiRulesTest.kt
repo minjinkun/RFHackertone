@@ -40,6 +40,26 @@ class UiRulesTest {
     }
 
     @Test
+    fun `큰 글자는 좌석 이름이나 센서 수 하나다`() {
+        assertEquals(Readout("B3", "부근", "확인 필요"), event.readout(Place("B3 부근")))
+        assertEquals(Readout("교실 앞쪽 왼쪽", request = "확인 권장"), event.copy(state = RfState.WATCH).readout(Place("교실 앞쪽 왼쪽")))
+        assertEquals(Readout("3개", "센서 감지", "확인 필요"), event.copy(locationHint = null).readout(Place("위치 모름")))
+        assertEquals(Readout("B3", "부근"), event.copy(reviewStatus = ReviewStatus.DISMISSED).readout(Place("B3 부근")))
+    }
+
+    @Test
+    fun `합친 막대는 1초마다 가장 높은 값이다`() {
+        fun point(sensor: String, at: Long, score: Double?, state: RfState) = ScorePoint(sensor, "ble", Instant.ofEpochSecond(at), score, state)
+        val merged = listOf(
+            point("a", 2, 0.2, RfState.NORMAL),
+            point("a", 1, 0.99, RfState.WATCH),
+            point("b", 1, 0.4, RfState.NORMAL),
+            point("b", 2, null, RfState.NORMAL),
+        ).merged()
+        assertEquals(listOf(0.99, 0.2), merged.map { it.anomalyScore })
+    }
+
+    @Test
     fun `센서가 끊기지 않고 잡은 시간만 센다`() {
         fun points(vararg states: RfState) = states.mapIndexed { i, s ->
             ScorePoint("sensor-01", "ble", Instant.ofEpochSecond(1000L + i), if (s == RfState.NORMAL) 0.1 else 0.99, s)

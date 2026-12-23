@@ -9,7 +9,7 @@ import com.nyangi.proctor.core.GridPoint
 import kotlin.math.floor
 
 private const val AISLE = 0.55f
-private const val MIN_ROW = 1.0f
+private const val MIN_ROW = 0.72f
 private const val MAX_ROW = 1.6f
 
 /**
@@ -61,27 +61,20 @@ class MapGeometry(private val layout: ClassroomLayout, val area: Size, podium: F
 
     private fun rowY(y: Float) = firstRow - y * rowPitch
 
-    /** 책상 사각형. 의자는 그 위에 놓인다. */
     fun desk(row: Int, col: Int): Rect {
         val cell = cell(row, col)
-        val block = minOf(rowPitch * 0.86f, pitch * 1.15f)
-        val bottom = cell.center.y + block / 2
-        return Rect(cell.left + pitch * 0.1f, bottom - block * 0.52f, cell.right - pitch * 0.1f, bottom)
+        val half = minOf(rowPitch * 0.8f, pitch * 0.8f) / 2
+        return Rect(cell.left + pitch * 0.07f, cell.center.y - half, cell.right - pitch * 0.07f, cell.center.y + half)
     }
+
+    /** 책상 아래쪽 끝에서 앞줄 책상의 이름까지의 거리. */
+    val nextName get() = desk(0, 0).height.let { rowPitch - it + it * 0.27f }
 
     /** 책상 안에서 [index]번째 좌석의 자리. */
     fun seat(desk: Desk, index: Int): Rect {
         val r = desk(desk.row, desk.col)
         val w = r.width / desk.seats
         return Rect(r.left + w * index, r.top, r.left + w * (index + 1), r.bottom)
-    }
-
-    fun chair(desk: Desk, index: Int): Rect {
-        val s = seat(desk, index)
-        val h = s.height * 0.86f
-        val w = minOf(h * 0.74f, s.width * 0.6f)
-        val bottom = s.top - s.height * 0.1f
-        return Rect(s.center.x - w / 2, bottom - h, s.center.x + w / 2, bottom)
     }
 
     /** [col]번 칸과 그 오른쪽 칸 사이의 가운데. */

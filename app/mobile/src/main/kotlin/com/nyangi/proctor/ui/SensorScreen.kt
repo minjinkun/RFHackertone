@@ -1,6 +1,5 @@
 package com.nyangi.proctor.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -38,10 +37,10 @@ fun SensorScreen(monitor: MonitorState, modifier: Modifier = Modifier) {
             )
         }
         LazyColumn {
-            itemsIndexed(sensors, key = { _, s -> s.sensorId }) { i, s -> SensorBlock(i, s, monitor) }
+            items(sensors, key = { it.sensorId }) { SensorBlock(it, monitor) }
             if (sensors.isNotEmpty()) item {
                 Hint(
-                    "점수는 0~1이고 평소와 얼마나 다른지를 나타냅니다. 막대는 최근 1분이며, 검정 막대는 서버가 평소와 다르다고 본 때입니다.",
+                    "점수는 0~1이고 평소와 얼마나 다른지를 나타냅니다. 막대는 최근 1분이며, 분홍 막대는 서버가 평소와 다르다고 본 때입니다.",
                     Modifier.padding(EdgePadding),
                 )
             }
@@ -50,10 +49,10 @@ fun SensorScreen(monitor: MonitorState, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun SensorBlock(index: Int, sensor: Sensor, monitor: MonitorState) {
+private fun SensorBlock(sensor: Sensor, monitor: MonitorState) {
     val online = sensor.status == SensorStatus.ONLINE && monitor.connection != Connection.LOST
     Column(
-        Modifier.fillMaxWidth().background(if (index % 2 == 0) Tint else Paper).padding(horizontal = EdgePadding, vertical = 16.dp),
+        Modifier.fillMaxWidth().ruled().padding(horizontal = EdgePadding, vertical = 16.dp),
         Arrangement.spacedBy(14.dp),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -81,10 +80,10 @@ private fun BandRow(band: BandStatus, points: List<ScorePoint>, end: Long, onlin
             if (band.anomalyScore != null && online) StateLabel(band.state)
             Text(
                 scoreWord(band.anomalyScore),
-                color = if (online && band.anomalyScore != null) Ink else Print,
-                style = MaterialTheme.typography.titleLarge,
+                color = if (online && band.anomalyScore != null) Bright else Dim,
+                style = MaterialTheme.typography.headlineMedium,
             )
         }
-        if (hasRecent(points, end)) ScoreBars(points, end, Modifier.fillMaxWidth().height(40.dp)) else Hint("최근 1분 기록이 없습니다")
+        if (hasRecent(points, end)) ScoreBars(points, end, Modifier.fillMaxWidth().height(40.dp), if (online) Hot else Dim) else Hint("최근 1분 기록이 없습니다")
     }
 }

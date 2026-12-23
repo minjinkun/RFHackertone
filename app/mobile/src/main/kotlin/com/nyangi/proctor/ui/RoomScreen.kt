@@ -98,7 +98,7 @@ fun RoomEditScreen(
             Hint("${layout.seats().size}석" + if (missing > 0) ", 빈 칸 $missing" else "")
             IconButton(onCamera, Modifier.size(48.dp)) { Icon(Icons.Camera, "교실 사진 찍기") }
         }
-        if (setup.working) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Ink, trackColor = Tint)
+        if (setup.working) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Bright, trackColor = Cell)
         setup.error?.let { Band(it, null) }
         Counts(layout.rows, layout.cols, { r, c -> before += layout; onCounts(r, c) })
         Choices(
@@ -140,11 +140,11 @@ private fun ScaleRow(layout: ClassroomLayout, onScale: () -> Unit) {
             Text("책상 위치 (선택)", style = MaterialTheme.typography.titleMedium)
             Hint(if (layout.scale == null) "넣지 않으면 추정 위치와 범위를 그릴 수 없습니다" else "넣었습니다. 추정 위치와 범위를 그립니다")
         }
-        Icon(Icons.Next, null, Modifier.size(20.dp), tint = Print)
+        Icon(Icons.Next, null, Modifier.size(20.dp), tint = Dim)
     }
 }
 
-/** 고칠 수 있는 구조도. [aisles]면 책상 대신 칸 사이를 고른다. [ends]면 위치를 재는 두 책상을 검정으로 칠한다. */
+/** 고칠 수 있는 구조도. [aisles]면 책상 대신 칸 사이를 고른다. [ends]면 위치를 재는 두 책상을 희게 칠한다. */
 @Composable
 fun EditMap(
     layout: ClassroomLayout,
@@ -181,8 +181,8 @@ fun EditMap(
             }
             if (ends) for ((name, desk) in listOf(layout.firstName() to layout.deskAt(0, 0), layout.lastName() to layout.deskAt(layout.rows - 1, layout.cols - 1))) {
                 val r = g.desk(desk.row, desk.col)
-                drawRoundRect(Ink, r.topLeft, r.size, CornerRadius(3.dp.toPx()))
-                drawCentered(text, name, r, TextStyle(Paper, (r.height * 0.46f).coerceAtMost(18.dp.toPx()).toSp(), FontWeight.Bold))
+                drawRoundRect(Bright, r.topLeft, r.size, CornerRadius(4.dp.toPx()))
+                drawCentered(text, name, r, TextStyle(Night, (r.height * 0.42f).coerceAtMost(18.dp.toPx()).toSp(), FontWeight.Bold))
             }
         }
     }
@@ -192,18 +192,19 @@ fun EditMap(
 private fun DrawScope.drawEmpty(g: MapGeometry, row: Int, col: Int) {
     val r = g.desk(row, col)
     val dash = PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 4.dp.toPx()))
-    drawRoundRect(Print, r.topLeft, r.size, CornerRadius(3.dp.toPx()), Stroke(1.5.dp.toPx(), pathEffect = dash))
+    drawRoundRect(Dim, r.topLeft, r.size, CornerRadius(4.dp.toPx()), Stroke(1.5.dp.toPx(), pathEffect = dash))
     val arm = r.height * 0.18f
-    drawLine(Print, r.center - Offset(arm, 0f), r.center + Offset(arm, 0f), 1.5.dp.toPx())
-    drawLine(Print, r.center - Offset(0f, arm), r.center + Offset(0f, arm), 1.5.dp.toPx())
+    drawLine(Dim, r.center - Offset(arm, 0f), r.center + Offset(arm, 0f), 1.5.dp.toPx())
+    drawLine(Dim, r.center - Offset(0f, arm), r.center + Offset(0f, arm), 1.5.dp.toPx())
 }
 
 private fun DrawScope.drawAisles(g: MapGeometry, layout: ClassroomLayout) {
-    val mark = Size(15.dp.toPx(), 24.dp.toPx())
+    val radius = 9.dp.toPx()
     for (col in 0 until layout.cols - 1) {
         val x = g.boundary(col)
         val on = col in layout.aisles
-        if (on) drawRect(Tint, Offset(x - g.pitch * 0.25f, g.rowsTop), Size(g.pitch * 0.5f, g.rowsBottom - g.rowsTop))
-        drawMark(Offset(x - mark.width / 2, g.rowsTop - 30.dp.toPx()), mark, if (on) 1f else 0f, Ink, 2.dp.toPx(), empty = Paper)
+        if (on) drawRect(Edge, Offset(x - g.pitch * 0.2f, g.rowsTop), Size(g.pitch * 0.4f, g.rowsBottom - g.rowsTop))
+        val at = Offset(x, g.rowsTop - 18.dp.toPx())
+        if (on) drawCircle(Bright, radius, at) else drawCircle(Dim, radius, at, style = Stroke(1.5.dp.toPx()))
     }
 }

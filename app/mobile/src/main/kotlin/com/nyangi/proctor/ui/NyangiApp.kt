@@ -23,6 +23,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -62,9 +63,10 @@ fun NyangiApp(
     var tab by rememberSaveable { mutableStateOf(if (setup.layout == null) Tab.ROOM else Tab.MONITOR) }
     var page by rememberSaveable { mutableStateOf<String?>(null) }
     val close = { page = null }
+    val flashed = rememberSaveable { mutableStateOf<String?>(null) }
     BackHandler(page == null && tab != Tab.MONITOR && setup.layout != null) { tab = Tab.MONITOR }
     BackHandler(page != null, close)
-    StatusBarIcons(dark = page != CAMERA)
+    LightBarIcons()
     Orientation(if (page == CAMERA) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
 
     Surface(Modifier.fillMaxSize()) {
@@ -73,8 +75,8 @@ fun NyangiApp(
         val layout = setup.layout
         when (val open = page) {
             null -> Column {
-                Tabs(tab, setup, monitor, actions, { page = it }, { tab = it }, inside.weight(1f))
-                HorizontalDivider(color = Soft)
+                Tabs(tab, setup, monitor, actions, flashed, { page = it }, { tab = it }, inside.weight(1f))
+                HorizontalDivider(color = Rule)
                 val waiting = monitor?.snapshot?.activeEvents.orEmpty().count { it.reviewStatus == ReviewStatus.UNREVIEWED }
                 TabBar(tab, waiting) { tab = it }
             }
@@ -113,6 +115,7 @@ private fun Tabs(
     setup: SetupState,
     monitor: MonitorState?,
     actions: AppActions,
+    flashed: MutableState<String?>,
     onOpen: (String) -> Unit,
     onTab: (Tab) -> Unit,
     modifier: Modifier,
@@ -134,12 +137,12 @@ private fun Tabs(
         monitor == null -> ConnectionScreen(null, actions::useServer, actions::useExample, onBack = null, modifier = modifier)
         tab == Tab.SENSORS -> SensorScreen(monitor, modifier)
         tab == Tab.RECORDS -> RecordScreen(monitor, onOpen, modifier)
-        else -> MonitorScreen(layout, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, modifier)
+        else -> MonitorScreen(layout, monitor, onOpen, actions::review, { onOpen(CONNECTION) }, { onTab(Tab.ROOM) }, flashed, modifier)
     }
 }
 
 @Composable
-private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = NavigationBar(containerColor = Paper, tonalElevation = 0.dp) {
+private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = NavigationBar(containerColor = Night, tonalElevation = 0.dp) {
     for (t in Tab.entries) {
         NavigationBarItem(
             selected = t == selected,
@@ -148,7 +151,7 @@ private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = Navig
             icon = {
                 if (t == Tab.MONITOR && t != selected && waiting > 0) {
                     BadgedBox({
-                        Badge(Modifier.semantics { contentDescription = "확인 전 이벤트 ${waiting}건" }, Red, Paper) { Text("$waiting", style = MaterialTheme.typography.labelMedium) }
+                        Badge(Modifier.semantics { contentDescription = "확인 전 이벤트 ${waiting}건" }, Now, NowInk) { Text("$waiting", style = MaterialTheme.typography.labelMedium) }
                     }) { Icon(t.icon, null) }
                 } else {
                     Icon(t.icon, null)
@@ -156,11 +159,11 @@ private fun TabBar(selected: Tab, waiting: Int, onSelect: (Tab) -> Unit) = Navig
             },
             label = { Text(t.word, style = MaterialTheme.typography.labelMedium) },
             colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = Paper,
-                selectedTextColor = Ink,
-                indicatorColor = Ink,
-                unselectedIconColor = Print,
-                unselectedTextColor = Print,
+                selectedIconColor = Bright,
+                selectedTextColor = Bright,
+                indicatorColor = Edge,
+                unselectedIconColor = Dim,
+                unselectedTextColor = Dim,
             ),
         )
     }
@@ -173,9 +176,14 @@ private fun Orientation(wanted: Int) {
     LaunchedEffect(activity, wanted) { activity.requestedOrientation = wanted }
 }
 
-/** 앱은 늘 밝은 화면이라, 휴대폰이 어두운 테마여도 위쪽 시계와 아이콘을 검게 둔다. */
+/** 앱은 늘 어두운 화면이라, 휴대폰이 밝은 테마여도 위아래 막대의 시계와 아이콘을 희게 둔다. */
 @Composable
-private fun StatusBarIcons(dark: Boolean) {
+private fun LightBarIcons() {
     val window = LocalActivity.current?.window ?: return
-    LaunchedEffect(window, dark) { WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars = dark }
+    LaunchedEffect(window) {
+        WindowCompat.getInsetsController(window, window.decorView).run {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+    }
 }

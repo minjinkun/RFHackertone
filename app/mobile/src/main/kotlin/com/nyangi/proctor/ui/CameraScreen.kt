@@ -86,7 +86,7 @@ fun CameraScreen(
             cameraPreview(Modifier.fillMaxSize())
             Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(12.dp), Arrangement.SpaceBetween) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    IconButton(onClose, Modifier.size(48.dp).background(Veil, CircleShape)) { Icon(Icons.Close, "닫기", tint = Paper) }
+                    IconButton(onClose, Modifier.size(48.dp).background(Veil, CircleShape)) { Icon(Icons.Close, "닫기", tint = Bright) }
                     Text(
                         when {
                             setup.error != null -> setup.error
@@ -95,7 +95,7 @@ fun CameraScreen(
                             else -> "교탁에서 ${SHOTS[next]} 자리가 모두 보이게 찍어 주세요"
                         },
                         Modifier.background(Veil, RoundedCornerShape(8.dp)).padding(horizontal = 14.dp, vertical = 12.dp),
-                        color = Paper,
+                        color = Bright,
                         style = MaterialTheme.typography.titleMedium,
                     )
                 }
@@ -111,21 +111,18 @@ fun CameraScreen(
             }
         }
         Column(
-            Modifier.fillMaxHeight().background(Ink).windowInsetsPadding(WindowInsets.safeDrawing).width(168.dp).padding(12.dp),
+            Modifier.fillMaxHeight().background(Night).windowInsetsPadding(WindowInsets.safeDrawing).width(168.dp).padding(12.dp),
             Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
             Alignment.CenterHorizontally,
         ) {
             if (setup.working) {
-                CircularProgressIndicator(color = Paper, trackColor = Print)
-                Text("찾는 중", color = Paper, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                CircularProgressIndicator(color = Bright, trackColor = Edge)
+                Text("찾는 중", color = Bright, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
             } else {
                 Shutter(next != null, onTake)
-                SideButton(
-                    "구조도 만들기",
-                    { old = setup.layout; worked = false; asked = true; onFind() },
-                    enabled = setup.photos.isNotEmpty(),
-                    color = Paper,
-                )
+                // 다 찍었으면 이것이 다음에 할 일이다.
+                val find = { old = setup.layout; worked = false; asked = true; onFind() }
+                if (next == null) MainButton("구조도 만들기", find) else SideButton("구조도 만들기", find, enabled = setup.photos.isNotEmpty())
             }
         }
     }
@@ -133,7 +130,7 @@ fun CameraScreen(
 
 @Composable
 private fun Shutter(enabled: Boolean, onClick: () -> Unit) {
-    val color = if (enabled) Paper else Print
+    val color = if (enabled) Bright else Frame
     Box(
         Modifier.size(84.dp).clip(CircleShape).border(4.dp, color, CircleShape)
             .clickable(enabled, role = Role.Button, onClick = onClick)
@@ -147,18 +144,18 @@ private fun Shutter(enabled: Boolean, onClick: () -> Unit) {
 private fun Shot(name: String, photo: CapturedPhoto?, next: Boolean, removable: Boolean, onRemove: () -> Unit) {
     val shape = RoundedCornerShape(6.dp)
     Box(
-        Modifier.size(116.dp, 78.dp).clip(shape).background(Veil).border(if (next) 3.dp else 1.dp, if (next || photo != null) Paper else Soft, shape),
+        Modifier.size(116.dp, 78.dp).clip(shape).background(Veil).border(if (next) 3.dp else 1.dp, if (next || photo != null) Bright else Frame, shape),
     ) {
         if (photo != null) {
             thumbnail(photo.path)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
             if (removable) IconButton(onRemove, Modifier.align(Alignment.TopEnd).size(48.dp)) {
-                Icon(Icons.Close, "$name 사진 지우기", Modifier.background(Veil, CircleShape).padding(4.dp), tint = Paper)
+                Icon(Icons.Close, "$name 사진 지우기", Modifier.background(Veil, CircleShape).padding(4.dp), tint = Bright)
             }
         }
         Text(
             name,
             Modifier.align(Alignment.BottomStart).background(if (photo != null) Veil else Color.Transparent).padding(horizontal = 8.dp, vertical = 4.dp),
-            color = Paper,
+            color = Bright,
             style = MaterialTheme.typography.labelMedium,
         )
     }
