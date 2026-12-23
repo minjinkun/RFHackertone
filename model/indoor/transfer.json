@@ -1,0 +1,54 @@
+{
+  "median2_frozen": {
+    "heard": 15314,
+    "silent": 0,
+    "positive": 2038,
+    "negative": 13276,
+    "fp": 7850,
+    "fn": 10,
+    "positive_silent": 0,
+    "fpr": 0.591293,
+    "fnr": 0.004907,
+    "fpr_heard": 0.591293,
+    "fnr_heard": 0.004907,
+    "auc_heard": 0.948181
+  },
+  "logistic_frozen": {
+    "heard": 15314,
+    "silent": 0,
+    "positive": 2038,
+    "negative": 13276,
+    "fp": 3033,
+    "fn": 31,
+    "positive_silent": 0,
+    "fpr": 0.228457,
+    "fnr": 0.015211,
+    "fpr_heard": 0.228457,
+    "fnr_heard": 0.015211,
+    "auc_heard": 0.955325
+  },
+  "logistic_room_cv": {
+    "heard": 15314,
+    "silent": 0,
+    "positive": 2038,
+    "negative": 13276,
+    "fp": 1638,
+    "fn": 286,
+    "positive_silent": 0,
+    "fpr": 0.123381,
+    "fnr": 0.140334,
+    "fpr_heard": 0.123381,
+    "fnr_heard": 0.140334,
+    "auc_heard": 0.955325
+  },
+  "cuts_by_room": {
+    "1": 0.9439895709606599,
+    "2": 0.9615461983896323,
+    "3": 0.9250557295955254,
+    "4": 0.9423006444584887,
+    "5": 0.9363264702613181,
+    "6": 0.9209552605586652,
+    "7": 0.9215246382168987,
+    "8": 0.9126404673495606
+  }
+}
