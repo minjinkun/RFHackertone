@@ -1,6 +1,7 @@
 package com.nyangi.proctor.core
 
 import com.nyangi.proctor.place.toGrid
+import com.nyangi.proctor.place.toMeters
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -34,5 +35,26 @@ class LayoutTest {
         assertEquals(GridPoint(3f, 2f), room.toGrid(7.0, 4.5))
         val mirrored = room.copy(scale = RoomScale(7f, 1.5f, 1f, 4.5f))
         assertEquals(GridPoint(3f, 0f), mirrored.toGrid(1.0, 1.5))
+    }
+
+    @Test
+    fun `미터로 바꿨다가 되돌려도 같은 자리다`() {
+        val (x, y) = Samples.large.toMeters(GridPoint(2.5f, 1.25f))!!
+        val back = Samples.large.toGrid(x, y)!!
+        assertEquals(2.5f, back.x, 1e-4f)
+        assertEquals(1.25f, back.y, 1e-4f)
+    }
+
+    @Test
+    fun `줄과 칸을 바꿔도 고친 책상과 책상 간격은 그대로다`() {
+        val edited = Samples.small.copy(desks = Samples.small.desks.map { if (it.row == 0 && it.col == 1) it.copy(found = false) else it }, aisles = setOf(1, 2))
+        val wider = edited.resized(4, 5)
+        assertEquals(20, wider.desks.size)
+        assertEquals(1, wider.desks.count { !it.found })
+        assertEquals(RoomScale(1f, 1.5f, 9f, 6f), wider.scale) // 2m와 1.5m 간격을 지킨다.
+        val narrower = wider.resized(3, 3)
+        assertEquals(9, narrower.desks.size)
+        assertEquals(setOf(1), narrower.aisles)
+        assertEquals(RoomScale(1f, 1.5f, 5f, 4.5f), narrower.scale)
     }
 }

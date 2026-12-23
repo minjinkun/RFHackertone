@@ -186,7 +186,8 @@ fun LocationEstimate.toResult() = LocationResult(
     eventId = eventId,
     method = LocateMethod.MULTI_DEVICE,
     measuredAt = timestamp.toEpochMilli(),
-    area = position?.let { p ->
+    // 놓친 위치를 지금 위치로 쓰지 않는다.
+    area = position?.takeIf { status != EstimateStatus.UNAVAILABLE }?.let { p ->
         MeterArea(p.xM, p.yM, uncertainty?.majorAxisM ?: 0.0, uncertainty?.minorAxisM ?: 0.0, uncertainty?.angleDeg ?: 0.0)
     },
     tracking = trackingState,
