@@ -1,0 +1,54 @@
+package com.nyangi.proctor.capture
+
+import android.content.Context
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import kotlin.math.abs
+
+/** 시각은 SystemClock.elapsedRealtimeNanos 기준이다. */
+class RotationSample(val at: Long, val rotation: FloatArray)
+
+/**
+ * 휴대폰 방향을 최근 몇 초 동안 기억한다. 메인 스레드에서만 쓴다.
+ *
+ * 나침반이 섞이지 않은 센서를 쓴다. 철제 책상이 많은 교실에서는 나침반이 틀어진다.
+ * 센서를 껐다 켜면 기준 방위가 바뀌어 앞서 찍은 사진과 맞지 않으므로 [stop]까지 계속 켜 둔다.
+ */
+class RotationTrack(context: Context) : SensorEventListener {
+    private val manager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    private val sensor = manager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
+    private val samples = ArrayDeque<RotationSample>()
+    private var running = false
+
+    val available get() = sensor != null
+    val latest get() = samples.lastOrNull()
+
+    fun start() {
+        if (running || sensor == null) return
+        running = manager.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME)
+    }
+
+    fun stop() {
+        manager.unregisterListener(this)
+        running = false
+        samples.clear()
+    }
+
+    fun nearest(at: Long) = samples.minByOrNull { abs(it.at - at) }
+
+    override fun onSensorChanged(event: SensorEvent) {
+        val rotation = FloatArray(9)
+        // 어떤 기기는 값을 5개 넘게 주는데, 그러면 아래 함수가 멈춘다.
+        SensorManager.getRotationMatrixFromVector(rotation, event.values.copyOf(4))
+        samples += RotationSample(event.timestamp, rotation)
+        while (samples.first().at < event.timestamp - KEEP_NANOS) samples.removeFirst()
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor, accuracy: Int) = Unit
+
+    private companion object {
+        const val KEEP_NANOS = 5_000_000_000
+    }
+}
