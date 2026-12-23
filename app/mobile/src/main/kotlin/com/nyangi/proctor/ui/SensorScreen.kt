@@ -1,6 +1,5 @@
 package com.nyangi.proctor.ui
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,22 +15,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.data.BandStatus
-import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.ScorePoint
 import com.nyangi.proctor.data.Sensor
 import com.nyangi.proctor.data.SensorStatus
-
-private const val WINDOW_SECONDS = 60
 
 @Composable
 fun SensorScreen(monitor: MonitorState, modifier: Modifier = Modifier) {
@@ -76,13 +68,13 @@ private fun SensorBlock(index: Int, sensor: Sensor, monitor: MonitorState) {
             }
         }
         for (band in sensor.bands) {
-            BandRow(band, monitor.snapshot.scoreHistory.filter { it.sensorId == sensor.sensorId && it.bandName == band.bandName }, monitor, online)
+            BandRow(band, monitor.points(sensor.sensorId, band.bandName), monitor.barsEnd, online)
         }
     }
 }
 
 @Composable
-private fun BandRow(band: BandStatus, points: List<ScorePoint>, monitor: MonitorState, online: Boolean) {
+private fun BandRow(band: BandStatus, points: List<ScorePoint>, end: Long, online: Boolean) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Text(bandWord(band.bandName), Modifier.weight(1f))
@@ -93,28 +85,6 @@ private fun BandRow(band: BandStatus, points: List<ScorePoint>, monitor: Monitor
                 style = MaterialTheme.typography.titleLarge,
             )
         }
-        val end = if (monitor.connection == Connection.LOST) monitor.lastReceivedAt ?: monitor.now else monitor.now
-        ScoreBars(points, end)
-    }
-}
-
-/** 영상 아래쪽의 타이밍 마크처럼 1초에 막대 하나씩. 값이 없는 때는 비워 둔다. */
-@Composable
-private fun ScoreBars(points: List<ScorePoint>, end: Long) {
-    val recent = points.mapNotNull { p ->
-        val back = ((end - p.timestamp.toEpochMilli()) / 1000).toInt()
-        val score = p.anomalyScore
-        if (score == null || back !in 0 until WINDOW_SECONDS) null else Triple(WINDOW_SECONDS - 1 - back, score, p.state)
-    }
-    if (recent.isEmpty()) return Hint("최근 1분 기록이 없습니다")
-    val unusual = recent.count { it.third != RfState.NORMAL }
-    val spoken = "최근 1분 가운데 ${unusual}초가 평소와 달랐습니다"
-    Canvas(Modifier.fillMaxWidth().height(40.dp).clearAndSetSemantics { contentDescription = spoken }) {
-        val step = size.width / WINDOW_SECONDS
-        val bar = step * 0.6f
-        for ((slot, score, state) in recent) {
-            val h = (size.height * score.toFloat().coerceIn(0f, 1f)).coerceAtLeast(2.dp.toPx())
-            drawRect(if (state == RfState.NORMAL) Line else Ink, Offset(slot * step, size.height - h), Size(bar, h))
-        }
+        if (hasRecent(points, end)) ScoreBars(points, end, Modifier.fillMaxWidth().height(40.dp)) else Hint("최근 1분 기록이 없습니다")
     }
 }

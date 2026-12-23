@@ -11,6 +11,8 @@ import com.nyangi.proctor.core.seats
 import com.nyangi.proctor.data.Evidence
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfState
+import com.nyangi.proctor.data.ScorePoint
+import java.time.Instant
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +30,39 @@ class UiRulesTest {
         assertEquals("B3 부근 확인 필요", event.headline(place))
         assertEquals("B3 부근 확인 권장", event.copy(state = RfState.WATCH).headline(place))
         assertEquals("B3 부근", event.copy(reviewStatus = ReviewStatus.DISMISSED).headline(place))
-        assertEquals("확인 필요", event.headline(Place("위치 모름")))
+    }
+
+    @Test
+    fun `자리를 모르면 센서가 몇 개 잡았는지 말한다`() {
+        val unknown = Place("위치 모름")
+        assertEquals("센서 3개 감지, 확인 필요", event.copy(locationHint = null).headline(unknown))
+        assertEquals("Wi-Fi 2.4GHz, 센서 3개", event.copy(reviewStatus = ReviewStatus.ACKNOWLEDGED).headline(unknown))
+    }
+
+    @Test
+    fun `센서가 끊기지 않고 잡은 시간만 센다`() {
+        fun points(vararg states: RfState) = states.mapIndexed { i, s ->
+            ScorePoint("sensor-01", "ble", Instant.ofEpochSecond(1000L + i), if (s == RfState.NORMAL) 0.1 else 0.99, s)
+        }
+        val (n, o, w) = RfState.entries
+        assertEquals("2초", heldWord(points(w, n, o, w, w), o))
+        assertEquals("1초", heldWord(points(w, n, o, w, w), w))
+        assertEquals("지금은 평소", heldWord(points(w, w, n), w))
+        assertEquals("지금은 관찰", heldWord(points(w, w, o), w))
+        assertEquals("2초 넘게", heldWord(points(w, w, w), w))
+        assertEquals("기록 없음", heldWord(emptyList(), w))
+        assertEquals(RfState.WATCH, event.heldFrom)
+        assertEquals(o, event.copy(state = o).heldFrom)
+    }
+
+    @Test
+    fun `서버의 용어와 센서 ID를 화면의 말로 바꾼다`() {
+        val e = event.copy(bandName = "wifi-2g", explanation = "경고 단계가 WATCH 아래로 내려갔습니다. wifi-2g")
+        assertEquals("경고 단계가 주의 아래로 내려갔습니다. Wi-Fi 2.4GHz", e.story())
+        val rssi = Evidence("sensor-01 평균 신호 세기", JsonPrimitive(-45.237), JsonPrimitive(-78.91), "dBm")
+        assertEquals("sensor-01" to "평균 신호 세기", rssi.split(event.sensorIds))
+        assertEquals("-45.2 dBm", rssi.word(rssi.current))
+        assertEquals(null to "경고 단계 센서 수", Evidence("경고 단계 센서 수", null, null, "count").split(event.sensorIds))
     }
 
     @Test

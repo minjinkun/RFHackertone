@@ -95,17 +95,33 @@ fun bandWord(name: String) = when (name) {
 
 fun RfEvent.placeWord(place: Place?) = place?.label ?: locationHint ?: UNKNOWN_PLACE
 
+fun RfEvent.isPlaceUnknown(place: Place?) = placeWord(place) == UNKNOWN_PLACE
+
+/** 이벤트를 부르는 이름. 자리를 모르는 이벤트끼리도 구분되게 대역과 센서 수로 부른다. */
+fun RfEvent.title(place: Place?) =
+    if (isPlaceUnknown(place)) "${bandWord(bandName)}, 센서 ${sensorIds.size}개" else placeWord(place)
+
 /** 감독관에게 하는 말. 확인했거나 끝난 이벤트에는 확인하라고 하지 않는다. */
 fun RfEvent.headline(place: Place?): String {
-    val where = placeWord(place)
     val request = when {
-        status == EventStatus.RESOLVED || reviewStatus != ReviewStatus.UNREVIEWED -> return where
+        status == EventStatus.RESOLVED || reviewStatus != ReviewStatus.UNREVIEWED -> return title(place)
         state == RfState.ALERT -> "확인 필요"
         state == RfState.WATCH -> "확인 권장"
         else -> "관찰 중"
     }
-    // 어디인지 모르면 자리 이름처럼 읽히지 않게 요청만 쓰고, 모른다는 말은 아랫줄에 둔다.
-    return if (where == UNKNOWN_PLACE) request else "$where $request"
+    // 어디인지 모르면 아는 것, 곧 몇 개의 센서가 잡았는지를 말한다. 모른다는 말은 아랫줄에 둔다.
+    return if (isPlaceUnknown(place)) "센서 ${sensorIds.size}개 감지, $request" else "${placeWord(place)} $request"
+}
+
+/** 서버의 설명에 섞인 계약 용어를 화면에서 쓰는 말로 바꾼다. */
+fun RfEvent.story() = RfState.entries.fold(explanation.replace(bandName, bandWord(bandName))) { text, s ->
+    text.replace(Regex("\\b${s.name}\\b"), s.word)
+}
+
+/** "sensor-01 대역 점유율"처럼 앞에 붙은 센서 ID를 떼어 낸다. */
+fun Evidence.split(sensorIds: List<String>): Pair<String?, String> {
+    val id = sensorIds.firstOrNull { label.startsWith("$it ") } ?: return null to label
+    return id to label.removePrefix("$id ")
 }
 
 private val clock = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -129,7 +145,8 @@ fun Evidence.word(value: JsonPrimitive?): String {
     if (value.isString) return text
     value.booleanOrNull?.let { return if (it) "예" else "아니요" }
     val number = text.toBigDecimalOrNull() ?: return text
-    fun plain(n: BigDecimal) = n.setScale(minOf(n.scale(), 2).coerceAtLeast(0), RoundingMode.HALF_UP)
+    val digits = if (unit == null) 2 else 1
+    fun plain(n: BigDecimal) = n.setScale(minOf(n.scale(), digits).coerceAtLeast(0), RoundingMode.HALF_UP)
         .let { if (it.signum() == 0) BigDecimal.ZERO else it.stripTrailingZeros() }.toPlainString()
     return when (unit) {
         "ratio" -> plain(number.movePointRight(2)) + "%"

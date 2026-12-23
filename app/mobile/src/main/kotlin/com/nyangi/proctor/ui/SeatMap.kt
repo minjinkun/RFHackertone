@@ -88,7 +88,7 @@ fun SeatMap(
     layout: ClassroomLayout,
     spots: List<Spot>,
     modifier: Modifier = Modifier,
-    /** 서버가 끊겼으면 사람 자리까지 색을 뺀다. */
+    /** 좌석의 지금 상태를 모르면 사람 자리의 색을 뺀다. */
     live: Boolean = true,
     zoomable: Boolean = false,
     onSpot: ((String) -> Unit)? = null,
@@ -205,12 +205,11 @@ fun DrawScope.drawDesk(
     val round = CornerRadius(3.dp.toPx())
     val whole = g.desk(desk.row, desk.col)
     val thin = (g.pitch * 0.028f).coerceIn(1.2.dp.toPx(), 2.2.dp.toPx())
-    val line = if (live) Line else Print
 
-    drawRoundRect(line, whole.topLeft, whole.size, round, Stroke(thin))
+    drawRoundRect(Line, whole.topLeft, whole.size, round, Stroke(thin))
     for (i in 1 until desk.seats) {
         val x = g.seat(desk, i).left
-        drawLine(line, Offset(x, whole.top), Offset(x, whole.bottom), thin / 2)
+        drawLine(Line, Offset(x, whole.top), Offset(x, whole.bottom), thin / 2)
     }
     for (i in 0 until desk.seats) {
         val seat = g.seat(desk, i)
@@ -230,7 +229,7 @@ fun DrawScope.drawDesk(
             else -> drawRoundRect(Ink, seat.topLeft, seat.size, round, Stroke(thin * 1.4f))
         }
         if (s == null) {
-            drawMark(chair.topLeft, chair.size, 0f, line, thin, empty = if (live) Soft else Paper)
+            drawMark(chair.topLeft, chair.size, 0f, Line, thin, empty = if (live) Soft else Paper)
         } else if (s.current) {
             drawMark(chair.topLeft, chair.size, s.state.fill, Ink, thin, empty = Paper)
         } else {

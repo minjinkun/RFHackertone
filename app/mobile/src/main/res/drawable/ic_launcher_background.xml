@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 답안지의 줄무늬와 양옆 의자 칸. 색은 app/DESIGN.md의 paper, tint, soft, red다. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M0,0h108v108h-108z" />
+    <path
+        android:fillColor="#FDEEF0"
+        android:pathData="M0,0h108v27h-108z M0,81h108v27h-108z" />
+    <path
+        android:fillColor="#F0A9B5"
+        android:pathData="M4,46a13,13 0 0,1 26,0v16a13,13 0 0,1 -26,0z M78,46a13,13 0 0,1 26,0v16a13,13 0 0,1 -26,0z"
+        android:strokeWidth="2.8"
+        android:strokeColor="#C4122F" />
+</vector>
