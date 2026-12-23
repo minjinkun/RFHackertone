@@ -66,11 +66,14 @@ fun BoardScreen(panel: BoardPanel, onBack: () -> Unit, modifier: Modifier = Modi
     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         Now(panel)
         History(panel)
-        panel.cue?.let { CueNotice(it, panel.target.band, !panel.busy, panel::listenTo) }
+        panel.cue?.let { CueNotice(it, panel.target, !panel.busy, panel::listenTo) }
         Bands(panel.target.band, !panel.busy, panel::listenTo)
-        if (panel.target.focus != null) Followed(panel) else Near(panel)
+        if (panel.target.focus != null) Followed(panel) else {
+            Register(panel)
+            Near(panel)
+        }
         Threshold(panel.target, panel::alertFrom)
-        if (panel.target.focus != null) Distances(panel) else Skips(panel.target.band == BoardBand.BLE, !panel.busy, panel::skipNearby)
+        if (panel.target.focus != null) Distances(panel)
     }
 }
 
@@ -106,7 +109,7 @@ fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
     val now = panel.state.now
     val alarm = now?.alarm == true
     val following = panel.target.focus != null
-    val thing = if (following) "추적하는 기기" else if (panel.target.band == BoardBand.BLE) "블루투스 신호" else "핫스팟"
+    val thing = if (following) "추적하는 기기" else if (panel.target.band == BoardBand.BLE) "블루투스 신호" else "2.4GHz 신호"
     val cueSuffix = panel.cue?.let { c -> c.channel?.let { " · ${it}번 채널" } ?: " · 자동 전환" }.orEmpty()
     Row(
         Modifier.fillMaxWidth().clickable(onClickLabel = "신호 감시 열기", onClick = onOpen).background(if (alarm) Warm else Cell)
@@ -115,7 +118,7 @@ fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            (if (now == null) "신호 감시: ${if (panel.switching) SWITCHING else panel.state.title(following)}" else if (alarm) "$thing${if (following) "가" else "이"} 가까이 있음" else if (following) "기기 하나만 추적 중" else "$thing 감시 중") + cueSuffix,
+            (if (now == null) "신호 감시: ${if (panel.switching) SWITCHING else panel.state.title(following)}" else if (alarm) "${thing}가 가까이 있음" else if (following) "기기 하나만 추적 중" else "$thing 감시 중") + cueSuffix,
             Modifier.weight(1f),
             color = if (alarm) Now else Bright,
             style = MaterialTheme.typography.titleMedium,
@@ -127,8 +130,8 @@ fun BoardBar(panel: BoardPanel, onOpen: () -> Unit) {
 
 /** 서버(HackRF)가 보낸 추천 대역·채널 안내. */
 @Composable
-private fun CueNotice(cue: BoardCue, current: BoardBand, enabled: Boolean, onBand: (BoardBand) -> Unit) {
-    val matched = current == cue.band
+private fun CueNotice(cue: BoardCue, target: BoardTarget, enabled: Boolean, onBand: (BoardBand) -> Unit) {
+    val matched = target.band == cue.band
     Row(
         Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 6.dp).background(Cell).padding(horizontal = 12.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -136,7 +139,7 @@ private fun CueNotice(cue: BoardCue, current: BoardBand, enabled: Boolean, onBan
     ) {
         Column(Modifier.weight(1f)) {
             Text(cue.label, color = Bright, style = MaterialTheme.typography.titleMedium)
-            Hint(if (matched) "보드가 이 대역을 듣고 있습니다" else "보드는 다른 대역을 듣는 중입니다")
+            Hint(if (matched && target.cueChannel > 0) "보드가 ${target.cueChannel}번 채널만 듣고 있습니다. 위치를 재는 동안에는 모든 채널을 듣습니다" else if (matched) "보드가 이 대역을 듣고 있습니다" else "보드는 다른 대역을 듣는 중입니다")
         }
         if (!matched) SideButton("맞추기", { onBand(cue.band) }, enabled = enabled)
     }
@@ -146,14 +149,14 @@ private fun CueNotice(cue: BoardCue, current: BoardBand, enabled: Boolean, onBan
 @Composable
 private fun Bands(band: BoardBand, enabled: Boolean, onBand: (BoardBand) -> Unit) {
     SectionTitle("감지할 대역")
-    if (!enabled) Hint("위치를 재는 동안에는 바꿀 수 없습니다", Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 4.dp))
+    if (!enabled) Hint("재거나 등록하는 동안에는 바꿀 수 없습니다", Modifier.padding(start = EdgePadding, end = EdgePadding, bottom = 4.dp))
     for (one in BoardBand.entries) {
         val on = one == band
         LineRow(Modifier.selectable(on, enabled, Role.RadioButton) { if (!on) onBand(one) }.background(if (on) Cell else Night)) {
             RadioDot(on)
             Column(Modifier.weight(1f)) {
-                Text(if (one == BoardBand.BLE) "블루투스 (BLE)" else "2.4GHz 핫스팟", style = MaterialTheme.typography.titleMedium)
-                Hint(if (one == BoardBand.BLE) "주소가 저절로 바뀌는 기기가 많습니다. 신호를 내지 않는 이어폰은 잡히지 않습니다" else "학교 와이파이는 뺍니다. 5GHz로 켠 핫스팟은 잡히지 않습니다")
+                Text(if (one == BoardBand.BLE) "블루투스 (BLE)" else "2.4GHz Wi-Fi · 핫스팟", style = MaterialTheme.typography.titleMedium)
+                Hint(if (one == BoardBand.BLE) "주소가 저절로 바뀌는 기기가 많습니다. 신호를 내지 않는 이어폰은 잡히지 않습니다" else "이름과 상관없이 등록하지 않은 신호를 모두 듣습니다. 5GHz로 켠 핫스팟은 잡히지 않습니다")
             }
         }
     }
@@ -191,13 +194,28 @@ private fun Followed(panel: BoardPanel) {
     }
 }
 
+/** 찾는 것은 등록하지 않은 신호다. 원래 있던 공유기를 먼저 등록해야 새로 켜진 것이 드러난다. */
 @Composable
-private fun Skips(ble: Boolean, enabled: Boolean, onSkip: (Boolean) -> Unit) {
-    SectionTitle("원래 있던 기기 빼기")
-    Hint((if (ble) "이 휴대폰도 블루투스 신호를 냅니다. " else "") + "찾을 기기를 멀리 둔 채 누르세요. 뺀 기기는 위치도 찾지 않습니다" + if (ble) ". 주소가 바뀌는 기기는 15분쯤 뒤 다시 잡힐 수 있습니다" else "", Modifier.padding(horizontal = EdgePadding))
+private fun Register(panel: BoardPanel) {
+    val ble = panel.target.band == BoardBand.BLE
+    val count = panel.registered
+    SectionTitle(if (count > 0) "등록해서 뺀 기기 ${count}대" else if (ble) "원래 있던 기기 등록" else "주변 공유기 등록")
+    Hint(
+        when {
+            panel.registering -> "10초 동안 들리는 것을 모두 등록합니다. 찾을 기기는 꺼 두세요"
+            ble -> "이 휴대폰도 블루투스 신호를 냅니다. 찾을 기기를 끄고 누르세요. 주소가 바뀌는 기기는 15분쯤 뒤 다시 잡힐 수 있습니다"
+            count > 0 -> "등록한 것은 경보와 위치 찾기에서 뺍니다. 다른 자리에서 한 번 더 누르면 더해집니다"
+            else -> "시험 전에 찾을 기기를 끄고 누르세요. 등록하지 않으면 학교 와이파이에도 경보가 울립니다"
+        },
+        Modifier.padding(horizontal = EdgePadding),
+        if (panel.registering) Bright else Dim,
+    )
     Row(Modifier.padding(horizontal = EdgePadding, vertical = 10.dp), Arrangement.spacedBy(10.dp)) {
-        SideButton("지금 들리는 기기 빼기", { onSkip(true) }, Modifier.weight(2f), enabled)
-        SideButton("되돌리기", { onSkip(false) }, Modifier.weight(1f), enabled)
+        val listening = panel.state is BoardState.Hearing || panel.state is BoardState.Searching
+        val word = if (panel.registering) "듣는 중" else if (count > 0) "더 등록하기" else "지금 들리는 것 등록"
+        if (count > 0) SideButton(word, { panel.skipNearby(true) }, Modifier.weight(2f), !panel.busy && listening)
+        else MainButton(word, { panel.skipNearby(true) }, Modifier.weight(2f), !panel.busy && listening)
+        SideButton("모두 지우기", { panel.skipNearby(false) }, Modifier.weight(1f), !panel.busy && listening)
     }
 }
 
@@ -267,7 +285,7 @@ private fun BoardState.title(following: Boolean) = when (this) {
     BoardState.Silent -> "보드의 응답을 기다리는 중"
     BoardState.Outdated -> "보드의 펌웨어가 예전 것입니다"
     is BoardState.Failed -> "보드와 연결하지 못했습니다"
-    is BoardState.Searching -> if (following) "추적하는 기기를 찾는 중" else if (leftOut > 0) "학교 와이파이 말고는 아직 없습니다" else "아직 들리는 기기가 없습니다"
+    is BoardState.Searching -> if (following) "추적하는 기기를 찾는 중" else if (leftOut > 0) "등록한 것 말고는 아직 없습니다" else "아직 들리는 기기가 없습니다"
     is BoardState.Hearing -> if (now == null) "신호가 끊겼습니다" else "감시 중"
 }
 

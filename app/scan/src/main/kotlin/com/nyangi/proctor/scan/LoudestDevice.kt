@@ -4,11 +4,11 @@ package com.nyangi.proctor.scan
 private const val RECENT_MS = 2_000L
 private const val REARM_DB = 4
 
-/** 이름은 8초쯤마다 온다. 이만큼 들어도 이름이 없으면 이름을 숨긴 기기로 본다. */
-private const val NAME_WAIT_MS = 10_000L
+/** 이름은 처음 들릴 때 거의 함께 온다. 이만큼 들어도 이름이 없으면 이름을 내지 않는 신호로 보고 바로 감시한다. */
+private const val NAME_WAIT_MS = 2_000L
 
 /**
- * 이름으로 거르고 남은 기기 가운데 가장 센 것으로 경보를 낸다. 보드는 이름을 가리지 않아 학교 공유기에도 경보를 낸다.
+ * 이름으로 거르고 남은 기기 가운데 가장 센 것으로 경보를 낸다. 보드는 등록한 주소만 빼므로, 등록할 때 안 들리던 학교 공유기에는 경보를 낸다.
  */
 internal class LoudestDevice(private val ignored: (name: String) -> Boolean) {
     private val recent = HashMap<String, List<BoardSighting>>()

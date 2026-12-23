@@ -105,7 +105,7 @@ internal val BoardBand.limit
         BoardBand.BLE -> "연결된 채 광고를 끈 이어폰은 이 장비로 찾을 수 없습니다. 안 들려도 없다는 뜻은 아닙니다"
     }
 
-internal val BoardBand.goal get() = if (this == BoardBand.BLE) "블루투스 신호를 찾습니다" else "2.4GHz 핫스팟을 찾습니다"
+internal val BoardBand.goal get() = if (this == BoardBand.BLE) "블루투스 신호를 찾습니다" else "등록하지 않은 2.4GHz 신호를 찾습니다"
 
 /** 무엇을 왜 듣는지. 감독관이 손으로 바꿨으면 경고에 맞췄다고 하지 않는다. */
 internal fun SurveyState.reason() = when {

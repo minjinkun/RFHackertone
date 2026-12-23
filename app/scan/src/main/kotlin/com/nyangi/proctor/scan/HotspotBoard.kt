@@ -68,7 +68,7 @@ sealed interface BoardState {
     data object Outdated : BoardState
 
     /** 들리는 기기가 없다. 기기가 없다는 뜻은 아니다. */
-    data class Searching(val band: BoardBand = BoardBand.HOTSPOT, /** 들리지만 뺀 기기의 수. 이름이 아직 오지 않은 것도 센다. */ val leftOut: Int = 0) : BoardState
+    data class Searching(val band: BoardBand = BoardBand.HOTSPOT, /** 등록해서 뺀 기기의 수. 이름이 아직 오지 않은 것도 센다. */ val leftOut: Int = 0) : BoardState
 
     /** 지금 가장 세게 들리는 기기. [BoardTarget.focus]를 정했으면 그 기기다. 폰이 잰 세기와 기준이 달라 위치 계산에 섞지 않는다. */
     data class Hearing(
@@ -86,10 +86,14 @@ sealed interface BoardState {
 
 private val boardId = Regex("[0-9a-f]{12}")
 
-/** 이 세기 이상이면 경보를 내는 기준(dBm)과 들을 대역. [focus]가 있으면 그 기기만 훨씬 자주 듣는다. */
-data class BoardTarget(val alertDbm: Int, val band: BoardBand = BoardBand.HOTSPOT, val focus: String? = null) {
+/**
+ * 이 세기 이상이면 경보를 내는 기준(dBm)과 들을 대역. [focus]가 있으면 그 기기만 훨씬 자주 듣는다.
+ * [cueChannel]은 HackRF가 지목한 Wi-Fi 채널이다. 0이면 1~13번을 모두 돌고, 아니면 그 채널만 듣는다.
+ */
+data class BoardTarget(val alertDbm: Int, val band: BoardBand = BoardBand.HOTSPOT, val focus: String? = null, val cueChannel: Int = 0) {
     init {
         require(alertDbm in -100..-1) { "경보 기준은 -100~-1dBm" }
+        require(cueChannel in 0..13) { "추천 채널은 0~13" }
         require(focus == null || boardId.matches(focus)) { "보드가 알려 준 기기가 아님" }
     }
 }
@@ -150,6 +154,11 @@ class HotspotBoard internal constructor(
     /** 기기가 알린 이름. 약 8초마다 오고, 이름을 숨긴 기기는 없다. */
     val names: StateFlow<Map<String, String>> = _names.asStateFlow()
 
+    private val _registered = MutableStateFlow(0)
+
+    /** 보드에 등록해 빼고 있는 기기의 수. 펌웨어 5부터는 대역마다 꺼져도 남는다. */
+    val registered: StateFlow<Int> = _registered.asStateFlow()
+
     /** 언제든 바꿀 수 있다. 보드가 다시 켜져도 이 값을 다시 보낸다. */
     @Volatile
     var target: BoardTarget = target
@@ -157,7 +166,7 @@ class HotspotBoard internal constructor(
     @Volatile
     private var skipping: String? = null
 
-    /** 지금 들리는 기기를 뺀다. false면 뺀 것을 모두 되돌린다. 주소를 바꾸는 기기는 15분쯤 뒤 다시 들린다. */
+    /** 10초 안에 들린 기기를 등록해 뺀다. 여러 번 부르면 더해진다. false면 등록한 것을 모두 지운다. 주소를 바꾸는 기기는 15분쯤 뒤 다시 들린다. */
     fun skipNearby(skip: Boolean = true) {
         skipping = if (skip) "X\n" else "Y\n"
     }
@@ -192,6 +201,7 @@ class HotspotBoard internal constructor(
 
     private suspend fun talk(port: BoardPort) {
         _state.value = BoardState.Silent
+        _registered.value = 0
         val buffer = ByteArray(4096)
         val lines = LineReader()
         var heardAt = now()
@@ -224,7 +234,9 @@ class HotspotBoard internal constructor(
                         loudest?.add(it)
                         if (it.isNotEmpty()) _seen.emit(it)
                     }
+                    one.skipped?.let { _registered.value = it }
                     val state = one.state()?.let { if (loudest != null && want.band == BoardBand.HOTSPOT && want.focus == null) loudest.state(heardAt - late, want.alertDbm, _names.value) else it }
+                        ?.let { if (it is BoardState.Searching) it.copy(leftOut = it.leftOut + _registered.value) else it }
                     state?.let {
                         if (it is BoardState.Hearing && it.alarm != (_state.value as? BoardState.Hearing)?.alarm) onAlarm(it.alarm, late)
                         _state.value = if (it is BoardState.Hearing) it.copy(lateMs = late) else it
@@ -235,7 +247,7 @@ class HotspotBoard internal constructor(
             val agrees = said.lastOrNull { it.limit != null }?.agreesWith(want) ?: true
             if (want != sent || (!agrees && now() - sentAt > RESEND_MS)) {
                 // 빈 S는 예전 앱이 남긴 이름을 지운다. 이름이 있으면 보드가 목록을 보내지 않는다.
-                port.write("T${want.alertDbm}\nS\nF${want.focus.orEmpty()}\n${want.band.command}\n".toByteArray())
+                port.write("T${want.alertDbm}\nS\nF${want.focus.orEmpty()}\nC${want.cueChannel}\n${want.band.command}\n".toByteArray())
                 sent = want
                 sentAt = now()
             }
@@ -297,6 +309,10 @@ internal data class BoardMessage(
     val seen: List<JsonArray> = emptyList(),
     val names: Map<String, String> = emptyMap(),
     val fw: Int? = null,
+    /** 등록해서 빼고 있는 기기의 수. */
+    val skipped: Int? = null,
+    /** HackRF가 지목해 머무는 채널. 펌웨어 4의 예전 것은 알리지 않고, 받아도 따르지 않는다. */
+    val cue: Int? = null,
 ) {
     /** 목록과 이름에는 버전이 없다. 상태는 늘 버전을 함께 보낸다. */
     val isOutdated get() = (state == "ok" || state == "searching") && (fw ?: 0) < LISTS_ALL
@@ -325,7 +341,7 @@ internal data class BoardMessage(
     }
 
     fun agreesWith(target: BoardTarget) =
-        band() == target.band && limit == target.alertDbm && focus.orEmpty() == target.focus.orEmpty() && ssid.isNullOrEmpty()
+        band() == target.band && limit == target.alertDbm && focus.orEmpty() == target.focus.orEmpty() && (cue == null || cue == target.cueChannel) && ssid.isNullOrEmpty()
 }
 
 private val boardJson = Json { ignoreUnknownKeys = true }

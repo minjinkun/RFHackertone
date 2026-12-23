@@ -39,6 +39,8 @@ class HotspotBoardTest {
     private var clock = 0
     private var said = 0
     private var counting = true
+    private var cue: Int? = null
+    private var registered: Int? = null
     private var ignored: ((String) -> Boolean)? = null
 
     private val usb = object : BoardUsb {
@@ -52,7 +54,7 @@ class HotspotBoardTest {
                     if (!plugged) throw IOException("보드가 빠짐")
                     if (!talking) return 0
                     val now = rssi
-                    val settings = """"fw":${if (old) 3 else 4},"band":"$band","ssid":"$ssid","focus":"$focus","limit":$limit"""
+                    val settings = """"fw":${if (old) 3 else 4},"band":"$band","ssid":"$ssid","focus":"$focus","limit":$limit${cue?.let { ""","cue":$it""" }.orEmpty()}${registered?.let { ""","skipped":$it""" }.orEmpty()}"""
                     said++
                     val t = if (clock > 0) ""","t":${clock * said}""" else ""
                     val line = when {
@@ -62,7 +64,7 @@ class HotspotBoardTest {
                             """{"state":"names","band":"$band","names":{"$A":"예시 핫스팟"}}""",
                             """{"state":"seen","band":"$band"$t,"seen":[["$A",$now,6,40],["$B",-81,0,300],["엉뚱한 것",-1,1,1],["$B",null,1,1]]}""",
                         ).joinToString("\r\n")
-                        else -> """{"state":"ok","rssi":$now,"ago":80,"ch":6,"alarm":${now >= limit}$t,"id":"$A","name":"","devices":3,"skipped":0,$settings}"""
+                        else -> """{"state":"ok","rssi":$now,"ago":80,"ch":6,"alarm":${now >= limit}$t,"id":"$A","name":"","devices":3,$settings}"""
                     }
                     val bytes = (line + "\r\n").toByteArray()
                     bytes.copyInto(into)
@@ -77,6 +79,7 @@ class HotspotBoardTest {
                         if (command.startsWith("T")) limit = command.drop(1).toInt()
                         if (command.startsWith("B") && !old) band = if (command == "B1") "ble" else "wifi"
                         if (command.startsWith("S") && !stubborn) ssid = command.drop(1)
+                        if (command.startsWith("C") && cue != null) cue = command.drop(1).toInt()
                         if (command.startsWith("F")) focus = command.drop(1)
                     }
                 }
@@ -129,7 +132,7 @@ class HotspotBoardTest {
     @Test
     fun sendsSettingsOnceWhenTheBoardAgrees() {
         val (_, seen) = board(100, BoardTarget(-35))
-        assertEquals(listOf("T-35\nS\nF\nB0\n"), written)
+        assertEquals(listOf("T-35\nS\nF\nC0\nB0\n"), written)
         assertEquals(strongest.copy(alertDbm = -35, alarm = false), seen.last())
     }
 
@@ -158,7 +161,7 @@ class HotspotBoardTest {
             if (n == 10) { heard.clear(); board.target = BoardTarget(-60, focus = B) }
             if (n == 20) counting = false
         }
-        assertEquals("T-60\nS\nF$B\nB0\n", written.last())
+        assertEquals("T-60\nS\nF$B\nC0\nB0\n", written.last())
         assertEquals(B, (seen.last() as BoardState.Hearing).id)
         assertEquals("예시", board.names.value[B])
         // 새로 들은 것이 없으면 같은 값을 되풀이해 보낸다.
@@ -202,8 +205,8 @@ class HotspotBoardTest {
         // 이름이 아직 오지 않은 기기에는 바로 울리지 않고, 끝내 없으면 이름을 숨긴 것으로 보고 울린다.
         heard("hidden", -20, 9000, 9400)
         assertEquals(BoardState.Searching(leftOut = 1), loudest.state(9500, -35, names))
-        heard("hidden", -20, 19000, 19400)
-        assertTrue((loudest.state(19500, -35, names) as BoardState.Hearing).alarm)
+        heard("hidden", -20, 11200, 11500)
+        assertTrue((loudest.state(11600, -35, names) as BoardState.Hearing).alarm)
     }
 
     /** 보드가 고른 기기 대신 앱이 이름으로 걸러 고른다. 하나만 추적할 때는 고른 것이므로 거르지 않는다. */
@@ -212,6 +215,30 @@ class HotspotBoardTest {
         ignored = { it == "예시 핫스팟" }
         assertEquals(BoardState.Searching(leftOut = 2), board(12).second.last())
         assertEquals(A, (board(12, BoardTarget(-50, focus = A)).second.last() as BoardState.Hearing).id)
+    }
+
+    @Test
+    fun staysOnTheChannelHackRfPointsAt() {
+        cue = 0
+        board(20, BoardTarget(-50, cueChannel = 6)) { n, board -> if (n == 12) board.target = board.target.copy(cueChannel = 0) }
+        assertEquals(listOf("T-50\nS\nF\nC6\nB0\n", "T-50\nS\nF\nC0\nB0\n"), written)
+        assertEquals(0, cue)
+        // 채널을 알리지 않는 펌웨어 4에는 되풀이해 보내지 않는다.
+        cue = null
+        written.clear()
+        board(60, BoardTarget(-50, cueChannel = 6))
+        assertEquals(1, written.size)
+        assertThrows(IllegalArgumentException::class.java) { BoardTarget(-35, cueChannel = 14) }
+    }
+
+    /** 등록한 것뿐이라 조용한 것은 보드가 못 듣는 것과 다르다. */
+    @Test
+    fun tellsHowManyAreRegistered() {
+        rssi = null
+        registered = 87
+        val (board, seen) = board(5)
+        assertEquals(87, board.registered.value)
+        assertEquals(BoardState.Searching(leftOut = 87), seen.last())
     }
 
     @Test
