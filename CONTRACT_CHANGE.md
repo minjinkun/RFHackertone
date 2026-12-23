@@ -17,7 +17,7 @@ UTF-8 JSONL 한 줄은 센서 하나·대역 하나·시간 창 하나다. 아�
 | `timestamp`, `window_seconds` | 관측 시각을 UTC ISO 8601로 변환한다. C는 창 시작 기준으로 2초 폭·1초 이동을 사용한다. 관측 시각순으로 정렬한다. 동일 세션·센서·대역 이름·시각의 중복은 ID를 바꿔도 거절된다. |
 | `band.name`, `band.start_mhz`, `band.end_mhz` | 설정한 대역의 이름과 MHz 경계를 기록한다. Wi-Fi AP의 중심 주파수는 대역 양 끝값이 아니다. BLE 명목 대역은 관측 유형과 함께 합의한다. 학습·추론의 센서, 대역 이름, 경계와 창 폭이 일치해야 한다. |
 | `collection.session_id`, `collection.scenario` | 수집 회차 ID와 실험 조건을 기록한다. `scenario` 키는 필수이며 값은 문자열 또는 `null`이다. |
-| `collection.phase`, `collection.ground_truth` | 승인된 기준은 `BASELINE_EMPTY` 또는 `BASELINE_PRE_EXAM`과 `NORMAL`, 정상 검증은 `VALIDATION_NORMAL`과 `NORMAL`, 통제 송신은 `INJECTED_ANOMALY`와 `ANOMALY`로 보낸다. 실시간 미판정은 `LIVE`와 `UNKNOWN`이다. 이 값들은 특징으로 학습하지 않는다. |
+| `collection.phase`, `collection.ground_truth` | 승인된 기준은 `BASELINE_EMPTY` 또는 `BASELINE_PRE_EXAM`과 `NORMAL`, 정상 검증은 `VALIDATION_NORMAL`과 `NORMAL`, 통제 송신은 `INJECTED_ANOMALY`와 `ANOMALY`로 보낸다. 미확정 구간은 저장 전에 제외한다. 이 값들은 특징으로 학습하지 않는다. |
 
 ## 2. A의 필수 특징 9개
 
@@ -42,8 +42,8 @@ UTF-8 JSONL 한 줄은 센서 하나·대역 하나·시간 창 하나다. 아�
 | 구간 | 경로 및 책임 |
 |---|---|
 | C 원본 | 공개 측정 파일은 Git 외부 캐시에 보관한다. B에는 출처 URL, SHA-256, 센서 정보와 전처리 설정을 남긴다. 폰 실험의 임시 기기 키와 광고 내용은 업로드하지 않는다. |
-| C → B 학습 저장 | B와 같은 컴퓨터에서 `/internal/v1/training` 아래 `PUT /sessions`, `PUT /sensors`, `POST /windows` 순으로 요청한다. 실측 출처는 `REAL`이다. 시험실 정답이 없는 공개 로그는 `LIVE/UNKNOWN`으로 보관한다. |
-| B → A 재생 | `POST /datasets`에 정확한 세션 목록과 `REAL`, `LIVE`, `UNKNOWN` 필터를 준다. `GET /datasets/{name}/{version}/export` 해시를 확인하고 A의 로더로 원래 행과 대조한다. 기본 학습 필터에는 미확인 행이 들어가지 않는다. |
+| C → B 학습 저장 | B와 같은 컴퓨터에서 `/internal/v1/training` 아래 `PUT /sessions`, `PUT /sensors`, `POST /windows` 순으로 요청한다. 실측 출처는 `REAL`이다. 검토 전 파일은 C의 비공개 측정 캐시에만 둔다. |
+| B → A 재생 | `POST /datasets`에 정확한 세션 목록과 `REAL`, `NORMAL`·`ANOMALY` 필터를 준다. `GET /datasets/{name}/{version}/export` 해시를 확인하고 A의 로더로 원래 행과 대조한다. 기본 학습 필터에는 미확인 행이 들어가지 않는다. |
 | C → A | [A의 파일 입력](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/docs/MODEL_DESIGN.md#L5-L23)은 개발용 `data/dev.jsonl`, 이후 별도 최종 평가용 `data/test.jsonl`, 단일 세션 재생용 `data/replay.jsonl`을 예로 든다. 경로는 CLI 인자로 지정한다. 승인된 특징만 전달한다. `pooled`는 센서·대역마다 수집한 정상 기준 단계들을 함께 쓰는 학습 옵션이다. |
 | C → A 실시간 | [`rf-model send <모델파일> -`](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/src/rfhackertone/model/cli.py#L93-L126)는 시간순 JSONL을 표준 입력으로 읽는다. 파일·표준 입력 모두 실행당 한 세션만 허용한다. 같은 시각의 센서는 연달아 쓴다. 폰에서 A 프로세스로 전달하는 전송 수단은 별도 합의가 필요하다. |
 | A → B | [`rf-model send`](https://github.com/minjinkun/RFHackertone/blob/fa1feb4/src/rfhackertone/model/delivery.py#L50-L132)는 B의 `RF_EVENT_SOURCE=model`을 확인하고 `PUT /internal/v1/session`으로 세션을 등록한다. 점수는 `POST /internal/v1/predictions`, 이벤트는 `POST /internal/v1/messages`로 보낸다. `--end-session`이면 마지막 이벤트를 닫고 세션을 종료한다. |
@@ -89,4 +89,12 @@ BLE 승인 전에도 스펙트럼 1.0의 공개 실측 재생과 저장은 가�
 - C와 A가 로컬 재생에서 쓰는 값은 `profile`, 일회성 정수 `stream`, 마지막 1초 구간 번호 `second`, `values`다. `values`는 `median2, count2, iqr2, max2, median8, count8, iqr8, max8`만 받는다. 신호 세기는 dBm, 범위는 dB, 건수는 정수다. BLE 식별값과 위치·허용 정답은 모델에 보내지 않는다.
 - B의 `rooms`를 읽기 전용으로 사용한다. BLE는 별도 학습 DB와 별도 모델에서 검증하며 기존 B 스펙트럼 수집 API, 대시보드와 상태 머신에 전달하지 않는다.
 - D가 방의 실측 벽 경계와 등록 상태를 채우고 E가 추정 위치를 해당 송신원·좌표계·시간에 귀속하는 절차가 필요하다. 운영 중인 이벤트에 붙는 E 위치 응답만으로 최초 모델 입력 전에 이 관계가 성립하지는 않는다.
-- 기존 1.0·4절 제안과 자동 변환하지 않는다. 공유 계약으로 승격하려면 C의 필터 검사, A의 재생 결과 일치 검사, B의 독립 입력 검증, D/E의 미등록·오래된 위치·교실 변경 보류를 함께 확인한다.
+- 기존 1.0·4절 제안과 자동 변환하지 않는다. 공유 계약으로 승격하려면 C의 필터 검사, A의 재생 결과 일치 검사, B의 독립 입력 검증, D/E의 미등록·오래된 위치·교실 변경 시 입력 제외를 함께 확인한다.
+
+## 6. ADALM-PLUTO와 감독관 폰의 실험 입력
+
+[실측 자료와 검증 절차](preprocessing/activity/README.md)는 별도 연구용이다. 보정 전 IQ는 상대 전력만 알 수 있다. 기존 1.0에서 요구하는 절대 전력과 잡음 바닥을 임의로 채우면 학습 데이터의 단위가 깨진다.
+
+- C가 1.92 MS/s의 2초 구간에서 계산한 스펙트럼·시간 특징 7개와 감독관 폰의 선택적 상태 관측을 분리한다. 공개 PLUTO 자료는 원자료가 6 ms 스펙트로그램이므로 5장마다 10개 특징을 추출한다. 두 입력은 변환 호환되지 않는다.
+- C와 A의 실험용 판정은 `NORMAL`과 `ANOMALY` 두 개다. 등록·시간·위치 검사에서 제외된 자료는 모델 호출, JSONL, 학습 DB, 지표에 들어가지 않는다. 기존 B·D 상태와 이벤트 형식은 유지한다.
+- B에 새 형식을 연결하려면 별도 프로필과 단위, 수신기 보정, 표본 누락 규칙을 합의하고 각 형식의 잘못된 입력 거부 및 Java·Python의 판정 일치를 검사한다. 그 전에는 오프라인 SQLite를 사용한다.

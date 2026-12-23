@@ -66,7 +66,7 @@ def spatial(bounds, x, y, major, minor, angle, margin=0.5):
         and -180 <= angle <= 180
         and margin >= 0
     ):
-        return "HOLD_GEOMETRY"
+        return "DROP_GEOMETRY"
     c, s = math.cos(math.radians(angle)), math.sin(math.radians(angle))
     dx = math.hypot(major * c, minor * s) / 2 + margin
     dy = math.hypot(major * s, minor * c) / 2 + margin
@@ -74,7 +74,7 @@ def spatial(bounds, x, y, major, minor, angle, margin=0.5):
         return "DROP_OUTSIDE"
     if left < x - dx and x + dx < right and bottom < y - dy and y + dy < top:
         return "KEEP"
-    return "HOLD_BOUNDARY"
+    return "DROP_BOUNDARY"
 
 
 def bound_to(room, policy):
@@ -99,7 +99,7 @@ def bound_to(room, policy):
 def location(policy, obs):
     fix = obs.get("estimate")
     if not fix:
-        return "HOLD_LOCATION"
+        return "DROP_LOCATION"
     # The E payload lacks floor/frame and beacon linkage. Require local, explicit bindings.
     if (
         obs.get("source_bound") is not True
@@ -113,7 +113,7 @@ def location(policy, obs):
             for k in ("session_id", "event_id", "track_id")
         )
     ):
-        return "HOLD_BINDING"
+        return "DROP_BINDING"
     sensors = fix["contributing_sensor_ids"]
     if (
         fix["schema_version"] != "1.0"
@@ -126,16 +126,16 @@ def location(policy, obs):
         or not all(isinstance(s, str) and s for s in sensors)
         or len(set(sensors)) < 3
     ):
-        return "HOLD_LOCATION"
+        return "DROP_LOCATION"
     measured = datetime.fromisoformat(fix["timestamp"])
     if (
         measured.tzinfo is None
         or not 0 <= obs["time_ms"] - round(measured.timestamp() * 1000) <= 2000
     ):
-        return "HOLD_STALE"
+        return "DROP_STALE"
     point, ellipse = fix["position"], fix["uncertainty"]
     if ellipse["confidence"] != 0.95:
-        return "HOLD_LOCATION"
+        return "DROP_LOCATION"
     return spatial(
         policy["walls_m"],
         point["x_m"],
@@ -150,7 +150,7 @@ def decide(room, policy, obs):
     """Private local records only. Missing proof is never evidence of normality."""
     try:
         if not policy or policy.get("verified") is not True:
-            return "HOLD_ENROLLMENT"
+            return "DROP_ENROLLMENT"
         t = obs["time_ms"]
         if (
             not all(type(v) is int for v in (policy["from_ms"], t, policy["until_ms"]))
@@ -162,13 +162,13 @@ def decide(room, policy, obs):
             or room["savedAt"] != policy["savedAt"]
             or obs["savedAt"] != policy["savedAt"]
         ):
-            return "HOLD_SCOPE"
+            return "DROP_SCOPE"
         fixed = policy["fixed"]
         if not isinstance(fixed, list) or not fixed or not all(map(valid_key, fixed)):
-            return "HOLD_ENROLLMENT"
+            return "DROP_ENROLLMENT"
         key = obs.get("key")
         if not valid_key(key):
-            return "HOLD_IDENTITY"
+            return "DROP_IDENTITY"
         if key in fixed:
             return "DROP_ATTENDANCE"
         mode = policy.get("attendance")
@@ -179,27 +179,27 @@ def decide(room, policy, obs):
                 or not active
                 or not all(map(valid_key, active))
             ):
-                return "HOLD_ATTENDANCE"
+                return "DROP_ATTENDANCE"
             if key in active:
                 return "DROP_ATTENDANCE"
         elif mode not in ("fixed", "code", "inactive"):
-            return "HOLD_ATTENDANCE"
+            return "DROP_ATTENDANCE"
         # Operator-confirmed fixed infrastructure beyond these walls can be
         # rejected even on a lone phone. Never infer this inventory from RSSI.
         known_outside = policy.get("verified_external_fixed", [])
         if not isinstance(known_outside, list) or not all(
             map(valid_key, known_outside)
         ):
-            return "HOLD_ENROLLMENT"
+            return "DROP_ENROLLMENT"
         if key in known_outside:
             return "DROP_OUTSIDE"
         if not bound_to(room, policy):
-            return "HOLD_GEOMETRY"
+            return "DROP_GEOMETRY"
         if not finite(obs["rssi_dbm"]) or not -127 <= obs["rssi_dbm"] < 0:
-            return "HOLD_SIGNAL"
+            return "DROP_SIGNAL"
         return location(policy, obs)
     except (KeyError, TypeError, ValueError, AttributeError, OverflowError, OSError):
-        return "HOLD_INVALID"
+        return "DROP_INVALID"
 
 
 def screen(room, policy, observations, on_keep):
@@ -212,7 +212,7 @@ def screen(room, policy, observations, on_keep):
             outcome == "KEEP"
             and bindings.setdefault(obs["track_id"], obs["key"]) != obs["key"]
         ):
-            outcome = "HOLD_BINDING"
+            outcome = "DROP_BINDING"
         audit[outcome] += 1
         if outcome == "KEEP":
             on_keep(obs["track_id"], obs["time_ms"], obs["rssi_dbm"])

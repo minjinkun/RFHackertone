@@ -44,7 +44,7 @@ def check(directory, dataset):
         exported = read_jsonl(src, str(dataset), ordered=True)
         count = 0
         for left, right in zip(original, exported, strict=True):
-            if left != right or right.phase != "LIVE" or right.ground_truth != "UNKNOWN":
+            if left != right or right.ground_truth not in ("NORMAL", "ANOMALY"):
                 raise ValueError(f"Record or label mismatch at {left.sample_id}")
             count += 1
     if metadata["summary"]["by_source"] != {"REAL": count} or count != metadata["sample_count"]:

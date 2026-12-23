@@ -6,7 +6,14 @@ import shutil
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+
+
+def open_source(url):
+    headers = {
+        "User-Agent": "RFHackertone/1.0 (academic dataset downloader; https://github.com/minjinkun/RFHackertone)"
+    }
+    return urlopen(Request(url, headers=headers), timeout=180)
 
 
 def digest(path):
@@ -14,8 +21,9 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(root, download=False):
-    manifest = json.loads(Path(__file__).with_name("sources.json").read_text())
+def verify(root, download=False, *, manifest=None):
+    if manifest is None:
+        manifest = json.loads(Path(__file__).with_name("sources.json").read_text())
 
     def fetch(name):
         file = root / name
@@ -26,7 +34,7 @@ def verify(root, download=False):
             for attempt in range(3):
                 try:
                     with (
-                        urlopen(meta["url"], timeout=180) as source,
+                        open_source(meta["url"]) as source,
                         temp.open("wb") as dest,
                     ):
                         shutil.copyfileobj(source, dest)

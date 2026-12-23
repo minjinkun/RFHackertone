@@ -63,8 +63,7 @@ def zone_truth(bounds, xy):
     left, bottom, right, top = bounds
     x, y = xy.T
     inside = (left < x) & (x < right) & (bottom < y) & (y < top)
-    border = (left == x) | (right == x) | (bottom == y) | (top == y)
-    return np.where(border, "UNKNOWN", np.where(inside, "INSIDE_ZONE", "OUTSIDE_ZONE"))
+    return np.where(inside, "ANOMALY", "NORMAL")
 
 
 def victoria(root, out):
@@ -73,6 +72,10 @@ def victoria(root, out):
         for site, bounds in ZONES.items():
             xy, train, n_train = blocks(z, site, "TRAIN")
             target, query, n_test = blocks(z, site, "TEST")
+            left, bottom, right, top = bounds
+            x, y = target.T
+            clear = (left != x) & (right != x) & (bottom != y) & (top != y)
+            target, query = target[clear], query[clear]
             # Exclude exact coordinate reuse between published partitions from fitting.
             held = set(map(tuple, target))
             eligible = np.array([tuple(p) not in held for p in xy])
@@ -83,6 +86,9 @@ def victoria(root, out):
                     for x, y in estimates
                 ]
             )
+            admitted = np.isin(actions, ("KEEP", "DROP_OUTSIDE"))
+            target, query = target[admitted], query[admitted]
+            estimates, actions = estimates[admitted], actions[admitted]
             truth = zone_truth(bounds, target)
             np.savez_compressed(
                 out / f"uvic-{site}.npz",
@@ -101,14 +107,17 @@ def victoria(root, out):
                 "train_blocks": int(eligible.sum()),
                 "overlap_removed": int((~eligible).sum()),
                 "test_blocks": len(target),
-                "test_positions": len(held),
+                "test_positions": len(set(map(tuple, target))),
+                "excluded_blocks": int((~admitted).sum() + (~clear).sum()),
                 "train_p95_m": round(radius, 3),
                 "test_p95_m": round(
                     float(
                         np.quantile(np.linalg.norm(estimates - target, axis=1), 0.95)
                     ),
                     3,
-                ),
+                )
+                if len(target)
+                else None,
                 "by_truth": {
                     str(k): dict(Counter(actions[truth == k].tolist()))
                     for k in np.unique(truth)

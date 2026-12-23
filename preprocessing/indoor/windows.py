@@ -1,4 +1,4 @@
-"""Causal per-source BLE features. Room truth is joined only after extraction."""
+"""Causal per-source BLE features. Reject contradictory room records before computing history."""
 
 import csv
 from collections import defaultdict
@@ -95,17 +95,26 @@ def shib(root, output):
                     gateways[row["gateway"]][second].append(value)
             counts[name] = {"rows": rows, "packets": len(seen)}
             min_time = min(labels)
+            for second, rooms in labels.items():
+                if len(rooms) != 1:
+                    for stream in gateways.values():
+                        stream.pop(second, None)
             for t in sorted(labels):
-                if t - 1 not in labels:
+                if t - 1 not in labels or len(labels[t] | labels[t - 1]) != 1:
                     continue
                 vectors = {r: features(gateways[r], t) for r in ROOMS}
-                truth = labels[t] | labels[t - 1]
                 for r in ROOMS:
-                    x = add_other_receivers(vectors, r)
-                    label = (
-                        ("SAME_ROOM" if r in truth else "OTHER_ROOM")
-                        if len(truth) == 1
-                        else "UNKNOWN"
+                    if vectors[r][0] is None:
+                        continue
+                    label = "ANOMALY" if r in labels[t] else "NORMAL"
+                    writer.writerow(
+                        [
+                            split,
+                            name,
+                            t - min_time,
+                            r,
+                            label,
+                            *add_other_receivers(vectors, r),
+                        ]
                     )
-                    writer.writerow([split, name, t - min_time, r, label, *x])
     return counts

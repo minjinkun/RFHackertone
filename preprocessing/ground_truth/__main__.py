@@ -14,15 +14,13 @@ from .labels import CAPTURE, CUTOFFS, MIN_COVERAGE, MIN_SPAN, US, classify, revi
 from .output import CREDIT, SCENARIO, package, publish
 
 POLICY = "logatec-persistent-v1"
-# A uses 20 s between peaks, 2 s to pair edges and 11 previous LSTM steps.
-HISTORY_SECONDS = 20 + 2 + 11
 
 
 def load_source(public, clips):
     directory = public / CAPTURE.session_id
     manifest = json.loads((directory / "manifest.json").read_text(encoding="utf-8"))
     session, quality = manifest["session"], manifest["quality"]
-    path = directory / "windows.jsonl"
+    path = directory / "measurements.jsonl"
     if not (
         session["session_id"] == CAPTURE.session_id
         and session["source"] == "REAL"
@@ -52,7 +50,7 @@ def load_source(public, clips):
                 and row["window_seconds"] == 2
                 and row["collection"]["session_id"] == CAPTURE.session_id
                 and row["collection"]["phase"] == "LIVE"
-                and row["collection"]["ground_truth"] == "UNKNOWN"
+                and "ground_truth" not in row["collection"]
             ):
                 raise ValueError(f"Invalid replay row {row['sample_id']}")
             previous = s
@@ -66,8 +64,8 @@ def load_source(public, clips):
 def role(clip, truth, mixed):
     # A tunes only on normal records. Keep the entire review out of the background
     # pool if it also supplies any positive example to candidate selection.
-    if truth == "UNKNOWN":
-        return "excluded"
+    if truth not in ("NORMAL", "ANOMALY"):
+        raise ValueError("binary labels only")
     start, end = clip
     if any(start < hour * 3600 * US <= end for hour in (3, 10, 20)):
         return "crosses_split"
@@ -82,12 +80,16 @@ def role(clip, truth, mixed):
 
 
 def label(rows, reviewed, clips):
-    decisions = {s: classify(reviewed[s], clips[reviewed[s]], s) for s in rows}
+    decisions = {
+        s: verdict
+        for s in rows
+        if (verdict := classify(reviewed[s], clips[reviewed[s]], s)) is not None
+    }
     mixed = {reviewed[s] for s, (truth, _, _) in decisions.items() if truth == "ANOMALY"}
     selected, evidence = {}, []
-    for s, row in rows.items():
+    for s, (truth, reason, refs) in decisions.items():
+        row = rows[s]
         clip = reviewed[s]
-        truth, reason, refs = decisions[s]
         group = role(clip, truth, clip in mixed)
         evidence.append(
             {
@@ -101,7 +103,7 @@ def label(rows, reviewed, clips):
                 "role": group,
             }
         )
-        if group in {"excluded", "held_back", "crosses_split"}:
+        if group in {"held_back", "crosses_split"}:
             continue
         phase = "BASELINE_PRE_EXAM" if group == "baseline" else "VALIDATION_NORMAL"
         if truth == "ANOMALY":
@@ -123,47 +125,16 @@ def label(rows, reviewed, clips):
     return selected, evidence
 
 
-def write_context(public, out, evidence, selected):
-    """Blind replay. Include real history for A’s LSTM and repeated-burst rule."""
-    from rfhackertone.model.dataset import load_jsonl
-
-    by_second = {}
-    for r in evidence:
-        group = r["role"]
-        if group not in {"validation", "test"}:
-            continue
-        first = (r["review_start_us"] + US - 1) // US
-        stop = r["review_end_us"] // US - 1
-        for s in range(first - HISTORY_SECONDS, stop):
-            if by_second.setdefault(s, group) != group:
-                raise ValueError("Context crosses the validation/test boundary")
-    data = {"validation": [], "test": []}
-    with (public / CAPTURE.session_id / "windows.jsonl").open(encoding="utf-8") as source:
-        for line in source:
-            row = json.loads(line)
-            s = int(row["sample_id"].rsplit("-", 1)[1])
-            if s not in by_second:
-                continue
-            group = by_second[s]
-            if s in selected and selected[s]["collection"]["session_id"] != f"{POLICY}-{group}":
-                raise ValueError("Context includes a different split")
-            row["sample_id"] = f"{POLICY}-{s:05}"
-            row["collection"]["session_id"] = f"{POLICY}-{group}-context"
-            data[group].append(encode(row))
+def write_context(out, selected):
+    """Preserve timestamps and gaps. Scoring uses only the nine features."""
     result = {}
-    for group, lines in data.items():
+    for group in ("validation", "test"):
+        rows = [
+            r for r in selected.values() if r["collection"]["session_id"] == f"{POLICY}-{group}"
+        ]
         path = out / f"{group}-context.jsonl"
-        path.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        replay = load_jsonl(path)
-        ids = {r.sample_id for r in replay if r.ground_truth == "UNKNOWN" and r.phase == "LIVE"}
-        expected = {
-            r["sample_id"]
-            for r in selected.values()
-            if r["collection"]["session_id"] == f"{POLICY}-{group}"
-        }
-        if len(ids) != len(replay) or not expected <= ids:
-            raise ValueError(f"Invalid blind replay for {group}")
-        result[group] = {"rows": len(ids), "scored_labels": len(expected), "sha256": digest(path)}
+        path.write_text("".join(encode(row) + "\n" for row in rows), encoding="utf-8")
+        result[group] = {"rows": len(rows), "scored_labels": len(rows), "sha256": digest(path)}
     return result
 
 
@@ -198,14 +169,13 @@ def build(raw, public, out):
         "config": config,
         "reviewed_clips": len(clips),
         "valid_source_windows": manifest["quality"]["accepted"],
-        "outside_full_reviews_unknown": manifest["quality"]["accepted"] - len(rows),
         "reviewed_windows_rejected_by_C": len(reviewed) - len(rows),
         "reviewed_labels": Counter(r["ground_truth"] for r in evidence),
         "roles": Counter(r["role"] for r in evidence),
         "labels_csv_sha256": digest(audit),
         "datasets": files,
-        "context_history_seconds": HISTORY_SECONDS,
-        "blind_context": write_context(public, out, evidence, selected),
+        "context_history_seconds": 0,
+        "replay": write_context(out, selected),
     }
     (out / "manifest.json").write_text(
         json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"

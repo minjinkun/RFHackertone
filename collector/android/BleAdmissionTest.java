@@ -20,17 +20,17 @@ public final class BleAdmissionTest {
         BleAdmission filter = new BleAdmission("s",1,5,true,PHONE,fixed,temp);
         assert filter.check("s",1,apple,null) == DROP_ATTENDANCE;
         assert filter.check("s",4,null,eddy) == DROP_ATTENDANCE;
-        assert filter.check("s",5,null,eddy) == HOLD;
-        assert filter.check("s",4,apple,eddy) == HOLD;
-        assert filter.check("s",4,new byte[12],null) == HOLD;
-        assert filter.check("t",4,apple,null) == HOLD;
+        assert filter.check("s",5,null,eddy) == DROP_INVALID;
+        assert filter.check("s",4,apple,eddy) == DROP_INVALID;
+        assert filter.check("s",4,new byte[12],null) == DROP_INVALID;
+        assert filter.check("t",4,apple,null) == DROP_INVALID;
         apple[21]++;
         assert filter.check("s",2,apple,null) == NEEDS_LOCATION;
         eddy[17]++;
         assert filter.check("s",2,null,eddy) == NEEDS_LOCATION;
-        assert new BleAdmission("s",1,5,false,FIXED,fixed,null).check("s",2,apple,null) == HOLD;
-        assert new BleAdmission("s",1,5,true,PHONE,fixed,null).check("s",2,apple,null) == HOLD;
-        assert new BleAdmission("s",1,5,true,FIXED,null,null).check("s",2,apple,null) == HOLD;
+        assert new BleAdmission("s",1,5,false,FIXED,fixed,null).check("s",2,apple,null) == DROP_INVALID;
+        assert new BleAdmission("s",1,5,true,PHONE,fixed,null).check("s",2,apple,null) == DROP_INVALID;
+        assert new BleAdmission("s",1,5,true,FIXED,null,null).check("s",2,apple,null) == DROP_INVALID;
         System.out.println("BLE format and admission checks passed");
     }
 }

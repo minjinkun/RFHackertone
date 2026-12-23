@@ -22,7 +22,13 @@ def verify(folder):
     )
     try:
         assert conn.execute("pragma integrity_check").fetchone() == ("ok",)
-        assert conn.execute("SELECT COUNT(*) FROM windows").fetchone() == (50140,)
+        assert set(conn.execute("SELECT DISTINCT proxy_label FROM windows")) == {
+            ("NORMAL",),
+            ("ANOMALY",),
+        }
+        assert conn.execute(
+            "SELECT COUNT(*) FROM windows WHERE median2 IS NULL"
+        ).fetchone() == (0,)
         assert conn.execute(
             "SELECT COUNT(*) FROM observed WHERE split='test'"
         ).fetchone() == (12364,)
