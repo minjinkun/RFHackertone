@@ -4,13 +4,15 @@
 
 | 입력과 모델 | 검증 ROC-AUC | 평가 ROC-AUC | 평가 평균 정밀도 | 분리 재생 시 탐지 |
 |---|---:|---:|---:|---:|
-| 기존 고정 기준과 LSTM | 0.661 | 0.517 | 0.204 | 0/6 |
-| 주파수별 기준과 재학습한 LSTM | 0.690 | 0.619 | 0.235 | 0/6 |
+| 기존 고정 기준과 LSTM | 0.671 | 0.528 | 0.208 | 0/6 |
+| 주파수별 기준과 재학습한 LSTM | 0.725 | 0.640 | 0.243 | 0/6 |
 | 주파수별 기준과 지속성 모델 | 0.922 | 0.851 | 0.477 | 1/6 |
 
-[ROC 곡선](roc.html)을 내려받아 브라우저로 열면 점수 기준에 따른 창별 탐지율과 오탐률을 확인할 수 있다. [전체 결과](comparison.json)에는 창별 점수와 경고 집계를 구분했다. ROC-AUC와 평균 정밀도는 이력을 포함해 먼저 재생하고 정답이 있는 검증 490개와 평가 251개 창만 채점한 값이다. 최종 평가는 정상 208개, 이상 43개다. 43개 중 24개는 한 사건에 속한다. 1초 간격으로 겹치는 창을 독립 시행으로 해석하지 않는다.
+[ROC 곡선](roc.html)을 내려받아 브라우저로 열면 점수 기준에 따른 창별 탐지율과 오탐률을 확인할 수 있다. [전체 결과](comparison.json)에는 창별 점수와 경고 집계를 구분했다. ROC-AUC와 평균 정밀도는 정답이 있는 검증 490개와 평가 251개 창만 채점한 값이다. 최종 평가는 정상 208개, 이상 43개다. 43개 중 24개는 한 사건에 속한다. 1초 간격으로 겹치는 창을 독립 시행으로 해석하지 않는다.
 
-**경고 성능은 아직 낮다.** A의 `assess`는 각 이상 사건과 정상을 따로 재생한다. 이 기준으로 검증에서 22건 중 10건, 평가에서 6건 중 1건을 탐지했다. 평가의 정상 구간만 재생하면 오경고가 0건이다. 직전 이력과 미판정 창까지 포함한 1,031개 창을 순서대로 재생하면 ALERT가 시작된 지점은 이상 1건, 정상 1건, 미판정 6건이다. 미판정 경고의 정오를 확정하지 않았다. 이 차이 때문에 실제 운영에서의 시간당 오경고율을 주장할 수 없다.
+**2초 창의 최종 판정은 하나다.** 검증 자료 490개에서 오탐률과 미탐률 중 큰 값을 최소화했다. 지속성 모델 점수가 0.8098958333333333 이상이면 `ANOMALY`, 작으면 `NORMAL`이다. 시험에서 정상 208개 중 38개를 잘못 탐지했고 이상 43개 중 8개를 놓쳤다. 오탐률 18.27%, 미탐률 18.60%다.
+
+팀 대시보드의 기존 연속 경고 정책은 별도로 평가했다. 이 기준으로 이상 사건 6건 중 1건만 경고했다. 제시한 숫자는 같은 날 자료를 반복 실험한 결과다. 실제 강의실의 경고율을 추정할 수 없다.
 
 ## 무엇을 학습했나
 
@@ -32,8 +34,8 @@ python -m zipfile -e "$D/data.zip" "$D/data"
 python -m pip install -e .
 (cd model/logatec-v2 && sha256sum -c SHA256SUMS)
 rf-model assess model/logatec-v2/selected.joblib "$D/data/test.jsonl" --output "$D/assess.json"
-rf-model score model/logatec-v2/selected.joblib "$D/data/test-context.jsonl" --output "$D/scores.jsonl"
-rf-model events model/logatec-v2/selected.joblib "$D/data/test-context.jsonl" --end-session --output "$D/events.jsonl"
+python -m rfhackertone.model.logatec model/logatec-v2/selected.joblib \
+  "$D/data/test-context.jsonl" "$D/scores.jsonl" --validation "$D/data/validation-context.jsonl"
 ```
 
 [데이터와 재학습 절차](https://github.com/minjinkun/RFHackertone/tree/c/rf-data/preprocessing/ground_truth/ADAPTIVE.md)는 C 브랜치에 있다. v1 입력용 가중치와 v2 입력용 가중치를 서로 바꿔 쓰지 않는다.

@@ -12,19 +12,16 @@ from sklearn.metrics import roc_auc_score, roc_curve
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
+from .thresholds import binary_threshold
+
 SINGLE = ("median2", "count2", "iqr2", "max2", "median8", "count8", "iqr8", "max8")
 EXTRA = ("other2", "margin2", "other8", "margin8")
 
 
-def threshold(y, scores):
-    """Minimum worst conditional error on development receivers, excluding silence."""
-    fpr, tpr, cuts = roc_curve(y, scores, drop_intermediate=False)
-    return float(cuts[np.argmin(np.maximum(fpr, 1 - tpr))])
-
-
 def evaluate(y, scores, cut):
     seen = np.isfinite(scores)
-    predicted = scores >= cut
+    scores, y = scores[seen], y[seen]
+    predicted = scores >= (cut[seen] if np.ndim(cut) else cut)
     fp = int((predicted & ~y).sum())
     missed = int((~predicted & y).sum())
     pos = int(y.sum())
@@ -36,12 +33,9 @@ def evaluate(y, scores, cut):
         "negative": neg,
         "fp": fp,
         "fn": missed,
-        "positive_silent": int((~seen & y).sum()),
         "fpr": round(fp / neg, 6),
         "fnr": round(missed / pos, 6),
-        "fpr_heard": round(fp / int((seen & ~y).sum()), 6),
-        "fnr_heard": round(int((~predicted & seen & y).sum()) / int((seen & y).sum()), 6),
-        "auc_heard": round(float(roc_auc_score(y[seen], scores[seen])), 6),
+        "auc_heard": round(float(roc_auc_score(y, scores)), 6),
     }
 
 
@@ -65,9 +59,7 @@ def load(path):
         group = r["session"].split("-")[0]
         if groups.setdefault(group, r["split"]) != r["split"]:
             raise ValueError("participant in multiple splits")
-        if r["truth"] == "UNKNOWN":
-            continue
-        if r["truth"] not in ("SAME_ROOM", "OTHER_ROOM") or r["split"] not in (
+        if r["truth"] not in ("ANOMALY", "NORMAL") or r["split"] not in (
             "train",
             "dev",
             "test",
@@ -75,10 +67,10 @@ def load(path):
             raise ValueError("invalid labels")
         known.append(r)
     x = np.array([[float(r[k] or "nan") for k in SINGLE + EXTRA] for r in known])
-    y = np.array([r["truth"] == "SAME_ROOM" for r in known])
+    y = np.array([r["truth"] == "ANOMALY" for r in known])
     split = np.array([r["split"] for r in known])
     receivers = np.array([r["receiver"] for r in known])
-    if np.isinf(x).any() or not (np.isnan(x[:, :8]) == np.isnan(x[:, :1])).all():
+    if np.isinf(x).any() or not np.isfinite(x[:, :8]).all():
         raise ValueError("incomplete current observation")
     return x, y, split, receivers, known
 
@@ -133,18 +125,20 @@ def runs(rows, y, predicted, mask):
 def site_stress(path, profile, default_cut):
     """Independent fixed beacons. Recalibration only sees other receiving rooms."""
     with path.open() as data:
-        rows = [r for r in csv.DictReader(data) if r["truth"] != "UNKNOWN"]
+        rows = list(csv.DictReader(data))
+    if not rows or any(r["truth"] not in {"NORMAL", "ANOMALY"} for r in rows):
+        raise ValueError("invalid labels")
     x = np.array([[float(r[k]) for k in SINGLE] for r in rows])
-    y = np.array([r["truth"] == "SAME_ROOM" for r in rows])
+    y = np.array([r["truth"] == "ANOMALY" for r in rows])
     z = x @ profile["weights"] + profile["bias"]
     scores = 1 / (1 + np.exp(-z))
-    by_point = {r["point"]: r["beacon"] for r in rows if r["truth"] == "SAME_ROOM"}
+    by_point = {r["point"]: r["beacon"] for r in rows if r["truth"] == "ANOMALY"}
     rooms = np.array([by_point[r["point"]] for r in rows])
     beacons = np.array([r["beacon"] for r in rows])
     thresholds = np.empty(len(scores))
     for room in np.unique(rooms):
         fit = (rooms != room) & (beacons != room)
-        thresholds[rooms == room] = threshold(y[fit], scores[fit])
+        thresholds[rooms == room] = binary_threshold(y[fit], scores[fit])
     return {
         "median2_frozen": evaluate(y, x[:, 0], default_cut),
         "logistic_frozen": evaluate(y, scores, profile["threshold"]),
@@ -194,7 +188,7 @@ def benchmark(path, output, jaen=None):
     _, balanced, candidates["one_balanced"] = options[selected]
     results = {}
     for name, scores in candidates.items():
-        cut = balanced if name == "one_balanced" else threshold(y[dev], scores[dev])
+        cut = balanced if name == "one_balanced" else binary_threshold(y[dev], scores[dev])
         row = {"threshold": cut}
         if name == "one_balanced":
             row["span"] = selected
