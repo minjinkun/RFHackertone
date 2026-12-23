@@ -36,13 +36,16 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
+import com.nyangi.proctor.core.TrackingState
 import com.nyangi.proctor.core.seats
+import com.nyangi.proctor.data.EventStatus
 import com.nyangi.proctor.data.ModelStatus
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
 import com.nyangi.proctor.data.RfState
 import com.nyangi.proctor.data.SessionMode
+import com.nyangi.proctor.place.UNKNOWN_PLACE
 
 @Composable
 fun MonitorScreen(
@@ -70,7 +73,9 @@ fun MonitorScreen(
                 layout,
                 monitor.spots(),
                 Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                live = monitor.connection != Connection.LOST,
+                // 자리를 모르는 신호뿐이면 좌석이 평소처럼 보이지 않게 색을 뺀다.
+                live = monitor.connection != Connection.LOST &&
+                    (lead == null || monitor.places.values.any { it.seatIds.isNotEmpty() } || !lead.isPlaceUnknown(monitor.places[lead.eventId])),
                 zoomable = true,
                 onSpot = onEvent,
             )
@@ -183,9 +188,15 @@ private fun LeadEvent(event: RfEvent, monitor: MonitorState, together: Int, onOp
                 Hint(if (live) "계속되는 중" else "끊기기 전까지", color = text)
             }
         }
+        val unknown = event.isPlaceUnknown(place)
+        if (unknown) SensorHolds(event, monitor, text, if (alarm) Paper.copy(alpha = 0.5f) else Line)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StateLabel(event.state, text)
-            val source = if (together > 1) "같은 곳에서 신호 ${together}건" else "${bandWord(event.bandName)}, 센서 ${event.sensorIds.size}개"
+            val source = when {
+                together > 1 -> "같은 곳에서 신호 ${together}건"
+                unknown -> bandWord(event.bandName)
+                else -> "${bandWord(event.bandName)}, 센서 ${event.sensorIds.size}개"
+            }
             Hint(source, Modifier.weight(1f), text)
             SideButton(if (together > 1) "${together}건 확인함" else "확인함", onSeen, color = text)
         }
@@ -194,7 +205,11 @@ private fun LeadEvent(event: RfEvent, monitor: MonitorState, together: Int, onOp
 
 /** 위치를 얼마나 믿을 수 있는지 한 줄로. */
 fun positionLine(event: RfEvent, place: Place?, monitor: MonitorState): String {
-    if (place == null || (place.seatIds.isEmpty() && place.center == null)) return "센서만 반응했고 자리는 알 수 없습니다"
+    if (place == null || (place.seatIds.isEmpty() && place.center == null && place.measuredAt == null)) return when {
+        event.status == EventStatus.RESOLVED -> "어느 자리였는지는 모릅니다"
+        place?.tracking == TrackingState.INITIALIZING -> "어느 자리인지 찾는 중입니다"
+        else -> "어느 자리인지는 아직 모릅니다"
+    }
     val time = monitor.placeTime(place)
     if (!monitor.isCurrent(place)) {
         return "마지막으로 확인한 위치입니다" + time?.let { ", ${clockTime(it)}" }.orEmpty()
@@ -219,8 +234,9 @@ fun EventRow(index: Int, event: RfEvent, place: Place?, onClick: () -> Unit, det
     StripeRow(index, Modifier.clickable(onClickLabel = "자세히 보기", onClick = onClick)) {
         Mark(event.state.fill)
         Column(Modifier.weight(1f)) {
-            Text(event.placeWord(place), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Hint("${event.state.word}, ${detail ?: "${lengthOf(event.durationSeconds.toLong())}째"}, ${bandWord(event.bandName)}")
+            Text(event.title(place), style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            val last = if (event.isPlaceUnknown(place)) UNKNOWN_PLACE else bandWord(event.bandName)
+            Hint("${event.state.word}, ${detail ?: "${lengthOf(event.durationSeconds.toLong())}째"}, $last")
         }
         ReviewWord(event.reviewStatus)
     }

@@ -1,5 +1,8 @@
 package com.nyangi.proctor.ui
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.AdaptiveIconDrawable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.graphics.Color
@@ -7,18 +10,26 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.core.graphics.createBitmap
 import com.github.takahirom.roborazzi.captureRoboImage
+import com.nyangi.proctor.R
 import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
+import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SetupState
 import com.nyangi.proctor.core.SourceMode
+import com.nyangi.proctor.data.Evidence
+import com.nyangi.proctor.data.RfState
+import java.io.File
+import kotlinx.serialization.json.JsonPrimitive
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
@@ -79,6 +90,42 @@ class ScreenshotTest {
         )
     }
 
+    /** 위치 팀 결과가 붙기 전에 모델 팀 코드가 보내는 모양. 대역마다 이벤트 하나이고 자리를 모른다. */
+    private val unknown = Samples.alert.run {
+        val ids = snapshot.sensors.map { it.sensorId }
+        fun event(id: String, band: String, state: RfState, seconds: Double, ids: List<String>) = snapshot.activeEvents.single().copy(
+            eventId = id,
+            state = state,
+            bandName = band,
+            sensorIds = ids,
+            durationSeconds = seconds,
+            locationHint = null,
+            reasonCodes = listOf("PERSISTENT_SIGNAL", "MULTI_SENSOR_CORROBORATION"),
+            explanation = "센서 ${ids.size}개에서 $band 대역의 이상징후를 관찰 중입니다.",
+            evidence = listOf(
+                Evidence("경고 단계 센서 수", JsonPrimitive(ids.size), null, "count"),
+                Evidence("sensor-01 대역 점유율", JsonPrimitive(0.3137), JsonPrimitive(0.0412), "ratio"),
+                Evidence("sensor-02 평균 신호 세기", JsonPrimitive(-45.237), JsonPrimitive(-78.91), "dBm"),
+                Evidence("sensor-03 평균 송신 시간", JsonPrimitive(18.42), JsonPrimitive(2.4), "ms"),
+            ).take(ids.size + 1),
+        )
+        val events = listOf(
+            event("6f1c2d3e-8a7b-5c4d-9e0f-1a2b3c4d5e6f", "wifi-2g", RfState.ALERT, 9.0, ids),
+            event("0b9a8c7d-6e5f-5a4b-8c3d-2e1f0a9b8c7d", "ble", RfState.WATCH, 4.0, ids.take(1)),
+        )
+        copy(
+            snapshot = snapshot.copy(
+                activeEvents = events,
+                recentEvents = snapshot.recentEvents.map { it.copy(locationHint = null) },
+                sensors = snapshot.sensors.map { it.copy(displayName = it.sensorId, location = null) },
+            ),
+            places = (events + snapshot.recentEvents).associate { it.eventId to Place("위치 모름") },
+            mode = SourceMode.SERVER,
+        )
+    }
+
+    private val unknownOne = unknown.run { copy(snapshot = snapshot.copy(activeEvents = snapshot.activeEvents.drop(1).map { it.copy(bandName = "wifi-2g") })) }
+
     /** 끊긴 뒤에는 센서 시각도 마지막 수신보다 늦을 수 없다. */
     private val cut = Samples.disconnected.run {
         val gap = (now - lastReceivedAt!!) / 1000
@@ -106,6 +153,14 @@ class ScreenshotTest {
 
     @Test fun real_together() = shoot("monitor-real", real)
     @Test fun real_detail() = shoot("event-real", real, Samples.small, "B3 부근 확인 필요")
+    @Test fun unknown_place() = shoot("monitor-unknown", unknown)
+    @Test fun unknown_place_large() = shoot("monitor-48-unknown", unknown, Samples.large)
+    @Test fun unknown_one_sensor() = shoot("monitor-unknown-one", unknownOne)
+    @Test fun unknown_detail() = shoot("event-unknown", unknown, Samples.small, "센서 3개 감지, 확인 필요")
+    @Test
+    @Config(qualifiers = "w411dp-h1500dp-420dpi")
+    fun unknown_detail_whole() = shoot("event-unknown-whole", unknown, Samples.small, "센서 3개 감지, 확인 필요")
+    @Test fun unknown_records() = shoot("records-unknown", unknown, Samples.small, "기록")
     @Test fun nothing_yet() = shoot("monitor-nothing", empty)
     @Test fun no_layout() = shoot("monitor-no-layout", Samples.alert, null, "감독")
 
@@ -118,6 +173,17 @@ class ScreenshotTest {
     @Test fun records() = shoot("records", Samples.quiet, Samples.small, "기록")
     @Test fun records_detail() = shoot("records-detail", Samples.quiet, Samples.small, "기록", "교실 앞쪽")
     @Test fun choose_source() = shoot("connection-start", null)
+
+    /** 휴대폰이 아이콘을 읽는 방법 그대로 불러와 그린다. */
+    @Test
+    fun app_icon() {
+        val icon = RuntimeEnvironment.getApplication().getDrawable(R.mipmap.ic_launcher) as AdaptiveIconDrawable
+        val bitmap = createBitmap(432, 432)
+        icon.setBounds(0, 0, 432, 432)
+        icon.draw(Canvas(bitmap))
+        File("build/screens").mkdirs()
+        File("build/screens/app-icon.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
 
     @Test fun room_start() = shoot("room-start", null, null)
     @Test fun room_edit() = shoot("room-edit-gaps", null, Samples.withGaps, "교실")

@@ -5,6 +5,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -28,6 +29,7 @@ import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.data.EventStatus
+import com.nyangi.proctor.data.Evidence
 import com.nyangi.proctor.data.ReviewAction
 import com.nyangi.proctor.data.ReviewStatus
 import com.nyangi.proctor.data.RfEvent
@@ -60,7 +62,7 @@ fun EventScreen(
                     Hint(clockTime(event.startedAt) + (event.endedAt?.let { " ~ ${clockTime(it)}" } ?: "부터"))
                 }
             }
-            Sentence(event.explanation, Modifier.padding(horizontal = EdgePadding, vertical = 8.dp))
+            Sentence(event.story(), Modifier.padding(horizontal = EdgePadding, vertical = 8.dp))
 
             if (layout != null && place != null && (place.seatIds.isNotEmpty() || place.center != null)) {
                 SeatMap(
@@ -72,36 +74,62 @@ fun EventScreen(
             }
             Hint(positionLine(event, place, monitor), Modifier.padding(horizontal = EdgePadding, vertical = 8.dp))
 
-            if (event.evidence.isNotEmpty()) EvidenceTable(event, if (active) "지금" else "당시")
-
             SectionTitle("감지한 센서")
-            event.sensorIds.forEachIndexed { i, id ->
-                val sensor = monitor.snapshot.sensors.firstOrNull { it.sensorId == id }
-                FactRow(i, sensor?.displayName ?: id, sensor?.location ?: "위치 $NO_VALUE")
-            }
-            FactRow(event.sensorIds.size, "대역", bandWord(event.bandName))
-            FactRow(event.sensorIds.size + 1, "이상 점수 (0~1)", scoreWord(event.anomalyScore))
-            if (place != null) {
-                FactRow(event.sensorIds.size + 2, "위치 추적", place.tracking?.word ?: NO_VALUE)
-                FactRow(event.sensorIds.size + 3, "위치 품질 (0~1)", scoreWord(place.quality?.toDouble()))
-            }
+            event.sensorIds.forEachIndexed { i, id -> Catcher(i, id, event, monitor, active) }
+
+            // 견줄 평소 값이 없는 근거는 표에 넣지 않고 아래에 값만 적는다.
+            val (compared, single) = event.evidence.partition { it.baseline != null }
+            if (compared.isNotEmpty()) EvidenceTable(event, compared, monitor, if (active) "지금" else "당시")
+
+            SectionTitle("신호")
+            val facts = listOf("대역" to bandWord(event.bandName), "이상 점수 (0~1)" to scoreWord(event.anomalyScore)) +
+                single.map { e -> e.split(event.sensorIds).let { (id, label) -> listOfNotNull(id?.let(monitor::sensorName), label).joinToString(" ") } to e.word(e.current) } +
+                if (place != null && !event.isPlaceUnknown(place)) {
+                    listOf("위치 추적" to (place.tracking?.word ?: NO_VALUE), "위치 품질 (0~1)" to scoreWord(place.quality?.toDouble()))
+                } else {
+                    emptyList()
+                }
+            facts.forEachIndexed { i, (name, value) -> FactRow(i, name, value) }
             Hint("이상 점수는 평소와 얼마나 다른지를 나타냅니다. 부정행위일 확률이 아닙니다.", Modifier.padding(horizontal = EdgePadding, vertical = 12.dp))
         }
         ReviewBar(event.reviewStatus, onReview)
     }
 }
 
+/** 이벤트를 잡은 센서 하나. 진행 중이면 최근 1분과 얼마나 오래 잡고 있는지를 함께 보여 준다. */
 @Composable
-private fun EvidenceTable(event: RfEvent, current: String) {
+private fun Catcher(index: Int, id: String, event: RfEvent, monitor: MonitorState, active: Boolean) {
+    val points = monitor.points(id, event.bandName)
+    Column(
+        Modifier.fillMaxWidth().background(if (index % 2 == 0) Tint else Paper).padding(horizontal = EdgePadding, vertical = 12.dp),
+        Arrangement.spacedBy(8.dp),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(monitor.sensorName(id), style = MaterialTheme.typography.titleMedium)
+                monitor.snapshot.sensors.firstOrNull { it.sensorId == id }?.location?.let { Hint(it) }
+            }
+            if (active) Text(heldWord(points, event.heldFrom), style = MaterialTheme.typography.titleLarge)
+        }
+        if (active && hasRecent(points, monitor.barsEnd)) ScoreBars(points, monitor.barsEnd, Modifier.fillMaxWidth().height(32.dp), from = event.heldFrom)
+    }
+}
+
+@Composable
+private fun EvidenceTable(event: RfEvent, evidence: List<Evidence>, monitor: MonitorState, current: String) {
     SectionTitle("평소와 비교")
     Row(Modifier.fillMaxWidth().padding(horizontal = EdgePadding, vertical = 4.dp)) {
-        Hint("", Modifier.weight(1.6f))
+        Spacer(Modifier.weight(1.5f))
         for (name in listOf(current, "평소")) Text(name, Modifier.weight(1f), color = Print, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.End)
     }
-    event.evidence.forEachIndexed { i, e ->
+    evidence.forEachIndexed { i, e ->
+        val (id, label) = e.split(event.sensorIds)
         StripeRow(i) {
-            Text(e.label, Modifier.weight(1.6f))
-            Text(e.word(e.current), Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.End)
+            Column(Modifier.weight(1.5f)) {
+                Sentence(label)
+                if (id != null) Hint(monitor.sensorName(id))
+            }
+            Text(e.word(e.current), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.End)
             Text(e.word(e.baseline), Modifier.weight(1f), color = Print, textAlign = TextAlign.End)
         }
     }
