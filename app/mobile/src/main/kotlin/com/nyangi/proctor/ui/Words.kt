@@ -4,6 +4,7 @@ import com.nyangi.proctor.core.Connection
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.Place
 import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.SourceMode
 import com.nyangi.proctor.core.TrackingState
 import com.nyangi.proctor.data.Evidence
@@ -186,6 +187,23 @@ fun List<String>.distinctNames() = fold(emptyList<String>()) { known, name -> if
 
 /** 고른 이름이 목록에 없으면 맨 앞, 곧 가장 최근 것을 고른 것으로 본다. */
 fun List<String>.pick(name: String?) = firstOrNull { sameName(it, name) } ?: firstOrNull()
+
+/** 저장하면 어디에 남는지. 서버에 연결했으면 같은 서버를 쓰는 사람도 보게 되므로 숨기지 않는다. */
+val RoomSharing.whereSaved
+    get() = when (this) {
+        RoomSharing.OFF -> "이 휴대폰에만 저장합니다."
+        RoomSharing.WORKING, RoomSharing.ON -> "이 휴대폰과 연결한 서버에 저장합니다. 같은 서버를 쓰는 사람도 볼 수 있습니다."
+        RoomSharing.FAILED -> "지금은 이 휴대폰에만 저장합니다. 서버에 다시 연결되면 서버에도 저장합니다."
+    }
+
+/** 목록이 서버의 교실까지 담고 있는지. 서버를 쓰지 않으면 할 말이 없다. */
+val RoomSharing.listed
+    get() = when (this) {
+        RoomSharing.OFF -> null
+        RoomSharing.WORKING -> "서버에 저장된 교실을 받아 오는 중입니다"
+        RoomSharing.ON -> "같은 서버를 쓰는 감독관이 저장한 교실도 보입니다"
+        RoomSharing.FAILED -> "서버와 연결되지 않아 이 휴대폰에 있는 교실만 보입니다"
+    }
 
 private val monthDay = DateTimeFormatter.ofPattern("M월 d일")
 private val yearMonthDay = DateTimeFormatter.ofPattern("yyyy년 M월 d일")

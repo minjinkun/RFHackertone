@@ -128,7 +128,7 @@ fun MainButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     shape = ControlShape,
     colors = ButtonDefaults.buttonColors(if (now) Now else Bright, if (now) NowInk else Night, disabledContainerColor = Cell, disabledContentColor = Dim),
     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 10.dp),
-) { Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center) }
+) { Sentence(text, style = MaterialTheme.typography.labelLarge.copy(textAlign = TextAlign.Center)) }
 
 @Composable
 fun SideButton(
@@ -150,7 +150,7 @@ fun SideButton(
         Icon(icon, null, Modifier.size(20.dp))
         Spacer(Modifier.width(8.dp))
     }
-    Text(text, style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
+    Sentence(text, style = MaterialTheme.typography.labelLarge.copy(textAlign = TextAlign.Center))
 }
 
 /** 흰 띠. 지금 화면을 그대로 믿으면 안 될 때 쓴다. 어두운 화면에서 하나뿐인 밝은 면이다. */

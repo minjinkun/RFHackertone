@@ -20,6 +20,7 @@ import com.nyangi.proctor.core.CapturedPhoto
 import com.nyangi.proctor.core.ClassroomLayout
 import com.nyangi.proctor.core.MonitorState
 import com.nyangi.proctor.core.RoomName
+import com.nyangi.proctor.core.RoomSharing
 import com.nyangi.proctor.core.Samples
 import com.nyangi.proctor.core.SavedRoom
 import com.nyangi.proctor.core.SetupState
@@ -47,6 +48,7 @@ class SavedRoomTest {
     private val rooms = Samples.rooms
     private val first = rooms.first()
     private var setup by mutableStateOf(SetupState())
+    private var refreshed = 0
 
     /** AppViewModel과 같은 규칙으로 교실만 바꾼다. */
     private val actions = object : AppActions by Samples.NoActions {
@@ -59,6 +61,7 @@ class SavedRoomTest {
             val room = SavedRoom(name.trimmed(), setup.layout!!, Samples.now)
             setup = setup.copy(room = room.name, rooms = listOf(room) + setup.rooms.filterNot { it.name.sameAs(name) })
         }
+        override fun refreshRooms() { refreshed++ }
         override fun deleteRoom(name: RoomName) { setup = setup.copy(rooms = setup.rooms.filterNot { it.name.sameAs(name) }) }
     }
 
@@ -199,6 +202,30 @@ class SavedRoomTest {
         assertNull(setup.rooms.named(first.name))
         assertEquals("화면의 구조도는 남는다", first.layout, setup.layout)
         assertTrue(setup.unsaved)
+    }
+
+    @Test
+    fun `서버에 연결했으면 다른 사람도 본다고 알린다`() {
+        open(unnamed.copy(sharing = RoomSharing.ON))
+        tap("교실", "이름 없는 교실")
+        compose.onNodeWithText("같은 서버를 쓰는 감독관이 저장한 교실도 보입니다").assertExists()
+        assertEquals("목록을 열 때 서버의 교실을 받아 온다", 1, refreshed)
+        shoot("rooms-shared")
+        tap("지우기")
+        compose.onNodeWithContentDescription("공학관 301호 지우기").performClick()
+        compose.onNodeWithText("서버에 있는 것은 남지만", substring = true).assertExists()
+        shoot("rooms-shared-delete")
+        tap("취소", "완료", "다른 이름으로 저장")
+        compose.onNodeWithText("이 휴대폰에만", substring = true).assertDoesNotExist()
+        compose.onNodeWithText("같은 서버를 쓰는 사람도 볼 수 있습니다", substring = true).assertExists()
+        shoot("room-name-shared")
+    }
+
+    @Test
+    fun `서버를 쓰지 않으면 이 휴대폰에만 저장한다고 알린다`() {
+        open(unnamed)
+        tap("교실", "저장")
+        compose.onNodeWithText("이 휴대폰에만 저장합니다", substring = true).assertExists()
     }
 
     @Test

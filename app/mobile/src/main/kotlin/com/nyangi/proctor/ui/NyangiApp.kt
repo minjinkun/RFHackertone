@@ -93,6 +93,8 @@ fun NyangiApp(
     }
     val back = { page = if (page == NEW_ROOM) ROOMS else null; afterSave = null }
     val rooms: @Composable ((() -> Unit)?, Modifier) -> Unit = { onBack, modifier ->
+        // 다른 감독관이 그사이 저장한 교실도 보이게 목록을 열 때마다 받아 온다.
+        LaunchedEffect(Unit) { actions.refreshRooms() }
         RoomListScreen(
             setup,
             now = remember { System.currentTimeMillis() },
