@@ -11,6 +11,7 @@
     <!-- 서버가 시험실 공유기 안의 http 주소라서 usesCleartextTraffic이 필요하다. -->
     <application
         android:allowBackup="false"
+        android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="false"
         android:theme="@style/Theme.Nyangi"

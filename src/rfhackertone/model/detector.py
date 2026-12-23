@@ -13,12 +13,26 @@ from .dataset import FEATURE_NAMES
 FloatArray = NDArray[np.float64]
 
 
+def percentiles(values: FloatArray, reference: FloatArray) -> FloatArray:
+    """Mid-distribution ranks keep repeated normal measurements near the middle."""
+    left = np.searchsorted(reference, values, side="left")
+    right = np.searchsorted(reference, values, side="right")
+    return (left + right) / (2 * reference.size)
+
+
+def robust_scale(train: FloatArray, median: FloatArray) -> FloatArray:
+    mad = np.median(np.abs(train - median), axis=0)
+    # Discrete features (especially burst_count) often have zero MAD.
+    scale = np.where(mad > 0, 1.4826 * mad, np.std(train, axis=0))
+    return np.where(scale > 1e-6, scale, 1.0)
+
+
 @dataclass(frozen=True, slots=True)
 class ScoreExplanation:
     anomaly_score: float
     strongest_features: tuple[str, ...]
-    robust_percentile: float
-    isolation_percentile: float
+    robust_percentile: float | None
+    isolation_percentile: float | None
 
 
 class CalibratedAnomalyDetector:
@@ -59,13 +73,14 @@ class CalibratedAnomalyDetector:
         median, scale = self._require_fitted()
         robust_z = np.abs((matrix - median) / scale)
         robust_raw = np.quantile(robust_z, 0.9, axis=1)
-        isolation_raw = -self._forest.score_samples((matrix - median) / scale)
+        isolation_raw = (
+            np.zeros(len(matrix))
+            if self.ensemble_weight == 1
+            else -self._forest.score_samples((matrix - median) / scale)
+        )
         return robust_raw, isolation_raw, robust_z
 
-    @staticmethod
-    def _percentiles(values: FloatArray, reference: FloatArray) -> FloatArray:
-        ranks = np.searchsorted(reference, values, side="right")
-        return np.clip((ranks + 1) / (reference.size + 1), 0.0, 1.0)
+    _percentiles = staticmethod(percentiles)
 
     def fit(self, training: ArrayLike, calibration: ArrayLike) -> CalibratedAnomalyDetector:
         train = self._matrix(training)
@@ -74,9 +89,9 @@ class CalibratedAnomalyDetector:
             raise ValueError("at least 20 training and 10 calibration windows are required")
 
         self._median = np.median(train, axis=0)
-        mad = np.median(np.abs(train - self._median), axis=0)
-        self._scale = np.maximum(1.4826 * mad, 1e-6)
-        self._forest.fit((train - self._median) / self._scale)
+        self._scale = robust_scale(train, self._median)
+        if self.ensemble_weight != 1:
+            self._forest.fit((train - self._median) / self._scale)
 
         robust_raw, isolation_raw, _ = self._components(calibrate)
         self._robust_calibration = np.sort(robust_raw)
@@ -109,7 +124,9 @@ class CalibratedAnomalyDetector:
                     anomaly_score=float(score),
                     strongest_features=tuple(FEATURE_NAMES[item] for item in strongest),
                     robust_percentile=float(robust_pct[index]),
-                    isolation_percentile=float(isolation_pct[index]),
+                    isolation_percentile=(
+                        float(isolation_pct[index]) if self.ensemble_weight != 1 else None
+                    ),
                 )
             )
         return results
