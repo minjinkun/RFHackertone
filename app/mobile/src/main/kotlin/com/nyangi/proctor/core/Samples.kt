@@ -214,7 +214,7 @@ object Samples {
         ),
     )
 
-    /** 휴대폰으로 재어 자리를 붙인 경고. 서버는 위치를 모른다. 1분 50초 전에 쟀다. */
+    /** 직접 재어 자리를 붙인 경고. 서버는 위치를 모른다. 1분 50초 전에 쟀다. */
     val pinned = busy.run {
         val event = snapshot.activeEvents.last()
         copy(places = places + (event.eventId to located.copy(tracking = null, quality = null, trail = emptyList(), measuredAt = now - 110_000, pinned = true)))
