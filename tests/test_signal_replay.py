@@ -27,3 +27,11 @@ def test_exclude_preexisting_and_control_alerts():
     assert result["eligible_pairs"] == 2
     assert result["new_alerts"] == 1
     assert result["median_delay_s"] == 8
+
+
+def test_sensitivity_uses_different_runs_from_main_comparison():
+    from rfhackertone.model.sensitivity import other_starts
+
+    seconds = [*range(41), *range(50, 92), *range(100, 159), *range(200, 260)]
+    assert list(clip_starts(seconds)) == [200]
+    assert list(other_starts(seconds)) == [50, 100]

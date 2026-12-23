@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from copy import copy
 from dataclasses import asdict, dataclass
 from datetime import timedelta
 from itertools import groupby
@@ -35,8 +36,11 @@ class Signal:
     peak_dbm: float
     on_seconds: int = DURATION
     period: int = DURATION
+    starts: tuple[int, ...] = ()
 
     def active(self, offset: int) -> bool:
+        if self.starts:
+            return any(t <= offset < t + self.on_seconds for t in self.starts)
         return 0 <= offset < DURATION and offset % self.period < self.on_seconds
 
 
@@ -45,6 +49,11 @@ SIGNALS = (
     Signal("continuous_112", -112),
     Signal("continuous_105", -105),
     Signal("continuous_95", -95),
+    Signal("irregular_100", -100, 1, starts=(0, 5, 8, 12, 17)),
+    Signal("double_95", -95, 1, starts=(0, 8)),
+    Signal("irregular_95", -95, 1, starts=(0, 3, 9, 14, 18)),
+    Signal("sparse_95", -95, 1, 6),
+    Signal("periodic_105", -105, 1, 4),
     Signal("periodic_95", -95, 1, 4),
     Signal("brief_95", -95, 1),
 )
@@ -80,7 +89,7 @@ def load_blocks(raw, starts):
     return blocks, threshold
 
 
-def replay_clip(rows, blocks, start, threshold, center, signal):
+def replay_clip(rows, blocks, start, threshold, center, signal, *, length=CLIP):
     from preprocessing.public_rf.features import extract
 
     name = signal.name if signal else "control"
@@ -92,7 +101,7 @@ def replay_clip(rows, blocks, start, threshold, center, signal):
                 sec = start + ONSET + offset
                 changed[sec] = mix(blocks[sec][1], center, signal.peak_dbm)
     out = []
-    for sec in range(start, start + CLIP):
+    for sec in range(start, start + length):
         row = rows[sec]
         injected = sec in changed or sec + 1 in changed
         features = row["features"]
@@ -118,13 +127,19 @@ def replay_clip(rows, blocks, start, threshold, center, signal):
 
 def evaluate(model, clips, starts):
     scored = model.score_batch(parse_record(row) for clip in clips for row in clip)
+    return outcomes_for_policy(scored, starts, model.policy, len(clips[0]))
+
+
+def outcomes_for_policy(scored, starts, policy, length):
+    if len(scored) != len(starts) * length:
+        raise ValueError("expected equal-length replay clips")
     outcomes = []
     for i, start in enumerate(starts):
         onset = ORIGIN + timedelta(seconds=start + ONSET)
         first = None
         watch = False
         active_before = False
-        for frame in frames((w for w, _ in scored[i * CLIP : (i + 1) * CLIP]), model.policy):
+        for frame in frames((w for w, _ in scored[i * length : (i + 1) * length]), policy):
             # A decision cannot be available until the 2 s feature window closes.
             delay = (frame.timestamp + timedelta(seconds=2) - onset).total_seconds()
             if delay <= 0:
@@ -163,6 +178,11 @@ def run(root: Path, output: Path):
         "ensemble": root / "logatec-v1/ensemble.joblib",
     }
     models = {k: ChannelModelRegistry.load(p) for k, p in artifacts.items()}
+    # Compare identical network weights and thresholds with just the second path toggled.
+    models["lstm"].detect_repeats = False
+    models["lstm_repeated"] = copy(models["lstm"])
+    models["lstm_repeated"].detect_repeats = True
+    artifacts["lstm_repeated"] = artifacts["lstm"]
     output.mkdir(parents=True, exist_ok=False)
     blocks, threshold = load_blocks(root / "public-rf-9e03bc2/raw", starts)
     summary = {
@@ -180,6 +200,7 @@ def run(root: Path, output: Path):
             name: {
                 "artifact_sha256": hashlib.sha256(artifacts[name].read_bytes()).hexdigest(),
                 "alert_threshold": model.policy.alert,
+                "detect_repeats": model.detect_repeats,
                 "results": {},
             }
             for name, model in models.items()

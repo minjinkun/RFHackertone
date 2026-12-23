@@ -2,6 +2,8 @@
 
 같은 60개 관측 구간에 신호를 추가하기 전과 후를 비교한다. `control.jsonl`은 실측 배경이고 `continuous_105.jsonl`은 여기에 20초 동안 합성 신호를 더한 파일이다. 첫 구간을 시연용으로 고정했다. 모델은 A의 Python 프로세스에서 실행하고, B가 점수와 경고를 받아 감독관 앱에 전달한다.
 
+[그래프가 포함된 검증 보고서](RF-detection-report.pdf)에서 반복 신호 경고 전후와 임계값별 결과를 비교할 수 있다.
+
 ## 1. 노트북에서 재생
 
 저장소 루트에서 실행한다. Python 3.12, CPU용 PyTorch 2.16.0, joblib 1.6.0으로 확인했다. `joblib`은 로드할 때 코드를 실행할 수 있으므로 출처를 신뢰하는 파일만 사용한다.
@@ -23,6 +25,20 @@ grep '"state": "ALERT"' artifacts/demo/continuous_105-scores.jsonl | head -1
 ```
 
 원본은 WATCH까지 올라가지만 ALERT는 발생하지 않는다. 합성본은 시작 20초 뒤에 신호가 들어오고 28초 시점에 첫 경고를 확인할 수 있다. 파일 시각은 2초 관측 창의 시작을 가리킨다. 지연 시간은 창을 다 읽은 뒤부터 계산해 신호 시작 후 8초다. 실제 측정 날짜와 무관한 재생 시계다.
+
+### 반복 신호 시연
+
+`lstm.joblib`은 기존 판정을 유지한다. `lstm-repeated.joblib`은 같은 가중치와 경고 기준을 사용하면서 2초 창·1초 간격으로 들어오는 신호의 반복도 확인한다. 새로 학습하는 LSTM에도 이 기능이 적용된다.
+
+```bash
+rf-model events model/logatec/lstm-repeated.joblib model/logatec/periodic_95.jsonl \
+  --end-session --output artifacts/demo/repeated.jsonl
+grep REPEATED_SIGNAL artifacts/demo/repeated.jsonl | head -1
+```
+
+시연 파일에는 20초부터 4초마다 1초씩 합성 신호가 들어온다. 기존 모델은 WATCH까지 올라갔고, 반복 규칙을 추가하면 30초에 첫 ALERT가 발생한다. 아래 B 전송 예시에서도 모델과 입력 파일을 위 두 파일로 바꾸면 반복 경고를 볼 수 있다.
+
+[반복 규칙 적용 결과](repeated-results.json)에서는 두 LSTM 버전의 원본 경고가 없는 공통 74개 구간을 비교했다. 기존 앙상블까지 비교한 아래 표는 73개 구간이다. [임계값 점검](sensitivity.json)은 같은 날 기록 중 앞서 합성 신호를 넣지 않았던 49개 구간을 사용했다.
 
 ## 2. B 대시보드 연결
 
@@ -86,6 +102,7 @@ input="$base/public-logatec-replay-v1.jsonl"
 python -m rfhackertone.model.logatec "$input" artifacts/logatec-lstm --methods lstm
 python -m rfhackertone.model.logatec "$input" artifacts/logatec-v1 --methods ensemble
 python -m rfhackertone.model.signal_replay
+python -m rfhackertone.model.sensitivity
 ```
 
 ## 출처와 이용 조건

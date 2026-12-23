@@ -16,6 +16,7 @@ from .candidates import CandidateDetector, build_candidate
 from .dataset import FEATURE_NAMES, FeatureRecord, baseline_records
 from .detector import ScoreExplanation
 from .pipeline import ScoredWindow
+from .state_machine import PowerChange
 from .thresholds import policy_from_alert_threshold
 
 ARTIFACT_VERSION = "2.0"
@@ -42,6 +43,7 @@ class ChannelModelRegistry:
     ) -> None:
         self.model_version = model_version
         self.candidate = candidate
+        self.detect_repeats = candidate == "lstm"
         self.baseline = baseline
         self.policy = policy_from_alert_threshold(0.995)
         self.channel_specs = {}
@@ -175,6 +177,17 @@ class ChannelModelRegistry:
             for r, explanation in zip(rows, explanations, strict=True):
                 name = explanation.strongest_features[0]
                 index = FEATURE_NAMES.index(name)
+                change = None
+                if (
+                    self.detect_repeats
+                    and r.window_seconds == 2
+                    and self.policy.stride_seconds == 1
+                ):
+                    change = PowerChange(
+                        r.timestamp,
+                        float(r.features[FEATURE_NAMES.index("rssi_delta_db")]),
+                        float(r.features[FEATURE_NAMES.index("max_rssi_dbm")]),
+                    )
                 window = ScoredWindow(
                     r.timestamp,
                     r.session_id,
@@ -182,6 +195,7 @@ class ChannelModelRegistry:
                     explanation.anomaly_score,
                     r.sample_id,
                     (name, float(r.features[index]), float(self.medians[key][index])),
+                    change,
                 )
                 result.append((window, explanation))
         return result
@@ -195,6 +209,7 @@ class ChannelModelRegistry:
         artifact: dict[str, Any] = {
             "artifact_version": ARTIFACT_VERSION,
             "candidate": self.candidate,
+            "detect_repeats": self.detect_repeats,
             "baseline": self.baseline,
             "policy": self.policy,
             "channel_specs": self.channel_specs,
@@ -229,6 +244,8 @@ class ChannelModelRegistry:
             candidate=artifact["candidate"],
             baseline=artifact["baseline"],
         )
+        # Preserve decisions of previously distributed, sustained-only models.
+        registry.detect_repeats = artifact.get("detect_repeats", False)
         registry.policy = artifact["policy"]
         registry.channel_specs = artifact["channel_specs"]
         registry.medians = artifact["medians"]
