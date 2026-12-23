@@ -1,0 +1,17 @@
+{
+  "schema_version": "1.0",
+  "event_id": "evt-20261223-0042",
+  "session_id": "exam-20261223-a",
+  "timestamp": "2026-12-23T13:20:20.000Z",
+  "band_name": "wifi-2g",
+  "coordinate_system": {
+    "name": "room-a-local",
+    "unit": "m",
+    "origin_description": "시험실 왼쪽 앞 모서리"
+  },
+  "sensors": [
+    {"sensor_id": "sensor-01", "position": {"x_m": 0, "y_m": 0, "z_m": 1.5}, "rssi_dbm": -55.2, "reference_rssi_dbm_1m": -42.0, "path_loss_exponent": 2.1, "quality": 0.92},
+    {"sensor_id": "sensor-02", "position": {"x_m": 8, "y_m": 0, "z_m": 1.5}, "rssi_dbm": -61.8, "reference_rssi_dbm_1m": -43.0, "path_loss_exponent": 2.0, "quality": 0.88},
+    {"sensor_id": "sensor-03", "position": {"x_m": 8, "y_m": 6, "z_m": 1.5}, "rssi_dbm": -58.6, "reference_rssi_dbm_1m": -42.5, "path_loss_exponent": 2.2, "quality": 0.90}
+  ]
+}

@@ -4,11 +4,12 @@
 
 ## 목표
 
-A가 만든 점수와 이벤트를 상태 저장소에 반영하고, D2가 사용할 snapshot·SSE·리뷰 API를 제공한다. 실제 모델이 준비되지 않아도 계약 예시로 서버를 실행할 수 있어야 한다.
+A가 만든 점수와 이벤트, E가 만든 위치추정 결과를 상태 저장소에 반영하고 D가 사용할 snapshot·SSE·리뷰·위치 API를 제공한다. 실제 모델과 위치 엔진이 준비되지 않아도 계약 예시로 서버를 실행할 수 있어야 한다.
 
 ## 담당
 
 - 모델 출력 수신 어댑터
+- 위치추정 출력 수신 어댑터
 - 센서, 세션, 모델 상태 관리
 - 이벤트 생성·갱신·종료 저장
 - dashboard snapshot API
@@ -31,6 +32,8 @@ A가 만든 점수와 이벤트를 상태 저장소에 반영하고, D2가 사�
 - `contracts/dashboard.stream-message.schema.json`
 - `contracts/dashboard.review-request.schema.json`
 - `contracts/dashboard.review-response.schema.json`
+- `contracts/location.observation.schema.json`
+- `contracts/location.estimate.schema.json`
 
 동일한 `event_id`는 기존 이벤트를 갱신한다. 감독관 리뷰는 RF 이벤트 상태를 바꾸지 않는다. 서버 재시작과 스트림 재연결 뒤에도 snapshot으로 현재 상태를 복구할 수 있어야 한다.
 
@@ -41,4 +44,5 @@ A가 만든 점수와 이벤트를 상태 저장소에 반영하고, D2가 사�
 3. 이벤트 upsert와 close 저장소
 4. 리뷰 API
 5. A 모델 출력 어댑터
-6. 장애와 재연결 통합 테스트
+6. E 위치추정 출력 어댑터
+7. 장애와 재연결 통합 테스트

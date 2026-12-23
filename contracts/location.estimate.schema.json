@@ -1,0 +1,81 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/minjinkun/RFHackertone/contracts/location.estimate.schema.json",
+  "title": "RF source location estimate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "event_id", "track_id", "session_id", "timestamp", "status", "tracking_state", "method", "position", "uncertainty", "quality", "contributing_sensor_ids", "rejected_sensor_ids", "diagnostics"],
+  "properties": {
+    "schema_version": {"const": "1.0"},
+    "event_id": {"type": "string", "minLength": 1},
+    "track_id": {"type": "string", "minLength": 1},
+    "session_id": {"type": "string", "minLength": 1},
+    "timestamp": {"type": "string", "format": "date-time"},
+    "status": {"enum": ["FIXED", "DEGRADED", "UNAVAILABLE"]},
+    "tracking_state": {"enum": ["INITIALIZING", "TRACKING", "LOST"]},
+    "method": {"const": "RSSI_MULTILATERATION"},
+    "position": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["x_m", "y_m"],
+          "properties": {
+            "x_m": {"type": "number"},
+            "y_m": {"type": "number"}
+          }
+        }
+      ]
+    },
+    "uncertainty": {
+      "oneOf": [
+        {"type": "null"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["confidence", "major_axis_m", "minor_axis_m", "angle_deg"],
+          "properties": {
+            "confidence": {"const": 0.95},
+            "major_axis_m": {"type": "number", "minimum": 0},
+            "minor_axis_m": {"type": "number", "minimum": 0},
+            "angle_deg": {"type": "number", "minimum": -180, "maximum": 180}
+          }
+        }
+      ]
+    },
+    "quality": {"type": "number", "minimum": 0, "maximum": 1},
+    "contributing_sensor_ids": {"type": "array", "minItems": 0, "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "rejected_sensor_ids": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}},
+    "diagnostics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["residual_rmse_db", "geometry_dop"],
+      "properties": {
+        "residual_rmse_db": {"type": ["number", "null"], "minimum": 0},
+        "geometry_dop": {"type": ["number", "null"], "minimum": 0}
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"status": {"const": "FIXED"}}},
+      "then": {
+        "properties": {
+          "position": {"type": "object"},
+          "uncertainty": {"type": "object"},
+          "contributing_sensor_ids": {"minItems": 3}
+        }
+      }
+    },
+    {
+      "if": {"properties": {"status": {"const": "UNAVAILABLE"}}},
+      "then": {
+        "properties": {
+          "position": {"type": "null"},
+          "uncertainty": {"type": "null"}
+        }
+      }
+    }
+  ]
+}
