@@ -1,0 +1,173 @@
+[
+  {
+    "session": "hackrf_20261223T173215Z-3b6919_middle-active-01_2.4g_active_hotspot.zip",
+    "zone_id": "middle-active-01",
+    "scenario": "active_hotspot",
+    "location": "INSIDE",
+    "fit_off_windows": 8,
+    "eval_off_windows": 4,
+    "eval_on_windows": 6,
+    "methods": {
+      "legacy_mean_rule": {
+        "auroc": 0.625,
+        "prauc": 0.7514,
+        "threshold": 2.5,
+        "off_max_score": 4.797,
+        "on_scores": [
+          1.563,
+          1.718,
+          3.259,
+          2.803,
+          5.416,
+          3.211
+        ],
+        "normal_fp": 0,
+        "detected": true,
+        "delay_seconds": 40,
+        "fhss_detected": false,
+        "fhss_quiet_peak_on_mean_db": 1.5,
+        "fhss_quiet_peak_off_mean_db": 0.06,
+        "cue_top_channel": 9,
+        "cue_top_prob": 0.2759,
+        "esp32_command": "CH 9"
+      },
+      "v2_p95_occ_ml": {
+        "auroc": 0.9167,
+        "prauc": 0.9484,
+        "threshold": 2.707,
+        "off_max_score": 4.502,
+        "on_scores": [
+          10.387,
+          15.646,
+          7.627,
+          9.968,
+          3.695,
+          3.692
+        ],
+        "normal_fp": 0,
+        "detected": true,
+        "delay_seconds": 20,
+        "fhss_detected": false,
+        "fhss_quiet_peak_on_mean_db": 1.5,
+        "fhss_quiet_peak_off_mean_db": 0.06,
+        "cue_top_channel": 7,
+        "cue_top_prob": 0.3274,
+        "esp32_command": "CH 7"
+      }
+    }
+  },
+  {
+    "session": "hackrf_20261223T173951Z-60fb4e_corner-active-01_2.4g_active_hotspot.zip",
+    "zone_id": "corner-active-01",
+    "scenario": "active_hotspot",
+    "location": "INSIDE",
+    "fit_off_windows": 8,
+    "eval_off_windows": 4,
+    "eval_on_windows": 6,
+    "methods": {
+      "legacy_mean_rule": {
+        "auroc": 0.625,
+        "prauc": 0.7329,
+        "threshold": 3.099,
+        "off_max_score": 4.451,
+        "on_scores": [
+          2.499,
+          4.845,
+          3.669,
+          2.288,
+          2.275,
+          2.644
+        ],
+        "normal_fp": 0,
+        "detected": true,
+        "delay_seconds": 30,
+        "fhss_detected": true,
+        "fhss_quiet_peak_on_mean_db": 0.86,
+        "fhss_quiet_peak_off_mean_db": 0.79,
+        "cue_top_channel": 6,
+        "cue_top_prob": 0.2849,
+        "esp32_command": "CH 6"
+      },
+      "v2_p95_occ_ml": {
+        "auroc": 1.0,
+        "prauc": 1.0,
+        "threshold": 2.736,
+        "off_max_score": 3.874,
+        "on_scores": [
+          21.132,
+          42.166,
+          10.905,
+          18.58,
+          13.027,
+          20.818
+        ],
+        "normal_fp": 0,
+        "detected": true,
+        "delay_seconds": 20,
+        "fhss_detected": false,
+        "fhss_quiet_peak_on_mean_db": 0.86,
+        "fhss_quiet_peak_off_mean_db": 0.79,
+        "cue_top_channel": 6,
+        "cue_top_prob": 0.8341,
+        "esp32_command": "CH 6"
+      }
+    }
+  },
+  {
+    "session": "hackrf_20261223T174819Z-6ab20d_back-BLE-01_2.4g_bt_connected.zip",
+    "zone_id": "back-BLE-01",
+    "scenario": "bt_connected",
+    "location": "INSIDE",
+    "fit_off_windows": 8,
+    "eval_off_windows": 4,
+    "eval_on_windows": 6,
+    "methods": {
+      "legacy_mean_rule": {
+        "auroc": 0.9167,
+        "prauc": 0.9484,
+        "threshold": 3.251,
+        "off_max_score": 2.694,
+        "on_scores": [
+          2.809,
+          3.094,
+          4.215,
+          2.546,
+          4.765,
+          2.519
+        ],
+        "normal_fp": 0,
+        "detected": false,
+        "delay_seconds": null,
+        "fhss_detected": false,
+        "fhss_quiet_peak_on_mean_db": 2.21,
+        "fhss_quiet_peak_off_mean_db": 0.53,
+        "cue_top_channel": 11,
+        "cue_top_prob": 0.2154,
+        "esp32_command": "CH 11"
+      },
+      "v2_p95_occ_ml": {
+        "auroc": 0.875,
+        "prauc": 0.9306,
+        "threshold": 2.614,
+        "off_max_score": 2.371,
+        "on_scores": [
+          3.501,
+          4.256,
+          2.185,
+          2.575,
+          2.862,
+          1.908
+        ],
+        "normal_fp": 0,
+        "detected": true,
+        "delay_seconds": 20,
+        "fhss_detected": true,
+        "fhss_quiet_peak_on_mean_db": 2.21,
+        "fhss_quiet_peak_off_mean_db": 0.53,
+        "cue_top_channel": 9,
+        "cue_top_prob": 0.1487,
+        "esp32_command": "CH 9"
+      }
+    }
+  }
+]
