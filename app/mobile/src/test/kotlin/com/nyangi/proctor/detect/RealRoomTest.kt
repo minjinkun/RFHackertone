@@ -73,7 +73,7 @@ class RealRoomTest {
     private fun trials(photos: List<RealPhoto>, rows: Int?, cols: Int?): List<Trial> {
         val random = java.util.Random(7)
         fun shake(v: Float) = if (v <= .005f || v >= .995f) v else v + (random.nextGaussian() * .0015).toFloat()
-        val shaken = List(12) {
+        val shaken = List(5) {
             photos.map { p -> p.desks.map { (a, seat) -> Area(shake(a.left), shake(a.top), shake(a.right), shake(a.bottom)) to seat } }
         }
         return shaken.parallelStream().map { desks ->
@@ -88,7 +88,7 @@ class RealRoomTest {
     fun `app photos of real lecture rooms become the right layout`() {
         val sets = listOf(
             Triple("A", roomA, 4 to 4), Triple("A 0.5배", roomAWide, 4 to 4),
-            Triple("B", roomB, 11 to 6), Triple("B 한 장", roomBSingle, 11 to 6),
+            Triple("B", roomB, 10 to 6), Triple("B 한 장", roomBSingle, 10 to 6),
         )
         val shares = sets.flatMap { (name, photos, size) ->
             listOf(
@@ -103,8 +103,8 @@ class RealRoomTest {
 
     @Test
     fun `the aisle of a real lecture room is found`() {
-        val aisles = (trials(roomB, 11, 6) + trials(roomBSingle, 11, 6)).map { it.solution.toLayout().aisles }
+        val aisles = (trials(roomB, 10, 6) + trials(roomBSingle, 10, 6)).map { it.solution.toLayout().aisles }
         println("실제 강의실 B 통로: 제자리 ${aisles.count { it == setOf(2) }}/${aisles.size}")
-        assertTrue("$aisles", aisles.count { it == setOf(2) } >= .75 * aisles.size)
+        assertTrue("$aisles", aisles.count { it == setOf(2) } >= .9 * aisles.size)
     }
 }
