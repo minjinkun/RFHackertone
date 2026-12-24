@@ -197,10 +197,13 @@ class SpectralCueDetector:
         else:
             self._pca = None
 
-        # Calibrate 2-consecutive threshold strictly on normal baseline windows
+        # Calibrate 2-consecutive threshold strictly on normal baseline windows.
+        # For longer baselines (>= 8 windows, e.g., 2 min), use a robust 85th percentile
+        # with a ceiling so a single stray classroom traffic burst does not desensitize detection.
         off_scores, _ = self._raw_scores_and_probs(off_rows)
         pair_mins = np.minimum(off_scores[:-1], off_scores[1:])
-        self.threshold = float(max(np.max(pair_mins) * calibration_margin, 2.5))
+        ref_score = float(np.percentile(pair_mins, 85)) if len(pair_mins) >= 6 else float(np.max(pair_mins))
+        self.threshold = float(min(max(ref_score * calibration_margin, 2.5), 4.5))
         self._fitted = True
         self.reset_state()
 

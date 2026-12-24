@@ -8,8 +8,11 @@ features so short beacons and Bluetooth bursts are not diluted by 10s averaging)
 from __future__ import annotations
 
 import argparse
+import atexit
+import contextlib
 import json
 import math
+import os
 import queue
 import secrets
 import statistics
@@ -215,6 +218,34 @@ def summarize_bins(bins: list[list[float]], preset: BandPreset, batches: int) ->
     }
 
 
+def kill_stale_hackrf_sweep() -> None:
+    """Terminate leftover hackrf_sweep.exe zombie processes on Windows before/after capture."""
+    if os.name != "nt":
+        return
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(
+            ["taskkill", "/F", "/IM", "hackrf_sweep.exe"],
+            check=False,
+            capture_output=True,
+            timeout=3,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+
+
+_ACTIVE_SWEEP_PROCS: set[subprocess.Popen[bytes]] = set()
+
+
+def _cleanup_active_sweeps() -> None:
+    for proc in list(_ACTIVE_SWEEP_PROCS):
+        with contextlib.suppress(Exception):
+            if proc.poll() is None:
+                proc.kill()
+    _ACTIVE_SWEEP_PROCS.clear()
+
+
+atexit.register(_cleanup_active_sweeps)
+
+
 class SweepStream:
     """Keep a single hackrf_sweep process running across windows instead of respawning every second."""
 
@@ -227,8 +258,10 @@ class SweepStream:
         self._lines: queue.Queue[str | None] = queue.Queue()
         self._stderr: list[str] = []
         self._reader: threading.Thread | None = None
+        self._closed = threading.Event()
 
     def __enter__(self) -> SweepStream:
+        kill_stale_hackrf_sweep()
         cmd = [
             str(SWEEP),
             "-f",
@@ -248,6 +281,7 @@ class SweepStream:
             stderr=subprocess.PIPE,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+        _ACTIVE_SWEEP_PROCS.add(self._proc)
         assert self._proc.stdout is not None and self._proc.stderr is not None
 
         def _read_stdout(pipe: object) -> None:
@@ -264,28 +298,33 @@ class SweepStream:
         threading.Thread(target=_read_stderr, args=(self._proc.stderr,), daemon=True).start()
         return self
 
-    def __exit__(self, *_exc: object) -> None:
-        if self._proc is None:
-            return
-        if self._proc.poll() is None:
-            self._proc.terminate()
-            try:
-                self._proc.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                self._proc.kill()
-                self._proc.wait(timeout=2)
+    def close(self) -> None:
+        self._closed.set()
+        proc = self._proc
         self._proc = None
+        if proc is None:
+            return
+        _ACTIVE_SWEEP_PROCS.discard(proc)
+        with contextlib.suppress(Exception):
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=2)
+        with contextlib.suppress(Exception):
+            self._lines.put_nowait(None)
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
     def collect_until(self, end: float) -> dict[str, object]:
         n_bins = (self.preset.fend - self.preset.fstart) // self.preset.bin_mhz
         bins: list[list[float]] = [[] for _ in range(n_bins)]
         step_hz = self.preset.bin_mhz * 1_000_000
         lines_read = 0
-        while True:
+        while not self._closed.is_set():
             remain = end - time.monotonic()
             if remain <= 0 and lines_read > 0 and all(bins):
                 break
-            timeout = max(0.05, min(remain, 0.5)) if remain > 0 else 2.0
+            timeout = max(0.05, min(remain, 0.25)) if remain > 0 else 1.0
             try:
                 line = self._lines.get(timeout=timeout)
             except queue.Empty:
@@ -293,13 +332,18 @@ class SweepStream:
                     break
                 continue
             if line is None:
-                err = "\n".join(self._stderr[-5:]).strip()
+                if self._closed.is_set():
+                    break
+                first_err = [ln for ln in self._stderr if ln and not ln.startswith(("Usage:", "[-", "-r ", "Output fields:", "date, time"))][:4]
+                err = "\n".join(first_err or self._stderr[:4]).strip()
                 raise RuntimeError(
                     "HackRF 스트림이 예기치 않게 종료되었습니다."
                     + (f"\n{err}" if err else "")
                 )
             if parse_spectrum_line(line, bins, self.preset.fstart, n_bins, self.preset.bin_mhz, step_hz):
                 lines_read += 1
+        if self._closed.is_set():
+            return {}
         missing = [i for i, b in enumerate(bins) if not b]
         if missing:
             raise ValueError(f"HackRF 대역 일부가 비었어요 ({len(missing)}/{n_bins} 빈 누락).")

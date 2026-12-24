@@ -110,7 +110,7 @@ private const val OUTSIDE = .5
 const val CIRCLE_CHANCE = .5
 
 /** 측정이 흩어져도 원이 교실 전체를 덮지 않도록 반경 상한(m)을 둔다. */
-const val MAX_CIRCLE_RADIUS_M = 2.0
+const val MAX_CIRCLE_RADIUS_M = 1.6
 
 /**
  * 지점마다 잰 신호로 기기의 위치를 구한다. 세게 들린 순서다. [measured]의 열쇠는 [stops]의 번호다.

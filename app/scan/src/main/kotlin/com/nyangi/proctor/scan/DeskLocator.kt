@@ -60,10 +60,10 @@ private const val OUTSIDE_STEP = 1.5
 
 /** 사람과 책상에 막히고 반사되어 생기는 흔들림(dB). ESP32 5초 중앙값 기준. */
 private const val NOISE_DB = 3.5
-/** 감독관이 표시된 지점에서 벗어나 선 거리(m). 가까울수록 세기에 크게 영향을 준다. */
-private const val STANDING_ERROR_M = 0.4
-/** 폰과 기기의 높이 차이 때문에 이보다 가까워지지 않는다(m). */
-private const val HEIGHT_GAP_M = 0.4
+/** 감독관이 표시된 지점에서 벗어나 선 거리(m). 너무 크면 가장 가까운(가장 센) 지점 바로 아래에 강한 페널티가 걸려 원이 밀려난다. */
+private const val STANDING_ERROR_M = 0.2
+/** 폰·ESP32를 든 손 높이와 책상 위 기기의 높이 차이(m). */
+private const val HEIGHT_GAP_M = 0.8
 /** 작을수록 한 지점이 크게 틀려도 덜 끌려간다. */
 private const val TAIL = 4.0
 /** 이보다 약하면 폰이 듣지 못한다고 본다(dBm). */
@@ -114,6 +114,11 @@ internal fun logLikelihood(geom: PointGeometry, rssi: DoubleArray, logs: DoubleA
     var idx = 0
     var best = Double.NEGATIVE_INFINITY
     val stopCount = rssi.size
+    var peakRssi = Double.NEGATIVE_INFINITY
+    for (i in 0 until stopCount) {
+        val v = rssi[i]
+        if (!v.isNaN() && v > peakRssi) peakRssi = v
+    }
     for (d in decays.indices) {
         val loss = geom.loss[d]
         val invSpread = geom.invSpread[d]
@@ -129,7 +134,10 @@ internal fun logLikelihood(geom: PointGeometry, rssi: DoubleArray, logs: DoubleA
                     val tooWeak = 1.0 / (1.0 + exp(-1.7 * (HEARING_LIMIT_DBM - expected) * invSpread[i]))
                     ln(MISS_CHANCE + HIT_CHANCE * tooWeak)
                 } else {
-                    val z = (heard - expected) * invSpread[i]
+                    // 최강 지점보다 훨씬 약한 원거리 신호는 벽·사람 반사 오차가 크므로 비중을 완화한다.
+                    val drop = (peakRssi - heard - 12.0).coerceAtLeast(0.0)
+                    val effInv = if (drop > 0.0) 1.0 / (1.0 / invSpread[i] + 0.15 * drop) else invSpread[i]
+                    val z = (heard - expected) * effInv
                     -logSpread[i] - HALF_TAIL_PLUS_ONE * ln(1.0 + z * z / TAIL)
                 }
             }

@@ -52,7 +52,7 @@ from hackrf_cue_model import (  # noqa: E402
     SpectralCueDetector,
     load_zip_file,
 )
-from measure_hackrf import BAND_BY_NAME, SweepStream  # noqa: E402
+from measure_hackrf import BAND_BY_NAME, SweepStream, kill_stale_hackrf_sweep  # noqa: E402
 
 from rfhackertone.location.hackrf import RoomBoundary, Side  # noqa: E402
 
@@ -109,11 +109,12 @@ class RuntimeConfig:
     zone: str = "classroom"
     sensor_id: str = "hackrf-pro-01"
     window_s: int = 10
-    baseline_windows: int = 6
+    baseline_windows: int = 12
     lna_db: int = 24
     vga_db: int = 24
     amp: bool = False
     autostart: bool = False
+    block_outside: bool = False
 
 
 def load_runtime_config(
@@ -168,6 +169,7 @@ def load_runtime_config(
                 cfg.vga_db = int(saved["vga"])
             cfg.amp = bool(saved.get("amp", cfg.amp))
             cfg.autostart = bool(saved.get("autostart", cfg.autostart))
+            cfg.block_outside = bool(saved.get("block_outside", cfg.block_outside))
     return cfg
 
 
@@ -186,6 +188,7 @@ def save_runtime_config(cfg: RuntimeConfig, config_path: Path | None = None) -> 
         "vga": cfg.vga_db,
         "amp": cfg.amp,
         "autostart": cfg.autostart,
+        "block_outside": cfg.block_outside,
     }
     target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -603,6 +606,8 @@ def process_window(
     boundary: RoomBoundary | None,
     worker: ThreadPoolExecutor,
     pub: StdlibBackendPublisher,
+    *,
+    block_outside: bool = True,
 ) -> dict[str, Any]:
     """One live or replay window, one anomaly update, one server request for scores."""
     if boundary is None:
@@ -615,15 +620,16 @@ def process_window(
             side = "OUTSIDE"
         elif cue.signal_class != "NARROWBAND_WIFI_CANDIDATE":
             side = None
-    pub.outside_active = side == "OUTSIDE"
+    pub.outside_active = bool(block_outside and side == "OUTSIDE")
+    effective_side: Side | None = side if (block_outside or side != "OUTSIDE") else None
 
     try:
         state = pub.publish_window(
-            row, cue, side=side, base_p95=det._base_p95, base_occ=det._base_occ
+            row, cue, side=effective_side, base_p95=det._base_p95, base_occ=det._base_occ
         )
         status = "서버 전송 성공"
     except RuntimeError as exc:
-        state = _window_state(cue, side, pub.event_source)
+        state = _window_state(cue, effective_side, pub.event_source)
         status = f"서버 전송 실패: {exc}"
     return {
         "type": "window",
@@ -663,6 +669,8 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
     ui_queue: queue.Queue[dict[str, Any]] = queue.Queue()
     stop_event = threading.Event()
     worker_ref: dict[str, threading.Thread | None] = {"thread": None}
+    stream_ref: dict[str, SweepStream | None] = {"stream": None}
+    block_outside_var = tk.BooleanVar(value=cfg.block_outside)
 
     state_data: dict[str, Any] = {
         "base_p95": None,
@@ -842,7 +850,10 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
 
     def stop_worker() -> None:
         stop_event.set()
-        append_log("탐지 중지 요청됨.")
+        active = stream_ref["stream"]
+        if active is not None:
+            active.close()
+        append_log("탐지 중지 요청됨 (HackRF 스트림 즉시 종료).")
 
     def _run_session(mode: str) -> None:
         stop_event.clear()
@@ -878,7 +889,9 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                     if stop_event.is_set():
                         break
                     row_copy = dict(row, timestamp=_utc_iso())
-                    ui_queue.put(process_window(row_copy, det, boundary, worker, pub))
+                    ui_queue.put(
+                        process_window(row_copy, det, boundary, worker, pub, block_outside=block_outside_var.get())
+                    )
                     time.sleep(1.0)
             else:
                 sweep_path = find_hackrf_sweep()
@@ -894,11 +907,12 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                 wid = 0
                 ui_queue.put({"type": "log", "text": f"HackRF Pro 실시간 수신 시작 ({sweep_path.name})"})
                 with SweepStream(preset, cfg.lna_db, cfg.vga_db, cfg.amp) as stream:
+                    stream_ref["stream"] = stream
                     start = time.monotonic()
                     while not stop_event.is_set():
                         end = start + (wid + 1) * cfg.window_s
                         band = stream.collect_until(end)
-                        if stop_event.is_set():
+                        if stop_event.is_set() or not band:
                             break
                         row = {
                             "timestamp": _utc_iso(),
@@ -934,10 +948,13 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                                     "text": f"정상 기준선 확정 (임계값={det.threshold:.2f}) — 실시간 이상 탐지 시작!",
                                 })
                             continue
-                        ui_queue.put(process_window(row, det, boundary, worker, pub))
+                        ui_queue.put(
+                            process_window(row, det, boundary, worker, pub, block_outside=block_outside_var.get())
+                        )
         except Exception as exc:
             ui_queue.put({"type": "error", "text": str(exc)})
         finally:
+            stream_ref["stream"] = None
             worker.shutdown()
             with contextlib.suppress(Exception):
                 pub.finish()
@@ -1083,6 +1100,24 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
         dlg.bind("<Return>", do_login)
         (pw_entry if user_entry.get().strip() else user_entry).focus_set()
 
+    def on_toggle_block_outside() -> None:
+        cfg.block_outside = bool(block_outside_var.get())
+        save_runtime_config(cfg)
+        append_log(f"3-NN 실외 신호 차단: {'켜짐(ON)' if cfg.block_outside else '꺼짐(OFF · 참고 표시만)'}")
+
+    tk.Checkbutton(
+        btn_frame,
+        text="실외 차단(3-NN)",
+        variable=block_outside_var,
+        command=on_toggle_block_outside,
+        bg=PANEL,
+        fg=MUTED,
+        selectcolor=BG,
+        activebackground=PANEL,
+        activeforeground=FG,
+        font=("Segoe UI", 9, "bold"),
+        cursor="hand2",
+    ).pack(side="left", padx=(0, 8))
     make_btn("실시간 탐지 시작", "#0284c7", lambda: start_mode("live")).pack(side="left", padx=4)
     make_btn("시연 리플레이", "#4f46e5", lambda: start_mode("replay")).pack(side="left", padx=4)
     make_btn("중지", "#475569", stop_worker).pack(side="left", padx=4)
@@ -1152,7 +1187,7 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                 state_data["scores"].append((cue.score, rf_state == "ALERT"))
                 state_data["probs"] = cue.channel_probs
                 state_data["top_ch"] = cue.top_channel
-                if side == "OUTSIDE":
+                if rf_state != "ALERT" and side == "OUTSIDE":
                     banner.configure(bg="#172554")
                     banner_title.configure(
                         bg="#172554", fg=CYAN,
@@ -1167,7 +1202,11 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
                         banner_title.configure(bg="#450a0a", fg="#fca5a5", text="이상 신호 감지! 2.4GHz 광대역 FHSS (블루투스 패턴)")
                         cue_lbl.configure(fg=AMBER, text=f"BLE 탐색 제안 (B1) | {ev['send_status']}")
                     else:
-                        label = "시험장 내부 추정 (INSIDE)" if side == "INSIDE" else "이상 신호 감지"
+                        label = (
+                            "시험장 내부 추정 (INSIDE)"
+                            if side == "INSIDE"
+                            else ("이상 신호 감지 (3-NN: 실외 추정)" if side == "OUTSIDE" else "이상 신호 감지")
+                        )
                         banner_title.configure(
                             bg="#450a0a",
                             fg="#fca5a5",
@@ -1204,8 +1243,16 @@ def run_gui(initial_cfg: RuntimeConfig) -> int:
         else:
             ui_queue.put({"type": "auth_required", "reason": "저장된 토큰이 유효하지 않습니다. 다시 로그인하세요."})
 
+    def on_close() -> None:
+        stop_event.set()
+        active = stream_ref["stream"]
+        if active is not None:
+            active.close()
+        kill_stale_hackrf_sweep()
+        root.destroy()
+
     root.bind("<Configure>", lambda _e: draw_charts())
-    root.protocol("WM_DELETE_WINDOW", lambda: (stop_event.set(), root.destroy()))
+    root.protocol("WM_DELETE_WINDOW", on_close)
     refresh_server_status()
     threading.Thread(target=startup_auth_check, daemon=True).start()
     root.after(200, draw_charts)
