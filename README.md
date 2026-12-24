@@ -14,6 +14,16 @@
 > [!NOTE]
 > **운영 원칙:** 본 시스템은 부정행위나 특정 좌석을 자동 확정하지 않습니다. 감독관이 현장에서 우선 확인할 **이상징후, 유력 대역·채널 힌트, 추정 위치 범위(핵심 원)**만 제공합니다.
 
+## 시연 영상
+
+[![시연 미리보기. 누르면 전체 영상이 열립니다](docs/demo/preview.gif)](https://github.com/minjinkun/RFHackertone/blob/main/docs/demo/demo.mp4)
+
+**[전체 영상 보기 (1분 48초)](https://github.com/minjinkun/RFHackertone/blob/main/docs/demo/demo.mp4)** · 실제 강의실(광개토관 204호)에서 촬영
+
+평소 전파 측정 → 강의실 구조 만들기 → 이상 신호 발견 → 한 바퀴 순회 → 의심 위치 좁히기 → ESP32로 찾기
+
+> 순회와 위치 장면의 앱 화면은 시뮬레이션이며, 영상에도 표시했습니다.
+
 ---
 
 ## 1. 시스템 아키텍처
