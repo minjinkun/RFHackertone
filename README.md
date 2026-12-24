@@ -169,9 +169,9 @@ gradle -p app :scan:testDebugUnitTest :mobile:testDebugUnitTest :hotspot:testDeb
 
 ## 6. 시연 영상
 
-[![시연 미리보기. 누르면 전체 영상이 열립니다](docs/demo/preview.gif)](https://cdn.jsdelivr.net/gh/minjinkun/RFHackertone@c05c281/docs/demo/demo.mp4)
+[![시연 미리보기. 누르면 전체 영상이 열립니다](docs/demo/preview.gif)](https://cdn.jsdelivr.net/gh/minjinkun/RFHackertone@86f678a/docs/demo/demo.mp4)
 
-**[전체 영상 보기 (1분 48초)](https://cdn.jsdelivr.net/gh/minjinkun/RFHackertone@c05c281/docs/demo/demo.mp4)** · [영상 파일 폴더 (1080p)](demo-video) · 실제 강의실(광개토관 204호)에서 촬영
+**[전체 영상 보기 (1분 48초)](https://cdn.jsdelivr.net/gh/minjinkun/RFHackertone@86f678a/docs/demo/demo.mp4)** · [영상 파일 폴더 (1080p)](demo-video) · 실제 강의실(광개토관 204호)에서 촬영
 
 평소 전파 측정 → 강의실 구조 만들기 → 이상 신호 발견 → 한 바퀴 순회 → 의심 위치 좁히기 → ESP32로 찾기
 

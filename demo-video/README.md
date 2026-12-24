@@ -2,7 +2,7 @@
 
 실제 강의실(광개토관 204호)에서 촬영한 1분 48초 영상입니다. 소리는 없고 자막이 있습니다.
 
-- **[브라우저에서 바로 재생](https://cdn.jsdelivr.net/gh/minjinkun/RFHackertone@c05c281/docs/demo/demo.mp4)** (720p)
+- **[브라우저에서 바로 재생](https://cdn.jsdelivr.net/gh/minjinkun/RFHackertone@86f678a/docs/demo/demo.mp4)** (1080p)
 - **[1080p 내려받기](https://github.com/minjinkun/RFHackertone/raw/main/demo-video/sejong-cat-hunter-demo.mp4)** (35MB)
 
 | 순서 | 장면 |
