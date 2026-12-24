@@ -150,17 +150,17 @@ gradle -p app :scan:testDebugUnitTest :mobile:testDebugUnitTest :hotspot:testDeb
 
 ---
 
-## 5. 팀 역할 및 계약 기반 AI/SW 협업 체계
+## 5. 팀원 (Contributors) 및 계약 기반 AI/SW 협업 체계
 
 5개 도메인(A~E)을 **JSON Schema 계약(`contracts/`)**과 **역할별 문서(`docs/roles/`)**로 분리해 병렬 개발·통합 검증을 수행했습니다.
 
-| 역할 | 담당 영역 | 상세 문서 |
-|---|---|---|
-| **A** | HackRF 스펙트럼 이상치 모델, 점수 보정, 탐지 상태기계 | [A_MODEL.md](docs/roles/A_MODEL.md) |
-| **B** | 카메라·AR 책상 인식, 교실 구조도·이동경로 생성, FastAPI 백엔드·DB·인증 | [B_BACKEND.md](docs/roles/B_BACKEND.md) |
-| **C** | RF 실측 데이터 수집, 윈도우 생성, 스펙트럼 특징 전처리 | [C_DATA.md](docs/roles/C_DATA.md) |
-| **D** | 감독관 Android 앱 UI(`ui_v4`), 구조도 편집·동선 표시, 웹 대시보드 | [D_PRODUCT_UI.md](docs/roles/D_PRODUCT_UI.md) |
-| **E** | ESP32-S3 펌웨어, RSSI 다변측량 원형 위치추정·실내외 판별 | [E_LOCATION.md](docs/roles/E_LOCATION.md) |
+| 역할 | 팀원 | 담당 영역 | 상세 문서 |
+|---|---|---|---|
+| **A** | [@minjinkun](https://github.com/minjinkun) | HackRF 스펙트럼 이상치 모델, 점수 보정, 탐지 상태기계, 통합 관리 | [A_MODEL.md](docs/roles/A_MODEL.md) |
+| **B** | [@eriwa0313](https://github.com/eriwa0313) | 카메라·AR 책상 인식, 교실 구조도·이동경로 생성, FastAPI 백엔드·DB·인증 | [B_BACKEND.md](docs/roles/B_BACKEND.md) |
+| **C** | [MarryJane](https://github.com/1byteis8bit) | RF 실측 데이터 수집, 윈도우 생성, 스펙트럼 특징 전처리·실내외 판별 | [C_DATA.md](docs/roles/C_DATA.md) |
+| **D** | [@malrang-me](https://github.com/malrang-me) | 감독관 Android 앱 UI(`ui_v4`), 구조도 편집·동선 표시, 웹 대시보드 | [D_PRODUCT_UI.md](docs/roles/D_PRODUCT_UI.md) |
+| **E** | [KimMinSeok](https://github.com/will060623) | ESP32-S3 펌웨어, RSSI 다변측량 원형 위치추정·현장 추적 | [E_LOCATION.md](docs/roles/E_LOCATION.md) |
 
 - **모듈 간 공식 계약:** [C → A 입력 계약](docs/MODEL_INPUT_CONTRACT.md) · [B → D 서버/스트림 계약](docs/CONTRACTS.md) · [C·A·B → E → D 위치추정 설계](docs/LOCATION_DESIGN.md) · [기계 판독 스키마](contracts)
 - **팀 작업 관리 및 AI 에이전트 협업 규약:** [docs/TEAM.md](docs/TEAM.md) · [TASKS.md](TASKS.md) · [AGENTS.md](AGENTS.md) · [CONTRACT_CHANGE.md](CONTRACT_CHANGE.md)
